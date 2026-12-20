@@ -34,7 +34,7 @@
   --toggle-off:rgba(120,130,150,.32); --toggle-on:#3291ff;
   --section:#4a5a78;
   --seg-bg:rgba(120,140,180,.16);
-  --lens-bg:linear-gradient(135deg,rgba(255,255,255,.95),rgba(255,255,255,.66));
+  --lens-bg:linear-gradient(135deg,rgba(255,255,255,.4),rgba(255,255,255,.18));
   --lens-shadow:0 6px 20px rgba(70,90,140,.2),inset 0 1.5px 0 #fff,inset 0 -8px 16px rgba(140,170,230,.22),0 0 0 .5px rgba(20,30,60,.06);
   --tabbar-bg:rgba(255,255,255,.42);
   --tabbar-shadow:0 18px 44px rgba(70,90,140,.22),inset 0 1px 0 rgba(255,255,255,.9),inset 0 -1px 0 rgba(255,255,255,.4),0 0 0 .5px rgba(20,30,60,.07);
@@ -64,7 +64,7 @@ html[data-theme="dark"]{
   --toggle-off:rgba(150,165,195,.3);
   --section:#9db1d4;
   --seg-bg:rgba(140,160,200,.16);
-  --lens-bg:linear-gradient(135deg,rgba(120,145,190,.75),rgba(80,100,145,.6));
+  --lens-bg:linear-gradient(135deg,rgba(130,155,200,.5),rgba(85,105,150,.34));
   --lens-shadow:0 6px 20px rgba(0,0,0,.4),inset 0 1.5px 0 rgba(255,255,255,.45),inset 0 -8px 16px rgba(20,40,90,.35),0 0 0 .5px rgba(255,255,255,.1);
   --tabbar-bg:rgba(28,36,56,.5);
   --tabbar-shadow:0 18px 44px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.28),inset 0 -1px 0 rgba(255,255,255,.08),0 0 0 .5px rgba(255,255,255,.09);
@@ -310,7 +310,7 @@ html[data-theme="dark"] .seg{box-shadow:inset 0 1px 0 rgba(255,255,255,.22),
   inset 0 -6px 14px rgba(0,0,0,.3),0 0 0 .5px var(--glass-edge-lo)}
 .seg .seg-lens{position:absolute;top:4px;bottom:4px;left:4px;width:calc((100% - 8px)/3);
   border-radius:999px;z-index:0;background:var(--lens-bg);
-  -webkit-backdrop-filter:blur(8px) saturate(220%) brightness(1.08);backdrop-filter:blur(8px) saturate(220%) brightness(1.08);
+  -webkit-backdrop-filter:blur(4px) saturate(220%) brightness(1.04);backdrop-filter:blur(4px) saturate(220%) brightness(1.04);
   box-shadow:var(--lens-shadow);
   transition:transform .55s var(--spring),background .3s var(--ease),opacity .3s var(--ease)}
 .seg.traveling .seg-lens{opacity:.72}
@@ -339,9 +339,8 @@ html[data-theme="dark"] .seg{box-shadow:inset 0 1px 0 rgba(255,255,255,.22),
 .tab.on{color:var(--label)}
 .tabbar .lens{position:absolute;top:7px;bottom:7px;left:7px;width:calc((100% - 14px)/3);border-radius:999px;z-index:0;
   background:var(--lens-bg);
-  -webkit-backdrop-filter:blur(10px) saturate(220%) brightness(1.08);backdrop-filter:blur(10px) saturate(220%) brightness(1.08);
-  box-shadow:var(--lens-shadow);
-  transition:transform .55s var(--spring),opacity .3s var(--ease),scale .35s var(--spring)}
+  -webkit-backdrop-filter:blur(4px) saturate(220%) brightness(1.04);backdrop-filter:blur(4px) saturate(220%) brightness(1.04);
+  box-shadow:var(--lens-shadow)}
 .tabbar.traveling .lens{opacity:.7;scale:1.04 .94}
   background:linear-gradient(135deg,rgba(255,255,255,.92),rgba(255,255,255,.62));
   -webkit-backdrop-filter:blur(10px) saturate(220%) brightness(1.08);backdrop-filter:blur(10px) saturate(220%) brightness(1.08);
@@ -381,122 +380,88 @@ html[data-theme="dark"] .seg{box-shadow:inset 0 1px 0 rgba(255,255,255,.22),
   *,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important}
 }
 
-/* ===== v4: iOS-style liquid glass material =====
-   Design reference: Kyant0/AndroidLiquidGlass (Apache-2.0), which replicates
-   Apple's liquid glass on Android with real backdrop refraction. This page is
-   web, so the material is recreated natively: SVG displacement-map refraction
-   of the backdrop (generated per element in JS below), specular rim light,
-   chromatic edge tint, and press morphing. Frosted-glass CSS above remains
-   the fallback where backdrop-filter url() is unsupported (Safari/Firefox). */
-body{
-  background:
-    radial-gradient(480px 400px at 6% -2%, rgba(110,165,250,.85), transparent 64%),
-    radial-gradient(460px 400px at 98% 4%, rgba(252,222,140,.9), transparent 62%),
-    radial-gradient(500px 460px at 0% 98%, rgba(252,170,195,.82), transparent 64%),
-    radial-gradient(480px 440px at 100% 94%, rgba(140,225,195,.8), transparent 64%),
-    radial-gradient(420px 380px at 78% 46%, rgba(190,170,252,.55), transparent 66%),
-    linear-gradient(180deg,#eef3fc 0%,#f8fafd 46%,#eef3fa 100%);
-  background-attachment:fixed;
-}
-html[data-theme="dark"] body{
-  background:
-    radial-gradient(480px 400px at 6% -2%, rgba(40,90,200,.75), transparent 64%),
-    radial-gradient(460px 400px at 98% 4%, rgba(170,120,40,.5), transparent 62%),
-    radial-gradient(500px 460px at 0% 98%, rgba(180,60,110,.55), transparent 64%),
-    radial-gradient(480px 440px at 100% 94%, rgba(30,160,130,.55), transparent 64%),
-    radial-gradient(420px 380px at 78% 46%, rgba(110,80,220,.45), transparent 66%),
-    linear-gradient(180deg,#070c1a 0%,#0b1122 46%,#070c18 100%);
-  background-attachment:fixed;
-}
-/* Fine dot field behind the glass so edge refraction is visible,
-   the way Kyant0's demos bend the photo behind the rim. */
-body::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:0;
-  background-image:radial-gradient(rgba(25,45,95,.13) 1.4px,transparent 1.5px);
-  background-size:22px 22px;
-  -webkit-mask-image:linear-gradient(180deg,rgba(0,0,0,.85),rgba(0,0,0,.35) 55%,rgba(0,0,0,.8));
-  mask-image:linear-gradient(180deg,rgba(0,0,0,.85),rgba(0,0,0,.35) 55%,rgba(0,0,0,.8));}
-html[data-theme="dark"] body::before{
-  background-image:radial-gradient(rgba(190,210,255,.15) 1.4px,transparent 1.5px);}
-.phone{position:relative;z-index:1}
+/* ===== v5: two crafted interactions, everything else back to v3 =====
+   Martin rejected the v4 refraction material as heavy. The page glass is
+   the light v3 frost again. Only the tab-bar lens and the switch thumb
+   morph like iOS: hold and they expand into a transparent lens that
+   brightens and tints what is beneath, drag and they follow the finger
+   with spring physics, release and they settle with a slight overshoot.
+   No displacement maps, no per-element filters; the only backdrop work
+   is two small elements while held. */
+.tab{color:var(--label2);transition:color .25s var(--ease)}
+.tab.on,.tab.hot{color:#0a6cff}
+html[data-theme="dark"] .tab.on,html[data-theme="dark"] .tab.hot{color:#5db0ff}
+.tabbar{touch-action:none;-webkit-user-select:none;user-select:none}
+.tabbar .lens{z-index:2;pointer-events:none;will-change:transform;
+  transition:background .28s var(--ease),box-shadow .28s var(--ease),opacity .28s var(--ease)}
+.tabbar.held .lens{
+  background:linear-gradient(135deg,rgba(255,255,255,.2),rgba(255,255,255,.05) 55%,rgba(255,255,255,.16));
+  -webkit-backdrop-filter:blur(1.5px) saturate(210%) brightness(1.05);
+  backdrop-filter:blur(1.5px) saturate(210%) brightness(1.05);
+  box-shadow:0 14px 34px rgba(50,80,150,.28),
+    inset 0 2px 0 rgba(255,255,255,.95),inset 0 -2px 0 rgba(255,255,255,.55),
+    inset 2px 0 0 rgba(140,220,255,.5),inset -2px 0 0 rgba(255,170,215,.4),
+    inset 0 10px 18px rgba(255,255,255,.35),inset 0 -12px 20px rgba(120,165,240,.22),
+    0 0 0 .5px rgba(90,120,190,.16)}
+html[data-theme="dark"] .tabbar.held .lens{
+  background:linear-gradient(135deg,rgba(150,180,235,.34),rgba(90,115,175,.14) 55%,rgba(130,160,220,.28));
+  box-shadow:0 14px 34px rgba(0,0,0,.5),
+    inset 0 2px 0 rgba(255,255,255,.55),inset 0 -2px 0 rgba(255,255,255,.2),
+    inset 2px 0 0 rgba(140,220,255,.4),inset -2px 0 0 rgba(255,170,215,.3),
+    inset 0 10px 18px rgba(170,200,255,.22),inset 0 -12px 20px rgba(10,25,70,.35),
+    0 0 0 .5px rgba(255,255,255,.14)}
+.tab:active{transform:none}
 
-/* Clearer glass body: let the refracted backdrop carry the color.
-   Rim = bright specular top edge + chromatic side fringing. */
-.glass{
-  background:linear-gradient(135deg,rgba(255,255,255,.34),rgba(255,255,255,.14) 45%,rgba(255,255,255,.24));
-  box-shadow:var(--card-shadow),
-    inset 0 1.5px 0 rgba(255,255,255,.95),
-    inset 0 -1.5px 0 rgba(255,255,255,.6),
-    inset 1.5px 0 0 rgba(120,220,255,.4),
-    inset -1.5px 0 0 rgba(255,140,200,.32),
-    inset 0 14px 26px rgba(255,255,255,.28),
-    inset 0 -16px 28px rgba(120,160,235,.16),
-    0 0 0 .5px var(--glass-edge-lo);
-}
-html[data-theme="dark"] .glass{
-  background:linear-gradient(135deg,rgba(70,90,135,.34),rgba(34,46,76,.22) 45%,rgba(58,76,118,.3));
-  box-shadow:var(--card-shadow),
-    inset 0 1.5px 0 rgba(255,255,255,.42),
-    inset 0 -1.5px 0 rgba(255,255,255,.14),
-    inset 1.5px 0 0 rgba(120,220,255,.3),
-    inset -1.5px 0 0 rgba(255,140,200,.24),
-    inset 0 14px 26px rgba(150,185,255,.12),
-    inset 0 -16px 28px rgba(0,0,0,.3),
-    0 0 0 .5px var(--glass-edge-lo);
-}
-.server-card.glass,.speed.glass,.usage.glass{
-  background:linear-gradient(135deg,rgba(255,255,255,.22),rgba(255,255,255,.08) 45%,rgba(255,255,255,.14));
-}
-html[data-theme="dark"] .server-card.glass,
-html[data-theme="dark"] .speed.glass,
-html[data-theme="dark"] .usage.glass{
-  background:linear-gradient(135deg,rgba(70,90,135,.3),rgba(34,46,76,.2) 45%,rgba(58,76,118,.26));
-}
-.glass::after{opacity:.35}
+/* Switch: white thumb at rest; held it becomes a clear lens bigger
+   than the track, background showing through, specular rim. */
+.toggle{touch-action:none;overflow:visible}
+.toggle .knob{will-change:transform;z-index:2;
+  transition:background .28s var(--ease),box-shadow .28s var(--ease)}
+.toggle.held .knob{
+  background:linear-gradient(135deg,rgba(255,255,255,.4),rgba(255,255,255,.12) 55%,rgba(225,240,255,.3));
+  -webkit-backdrop-filter:blur(2px) saturate(210%) brightness(1.16);
+  backdrop-filter:blur(2px) saturate(210%) brightness(1.16);
+  box-shadow:0 10px 26px rgba(40,70,140,.3),
+    inset 0 2px 0 rgba(255,255,255,.98),inset 0 -2px 0 rgba(255,255,255,.6),
+    inset 2px 0 0 rgba(140,220,255,.55),inset -2px 0 0 rgba(255,170,215,.42),
+    inset 0 8px 14px rgba(255,255,255,.4),inset 0 -10px 16px rgba(120,165,240,.25),
+    0 0 0 .5px rgba(90,120,190,.18)}
+html[data-theme="dark"] .toggle.held .knob{
+  background:linear-gradient(135deg,rgba(170,200,250,.42),rgba(110,140,200,.16) 55%,rgba(150,180,240,.32));
+  box-shadow:0 10px 26px rgba(0,0,0,.5),
+    inset 0 2px 0 rgba(255,255,255,.6),inset 0 -2px 0 rgba(255,255,255,.22),
+    inset 2px 0 0 rgba(140,220,255,.45),inset -2px 0 0 rgba(255,170,215,.32),
+    inset 0 8px 14px rgba(180,210,255,.25),inset 0 -10px 16px rgba(10,25,70,.35),
+    0 0 0 .5px rgba(255,255,255,.16)}
+/* knob position is spring-driven in JS now */
+.toggle[aria-checked="true"] .knob{transform:none}
+.toggle.pressing .knob,.toggle.dragging .knob{width:28px}
+.toggle[aria-checked="true"].pressing .knob,.toggle[aria-checked="true"].dragging .knob{transform:none}
 
-/* Power lens: clear tinted glass, the icon floats over refracted color. */
-.power .face{background:rgba(190,215,252,.18)}
-body[data-state="connecting"] .power .face{background:rgba(205,228,252,.45)}
-body[data-state="connected"] .power .face{background:rgba(150,228,190,.4)}
-html[data-theme="dark"] .power .face{background:rgba(80,125,205,.22)}
-.power{transition:transform .55s var(--spring)}
-.power:active{transform:scale(1.06)}
-
-/* Tab bar: clear floating glass; the lens rides ABOVE the labels so it
-   refracts the icon and text beneath it, like the iOS tab lens. */
-.tabbar{background:rgba(255,255,255,.16)}
-html[data-theme="dark"] .tabbar{background:rgba(30,42,72,.3)}
-.tabbar .lens{z-index:2;pointer-events:none;
-  background:linear-gradient(135deg,rgba(255,255,255,.42),rgba(255,255,255,.16) 55%,rgba(255,255,255,.3));}
-html[data-theme="dark"] .tabbar .lens{
-  background:linear-gradient(135deg,rgba(140,170,225,.4),rgba(90,115,170,.22) 55%,rgba(120,150,210,.32));}
-.tab{z-index:1}
-
-/* Appearance segmented lens, same treatment. */
-.seg .seg-lens{z-index:2;pointer-events:none;
-  background:linear-gradient(135deg,rgba(255,255,255,.5),rgba(255,255,255,.2) 55%,rgba(255,255,255,.36));}
-html[data-theme="dark"] .seg .seg-lens{
-  background:linear-gradient(135deg,rgba(140,170,225,.45),rgba(90,115,170,.26) 55%,rgba(120,150,210,.36));}
-.seg button{z-index:1}
-
-/* Switch knob: clear lens over the track. */
-.toggle .knob{
-  background:linear-gradient(135deg,rgba(255,255,255,.72),rgba(255,255,255,.3) 55%,rgba(220,234,255,.45));}
-.toggle.pressing .knob,.toggle.dragging .knob{
-  background:linear-gradient(135deg,rgba(255,255,255,.5),rgba(255,255,255,.16) 55%,rgba(220,234,255,.3))}
-
-/* Sheet: clearer glass over the scrim. */
-.sheet{background:rgba(252,253,255,.55)}
-html[data-theme="dark"] .sheet{background:rgba(30,42,72,.55)}
-
-/* Color pool behind the power lens so it has something to refract. */
-.power-wrap{position:relative}
-.power-wrap::before{content:"";position:absolute;left:50%;top:50%;
-  width:300px;height:300px;transform:translate(-50%,-52%);border-radius:50%;
-  background:radial-gradient(circle at 32% 30%,rgba(120,190,255,.75),rgba(150,140,255,.5) 52%,rgba(255,170,210,.28) 74%,transparent 78%);
-  filter:blur(6px);pointer-events:none}
-html[data-theme="dark"] .power-wrap::before{
-  background:radial-gradient(circle at 32% 30%,rgba(70,140,255,.8),rgba(120,90,255,.55) 52%,rgba(255,110,180,.3) 74%,transparent 78%)}
-.power{position:relative;z-index:1}
+/* Appearance segmented lens shares the tab lens behavior. */
+.seg{touch-action:none;-webkit-user-select:none;user-select:none}
+.seg .seg-lens{z-index:2;pointer-events:none;will-change:transform;
+  transition:background .28s var(--ease),box-shadow .28s var(--ease)}
+.seg.held .seg-lens{
+  background:linear-gradient(135deg,rgba(255,255,255,.24),rgba(255,255,255,.07) 55%,rgba(255,255,255,.18));
+  -webkit-backdrop-filter:blur(1.5px) saturate(210%) brightness(1.05);
+  backdrop-filter:blur(1.5px) saturate(210%) brightness(1.05);
+  box-shadow:0 10px 26px rgba(50,80,150,.26),
+    inset 0 2px 0 rgba(255,255,255,.95),inset 0 -2px 0 rgba(255,255,255,.55),
+    inset 2px 0 0 rgba(140,220,255,.5),inset -2px 0 0 rgba(255,170,215,.4),
+    inset 0 8px 14px rgba(255,255,255,.35),inset 0 -10px 16px rgba(120,165,240,.22),
+    0 0 0 .5px rgba(90,120,190,.16)}
+html[data-theme="dark"] .seg.held .seg-lens{
+  background:linear-gradient(135deg,rgba(150,180,235,.4),rgba(90,115,175,.18) 55%,rgba(130,160,220,.32));
+  box-shadow:0 10px 26px rgba(0,0,0,.5),
+    inset 0 2px 0 rgba(255,255,255,.55),inset 0 -2px 0 rgba(255,255,255,.2),
+    inset 2px 0 0 rgba(140,220,255,.4),inset -2px 0 0 rgba(255,170,215,.3),
+    inset 0 8px 14px rgba(170,200,255,.22),inset 0 -10px 16px rgba(10,25,70,.35),
+    0 0 0 .5px rgba(255,255,255,.14)}
+.seg button.on{color:#0a6cff}
+html[data-theme="dark"] .seg button.on{color:#5db0ff}
+.seg button.hot{color:#0a6cff}
+.seg button:active{transform:none}
 </style>
 </head>
 <body data-state="disconnected">
@@ -637,8 +602,8 @@ html[data-theme="dark"] .power-wrap::before{
       </div>
     </div>
 
-    <p class="about">ProNet VPN · Design preview, version 4<br>
-    This page is a visual prototype. Servers and numbers shown are samples. Liquid glass material recreates the Kyant0/AndroidLiquidGlass look (Apache-2.0) natively for the web; switch and tabs technique inspired by bilalgursen/liquid-glass (MIT).</p>
+    <p class="about">ProNet VPN · Design preview, version 5<br>
+    This page is a visual prototype. Servers and numbers shown are samples. Tab lens and switch interactions follow the iOS liquid-glass behavior shown in Kyant0/AndroidLiquidGlass (Apache-2.0), recreated natively for the web.</p>
   </section>
 </main>
 
@@ -705,19 +670,106 @@ let selected = SERVERS[0];
 const pingClass = p => p < 80 ? "good" : p < 130 ? "mid" : "bad";
 const $ = id => document.getElementById(id);
 
-/* Tabs: left Servers, center Home, right Settings */
-const TAB_ORDER = ["servers","home","settings"];
-function showTab(tab){
-  document.querySelectorAll(".tab").forEach(t => t.classList.toggle("on", t.dataset.tab === tab));
-  document.body.dataset.tab = tab;
-  const bar = document.querySelector(".tabbar");
-  bar.classList.add("traveling");
-  $("lens").style.transform = "translateX(" + (TAB_ORDER.indexOf(tab) * 100) + "%)";
-  setTimeout(() => bar.classList.remove("traveling"), 560);
-  document.querySelectorAll(".screen").forEach(s => s.classList.toggle("active", s.id === "screen-" + tab));
-  window.scrollTo({top:0});
+
+/* Spring physics for the lens interactions: position and scale are
+   integrated per frame, underdamped so release overshoots slightly,
+   like the iOS liquid-glass lens settling. */
+function springTo(state, target, stiffness, damping, onFrame){
+  state.target = target; state.k = stiffness; state.c = damping;
+  if (state.raf) return;
+  let last = performance.now();
+  const step = now => {
+    const dt = Math.min((now - last) / 1000, .032); last = now;
+    const f = -state.k * (state.x - state.target) - state.c * state.v;
+    state.v += f * dt; state.x += state.v * dt;
+    onFrame(state.x);
+    if (Math.abs(state.x - state.target) > .05 || Math.abs(state.v) > .5){
+      state.raf = requestAnimationFrame(step);
+    } else { state.x = state.target; state.v = 0; state.raf = null; onFrame(state.x); }
+  };
+  state.raf = requestAnimationFrame(step);
 }
-document.querySelectorAll(".tab").forEach(t => t.addEventListener("click", () => showTab(t.dataset.tab)));
+const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/* Tabs: left Servers, center Home, right Settings.
+   The selected indicator is a lens: press and hold and it expands into a
+   transparent lens taller than the bar, drag and it follows the finger,
+   release and it springs into the nearest tab. Tap selects too. */
+const TAB_ORDER = ["servers","home","settings"];
+const tabbar = document.querySelector(".tabbar");
+const lens = $("lens");
+const tabBtns = [...document.querySelectorAll(".tab")];
+let currentTab = "home";
+const lensX = {x:0, v:0, target:0, k:200, c:24, raf:null};
+const lensS = {x:1, v:0, target:1, k:220, c:20, raf:null};
+function lensGeom(){
+  const w = (tabbar.clientWidth - 14) / 3;
+  return {w, xFor: i => i * w};
+}
+function drawLens(){
+  lens.style.transform = "translateX(" + lensX.x + "px) scale(" +
+    (1 + (lensS.x - 1) * .55) + "," + lensS.x + ")";
+}
+function moveLensTo(i, held){
+  const {xFor} = lensGeom();
+  if (reducedMotion){ lensX.x = xFor(i); lensS.x = 1; drawLens(); return; }
+  springTo(lensX, xFor(i), held ? 320 : 190, held ? 34 : 21, drawLens);
+  springTo(lensS, held ? 1.42 : 1, 240, 19, drawLens);
+}
+function markHot(i){
+  tabBtns.forEach((t, j) => t.classList.toggle("hot", j === i));
+}
+function showTab(tab, fromDrag){
+  currentTab = tab;
+  tabBtns.forEach(t => t.classList.toggle("on", t.dataset.tab === tab));
+  markHot(-1);
+  document.body.dataset.tab = tab;
+  document.querySelectorAll(".screen").forEach(sc =>
+    sc.classList.toggle("active", sc.id === "screen-" + tab));
+  window.scrollTo({top:0});
+  if (!fromDrag) moveLensTo(TAB_ORDER.indexOf(tab), false);
+}
+let navDrag = null;
+tabbar.addEventListener("pointerdown", e => {
+  const r = tabbar.getBoundingClientRect();
+  navDrag = {id:e.pointerId, moved:false};
+  tabbar.setPointerCapture(e.pointerId);
+  tabbar.classList.add("held");
+  const {w} = lensGeom();
+  const x = Math.max(0, Math.min(2 * w, e.clientX - r.left - 7 - w / 2));
+  if (reducedMotion){ lensX.x = x; lensS.x = 1.42; drawLens(); }
+  else {
+    springTo(lensX, x, 340, 34, drawLens);
+    springTo(lensS, 1.42, 260, 20, drawLens);
+  }
+  markHot(Math.round(x / w));
+  e.preventDefault();
+});
+tabbar.addEventListener("pointermove", e => {
+  if (!navDrag || e.pointerId !== navDrag.id) return;
+  navDrag.moved = true;
+  const r = tabbar.getBoundingClientRect();
+  const {w} = lensGeom();
+  const x = Math.max(0, Math.min(2 * w, e.clientX - r.left - 7 - w / 2));
+  if (reducedMotion){ lensX.x = x; drawLens(); }
+  else springTo(lensX, x, 340, 34, drawLens);
+  markHot(Math.round(x / w));
+});
+function navRelease(e){
+  if (!navDrag || e.pointerId !== navDrag.id) return;
+  navDrag = null;
+  tabbar.classList.remove("held");
+  const {w} = lensGeom();
+  const i = Math.max(0, Math.min(2, Math.round(lensX.target / w)));
+  showTab(TAB_ORDER[i], true);
+  moveLensTo(i, false);
+}
+tabbar.addEventListener("pointerup", navRelease);
+tabbar.addEventListener("pointercancel", navRelease);
+tabBtns.forEach(t => t.addEventListener("click", e => {
+  if (e.detail === 0) showTab(t.dataset.tab); /* keyboard */
+}));
+addEventListener("resize", () => moveLensTo(TAB_ORDER.indexOf(currentTab), false));
 $("home-server").addEventListener("click", () => showTab("servers"));
 
 /* Home server card */
@@ -756,133 +808,7 @@ function renderServers(filter=""){
   $("empty").style.display = any ? "none" : "block";
   document.querySelectorAll(".srow").forEach(r => r.addEventListener("click", () => {
     selected = SERVERS.find(s => s.code === r.dataset.code);
-    
-/* ===== v4 liquid-glass refraction engine =====
-   Generates a displacement map per glass element from its rounded-rect SDF:
-   displacement is strongest at the rim and decays inward, direction along
-   the SDF gradient, so the backdrop bends and compresses at the edge like a
-   real lens (the Kyant0/AndroidLiquidGlass look, recreated for web).
-   Applied as backdrop-filter: url(#filter) in Chromium; other browsers keep
-   the frosted-glass CSS fallback untouched. */
-(function(){
-  if (!window.CSS || !CSS.supports("backdrop-filter", "url(#x)")) return;
-  const NS = "http://www.w3.org/2000/svg";
-  const svg = document.createElementNS(NS, "svg");
-  svg.setAttribute("width","0"); svg.setAttribute("height","0");
-  svg.style.cssText = "position:absolute;width:0;height:0;overflow:hidden";
-  svg.innerHTML = "<defs></defs>";
-  document.body.appendChild(svg);
-  const defs = svg.querySelector("defs");
-
-  function sdf(x,y,w,h,r){
-    const qx = Math.abs(x-w/2)-(w/2-r), qy = Math.abs(y-h/2)-(h/2-r);
-    return Math.hypot(Math.max(qx,0),Math.max(qy,0)) + Math.min(Math.max(qx,qy),0) - r;
-  }
-  function makeMap(w,h,r,bezel){
-    const c = document.createElement("canvas"); c.width=w; c.height=h;
-    const ctx = c.getContext("2d"), img = ctx.createImageData(w,h);
-    for (let y=0;y<h;y++) for (let x=0;x<w;x++){
-      const d = sdf(x+.5,y+.5,w,h,r);
-      const t = Math.min(Math.max(-d/bezel,0),1);
-      const mag = Math.pow(1-t,2.1);
-      const e = 1.5;
-      let gx = sdf(x+e,y,w,h,r)-sdf(x-e,y,w,h,r);
-      let gy = sdf(x,y+e,w,h,r)-sdf(x,y-e,w,h,r);
-      const gl = Math.hypot(gx,gy)||1; gx/=gl; gy/=gl;
-      const i = (y*w+x)*4;
-      img.data[i]   = 128 + gx*mag*127;
-      img.data[i+1] = 128 + gy*mag*127;
-      img.data[i+2] = 128; img.data[i+3] = 255;
-    }
-    ctx.putImageData(img,0,0);
-    return c.toDataURL();
-  }
-
-  /* selector, corner radius (px or "pill"/"circle"), displacement scale,
-     bezel width, extra backdrop functions */
-  const TARGETS = [
-    [".tabbar",        "pill",   44, 30, "blur(2px) saturate(175%) brightness(1.05)"],
-    [".tabbar .lens",  "pill",   40, 26, "blur(.5px) saturate(190%) brightness(1.07)"],
-    [".power .face",   "circle", 74, 46, "blur(2px) saturate(180%) brightness(1.05)"],
-    [".seg",           "pill",   26, 20, "blur(2px) saturate(175%)"],
-    [".seg .seg-lens", "pill",   28, 20, "blur(1px) saturate(190%) brightness(1.07)"],
-    [".toggle .knob",  "circle", 15, 12, "blur(1px) saturate(200%) brightness(1.08)"],
-    [".search",        "pill",   32, 24, "blur(2px) saturate(175%)"],
-    [".import-btn",    "pill",   32, 24, "blur(2px) saturate(175%)"],
-    [".server-card",   26,       27, 28, "blur(3px) saturate(170%)"],
-    [".speed",         26,       24, 26, "blur(3px) saturate(170%)"],
-    [".usage",         26,       24, 26, "blur(3px) saturate(170%)"],
-    [".group",         32,       16, 26, "blur(3px) saturate(165%)"],
-    [".sgroup",        32,       16, 26, "blur(3px) saturate(165%)"],
-    [".sheet",         38,       30, 30, "blur(3px) saturate(175%)"]
-  ];
-  const live = []; /* {el, disp, base} for press morphing */
-  let uid = 0;
-
-  function refract(el, radius, scale, bezel, extra){
-    const w = Math.round(el.offsetWidth), h = Math.round(el.offsetHeight);
-    if (!w || !h) return;
-    const r = radius === "pill" || radius === "circle"
-      ? Math.min(w,h)/2 : Math.min(radius, w/2, h/2);
-    /* Half-resolution maps for large surfaces: same look, cheaper. */
-    const k = (w*h > 60000) ? 0.5 : 1;
-    const mw = Math.max(2,Math.round(w*k)), mh = Math.max(2,Math.round(h*k));
-    const id = "lg" + (uid++);
-    const f = document.createElementNS(NS,"filter");
-    f.id = id;
-    f.setAttribute("filterUnits","userSpaceOnUse");
-    f.setAttribute("x",-60); f.setAttribute("y",-60);
-    f.setAttribute("width",w+120); f.setAttribute("height",h+120);
-    f.setAttribute("color-interpolation-filters","sRGB");
-    f.innerHTML =
-      '<feImage href="' + makeMap(mw,mh,r*k,bezel*k) + '" x="0" y="0" width="' + w +
-      '" height="' + h + '" preserveAspectRatio="none" result="map"/>' +
-      '<feDisplacementMap in="SourceGraphic" in2="map" scale="' + scale +
-      '" xChannelSelector="R" yChannelSelector="G"/>';
-    defs.appendChild(f);
-    el.style.backdropFilter = "url(#" + id + ") " + extra;
-    live.push({el, disp:f.querySelector("feDisplacementMap"), base:scale});
-  }
-
-  function build(){
-    defs.innerHTML = ""; live.length = 0; uid = 0;
-    for (const [sel, radius, scale, bezel, extra] of TARGETS)
-      document.querySelectorAll(sel).forEach(el => refract(el, radius, scale, bezel, extra));
-  }
-  build();
-  /* Server rows are re-rendered on search/select; rebuild glass after. */
-  const lists = document.getElementById("server-lists");
-  if (lists) new MutationObserver(() => {
-    clearTimeout(build._t); build._t = setTimeout(build, 120);
-  }).observe(lists, {childList:true});
-  let rz; addEventListener("resize", () => {
-    clearTimeout(rz); rz = setTimeout(build, 200);
-  });
-
-  /* Press morph: glass refracts harder while pressed, springs back. */
-  function morph(entry, to, dur){
-    const from = parseFloat(entry.disp.getAttribute("scale")) || entry.base;
-    const t0 = performance.now();
-    (function step(t){
-      const p = Math.min((t-t0)/dur, 1);
-      const ease = 1 - Math.pow(1-p, 3);
-      entry.disp.setAttribute("scale", from + (to-from)*ease);
-      if (p < 1) requestAnimationFrame(step);
-    })(t0);
-  }
-  document.addEventListener("pointerdown", e => {
-    for (const entry of live)
-      if (entry.el.contains(e.target) || entry.el === e.target)
-        morph(entry, entry.base * 1.55, 180);
-  }, {passive:true});
-  ["pointerup","pointercancel"].forEach(ev =>
-    document.addEventListener(ev, () => {
-      for (const entry of live) morph(entry, entry.base, 420);
-    }, {passive:true}));
-})();
-
-showTab("home");
-renderHome(); renderServers($("search").value);
+    renderHome(); renderServers($("search").value);
     setTimeout(() => showTab("home"), 260);
   }));
 }
@@ -930,30 +856,59 @@ function toggleConnect(){
 }
 $("power").addEventListener("click", toggleConnect);
 
-/* Liquid-glass switches: tap to flip, or hold the lens knob and drag it. */
+/* Switches like iOS liquid glass: white thumb at rest; hold and the thumb
+   expands into a transparent lens bigger than the track; drag it across;
+   release and it springs to on or off and shrinks back. Tap toggles. */
 document.querySelectorAll(".toggle").forEach(t => {
-  let startX = null, dragged = false;
+  const knob = t.querySelector(".knob");
+  const TRAVEL = 22;
+  const kx = {x: t.getAttribute("aria-checked") === "true" ? TRAVEL : 0,
+              v:0, target:0, k:240, c:22, raf:null};
+  kx.target = kx.x;
+  const ks = {x:1, v:0, target:1, k:260, c:20, raf:null};
+  const draw = () => {
+    knob.style.transform = "translateX(" + kx.x + "px) scale(" +
+      (1 + (ks.x - 1) * 1.25) + "," + (1 + (ks.x - 1) * .72) + ")";
+  };
+  draw();
+  const settle = on => {
+    t.setAttribute("aria-checked", on);
+    if (reducedMotion){ kx.x = on ? TRAVEL : 0; ks.x = 1; draw(); return; }
+    springTo(kx, on ? TRAVEL : 0, 230, 19, draw);
+    springTo(ks, 1, 260, 19, draw);
+  };
+  let drag = null;
   t.addEventListener("pointerdown", e => {
-    startX = e.clientX; dragged = false;
-    t.classList.add("pressing");
+    drag = {id:e.pointerId, startX:e.clientX, startKx:kx.x, moved:false, t0:performance.now()};
     t.setPointerCapture(e.pointerId);
+    t.classList.add("held");
+    if (reducedMotion){ ks.x = 1.5; draw(); }
+    else springTo(ks, 1.5, 300, 20, draw);
+    e.preventDefault();
   });
   t.addEventListener("pointermove", e => {
-    if (startX === null) return;
-    if (Math.abs(e.clientX - startX) > 6){
-      dragged = true;
-      t.classList.add("dragging");
-      const r = t.getBoundingClientRect();
-      t.setAttribute("aria-checked", (e.clientX - r.left) > r.width / 2);
-    }
+    if (!drag || e.pointerId !== drag.id) return;
+    const dx = e.clientX - drag.startX;
+    if (Math.abs(dx) > 4) drag.moved = true;
+    const x = Math.max(0, Math.min(TRAVEL, drag.startKx + dx));
+    t.setAttribute("aria-checked", x > TRAVEL / 2);
+    if (reducedMotion){ kx.x = x; draw(); }
+    else springTo(kx, x, 420, 38, draw);
   });
-  const end = () => { t.classList.remove("pressing","dragging"); startX = null; };
-  t.addEventListener("pointerup", end);
-  t.addEventListener("pointercancel", end);
-  t.addEventListener("click", () => {
-    if (dragged){ dragged = false; return; }
-    t.setAttribute("aria-checked", t.getAttribute("aria-checked") !== "true");
+  const release = e => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const wasTap = !drag.moved && performance.now() - drag.t0 < 350;
+    drag = null;
+    t.classList.remove("held");
+    if (wasTap) settle(t.getAttribute("aria-checked") !== "true");
+    else settle(kx.target > TRAVEL / 2);
+  };
+  t.addEventListener("pointerup", release);
+  t.addEventListener("pointercancel", release);
+  t.addEventListener("click", e => {
+    if (e.detail === 0) settle(t.getAttribute("aria-checked") !== "true");
   });
+  t._settle = settle; t._kx = kx; t._ks = ks; t._draw = draw;
 });
 
 /* Appearance: System (left) / Light (center) / Dark (right), default System.
@@ -972,13 +927,57 @@ function applyAppearance(choice, save = true){
     b.classList.toggle("on", on);
     b.setAttribute("aria-checked", on);
   });
-  seg.classList.add("traveling");
-  segLens.style.transform = "translateX(" + (APPEARANCES.indexOf(choice) * 100) + "%)";
-  setTimeout(() => seg.classList.remove("traveling"), 560);
+  moveSegLens(APPEARANCES.indexOf(choice), segHeld);
   if (save){ try { localStorage.setItem("pronet-appearance", choice); } catch(e){} }
 }
+const segX = {x:0, v:0, target:0, k:220, c:22, raf:null};
+const segS = {x:1, v:0, target:1, k:260, c:20, raf:null};
+let segHeld = false;
+function drawSeg(){
+  segLens.style.transform = "translateX(" + segX.x + "px) scale(" +
+    (1 + (segS.x - 1) * .5) + "," + segS.x + ")";
+}
+function moveSegLens(i, held){
+  const w = (seg.clientWidth - 8) / 3;
+  if (reducedMotion){ segX.x = i * w; segS.x = 1; drawSeg(); return; }
+  springTo(segX, i * w, held ? 340 : 200, held ? 34 : 21, drawSeg);
+  springTo(segS, held ? 1.38 : 1, 260, 20, drawSeg);
+}
+let segDrag = null;
+seg.addEventListener("pointerdown", e => {
+  segDrag = {id:e.pointerId}; segHeld = true;
+  seg.setPointerCapture(e.pointerId);
+  seg.classList.add("held");
+  const r = seg.getBoundingClientRect(), w = (seg.clientWidth - 8) / 3;
+  const x = Math.max(0, Math.min(2 * w, e.clientX - r.left - 4 - w / 2));
+  if (reducedMotion){ segX.x = x; segS.x = 1.38; drawSeg(); }
+  else { springTo(segX, x, 340, 34, drawSeg); springTo(segS, 1.38, 260, 20, drawSeg); }
+  seg.querySelectorAll("button").forEach((b,j)=>b.classList.toggle("hot", j===Math.round(x/w)));
+  e.preventDefault();
+});
+seg.addEventListener("pointermove", e => {
+  if (!segDrag || e.pointerId !== segDrag.id) return;
+  const r = seg.getBoundingClientRect(), w = (seg.clientWidth - 8) / 3;
+  const x = Math.max(0, Math.min(2 * w, e.clientX - r.left - 4 - w / 2));
+  if (reducedMotion){ segX.x = x; drawSeg(); }
+  else springTo(segX, x, 340, 34, drawSeg);
+  seg.querySelectorAll("button").forEach((b,j)=>b.classList.toggle("hot", j===Math.round(x/w)));
+});
+function segRelease(e){
+  if (!segDrag || e.pointerId !== segDrag.id) return;
+  segDrag = null; segHeld = false;
+  seg.classList.remove("held");
+  seg.querySelectorAll("button").forEach(b=>b.classList.remove("hot"));
+  const w = (seg.clientWidth - 8) / 3;
+  const i = Math.max(0, Math.min(2, Math.round(segX.target / w)));
+  applyAppearance(APPEARANCES[i]);
+}
+seg.addEventListener("pointerup", segRelease);
+seg.addEventListener("pointercancel", segRelease);
 seg.querySelectorAll("button").forEach(b =>
-  b.addEventListener("click", () => applyAppearance(b.dataset.appearance)));
+  b.addEventListener("click", e => {
+    if (e.detail === 0) applyAppearance(b.dataset.appearance);
+  }));
 schemeQuery.addEventListener("change", () => {
   if (document.documentElement.dataset.appearance === "system")
     applyAppearance("system", false);
@@ -1003,6 +1002,24 @@ renderHome();
 renderServers();
 const startTab = location.hash.replace("#","");
 if (["servers","home","settings"].includes(startTab)) showTab(startTab);
+moveLensTo(TAB_ORDER.indexOf(currentTab), false);
+/* Screenshot hooks: ?demo=nav-hold | switch-hold | seg-hold freezes the
+   expanded-lens state so it can be captured without a real finger. */
+const demo = new URLSearchParams(location.search).get("demo");
+if (demo === "nav-hold"){
+  tabbar.classList.add("held");
+  const {w} = lensGeom();
+  lensX.x = lensX.target = w * .55; lensS.x = lensS.target = 1.42;
+  markHot(1); drawLens();
+} else if (demo === "switch-hold"){
+  const t = document.querySelector(".toggle");
+  t.classList.add("held");
+  t._kx.x = t._kx.target = 11; t._ks.x = t._ks.target = 1.5; t._draw();
+} else if (demo === "seg-hold"){
+  seg.classList.add("held");
+  const w = (seg.clientWidth - 8) / 3;
+  segX.x = segX.target = w * .6; segS.x = segS.target = 1.38; drawSeg();
+}
 </script>
 </body>
 </html>
