@@ -1,0 +1,579 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ProNet VPN</title>
+<meta name="description" content="ProNet VPN - a simple one-tap VPN client with professional settings and network tools.">
+<style>
+:root{
+  --label:#14161c; --label2:rgba(20,22,28,.58); --label3:rgba(20,22,28,.38);
+  --accent:#0a63d8; --green:#2f9e44; --amber:#e8890c; --red:#e03131;
+  --glass:rgba(255,255,255,.46); --glass-strong:rgba(255,255,255,.66);
+  --glass-edge:rgba(255,255,255,.85); --glass-edge-lo:rgba(20,30,60,.08);
+  --card-shadow:0 10px 34px rgba(70,90,140,.13),0 2px 8px rgba(70,90,140,.07);
+  --hairline:rgba(20,22,28,.09);
+  --power-face:rgba(196,216,250,.62); --power-halo:rgba(205,224,252,.5);
+  --power-ink:#16294d;
+  --connect-face:rgba(178,202,240,.66);
+  --selected-pill:rgba(255,255,255,.92);
+  --toggle-off:rgba(120,130,150,.32); --toggle-on:#34c759;
+  --spring:cubic-bezier(.32,1.35,.45,1);
+  --ease:cubic-bezier(.32,.72,.24,1);
+}
+*{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html{scrollbar-width:none}
+::-webkit-scrollbar{display:none}
+body{
+  font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  color:var(--label); min-height:100dvh; overflow-x:hidden;
+  background:
+    radial-gradient(560px 420px at 8% -4%, rgba(176,205,248,.75), transparent 62%),
+    radial-gradient(520px 420px at 96% 2%, rgba(250,238,196,.8), transparent 60%),
+    radial-gradient(560px 480px at 2% 96%, rgba(250,214,222,.72), transparent 62%),
+    radial-gradient(520px 440px at 98% 92%, rgba(190,216,248,.66), transparent 62%),
+    linear-gradient(180deg,#f4f7fd 0%,#fbfcfe 46%,#f6f8fc 100%);
+  background-attachment:fixed;
+}
+.phone{max-width:430px;margin:0 auto;padding:calc(18px + env(safe-area-inset-top)) 20px 132px;position:relative}
+.screen{display:none}
+.screen.active{display:block;animation:rise .45s var(--ease)}
+@keyframes rise{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+
+/* Liquid glass material: frost + saturation, lit rim top and bottom,
+   darkened outer hairline, soft shadow. No flat white border. */
+.glass{
+  background:var(--glass);
+  -webkit-backdrop-filter:blur(22px) saturate(180%);
+  backdrop-filter:blur(22px) saturate(180%);
+  box-shadow:var(--card-shadow),
+    inset 0 1px 0 var(--glass-edge),
+    inset 0 -1px 0 rgba(255,255,255,.45),
+    inset 1px 0 0 rgba(255,255,255,.35),
+    inset -1px 0 0 rgba(255,255,255,.35),
+    0 0 0 .5px var(--glass-edge-lo);
+}
+button{font:inherit;color:inherit;background:none;border:none;cursor:pointer}
+button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+/* ---------- Home ---------- */
+.brand{text-align:center;font-size:23px;font-weight:700;letter-spacing:-.02em;margin:10px 0 6px}
+.brand small{display:block;font-size:12.5px;font-weight:600;color:var(--label2);letter-spacing:.14em;text-transform:uppercase;margin-top:3px}
+.power-wrap{display:flex;justify-content:center;margin:44px 0 34px}
+.power{
+  width:248px;height:248px;border-radius:78px;position:relative;
+  display:grid;place-items:center;
+  transition:transform .5s var(--spring);
+}
+.power::before{ /* halo */
+  content:"";position:absolute;inset:-22px;border-radius:96px;
+  background:var(--power-halo);
+  -webkit-backdrop-filter:blur(14px) saturate(160%);backdrop-filter:blur(14px) saturate(160%);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.8),0 18px 44px rgba(90,120,190,.16);
+  z-index:-1;transition:background .5s var(--ease);
+}
+.power .face{
+  position:absolute;inset:0;border-radius:78px;background:var(--power-face);
+  -webkit-backdrop-filter:blur(20px) saturate(190%);backdrop-filter:blur(20px) saturate(190%);
+  box-shadow:inset 0 1.5px 0 rgba(255,255,255,.95),inset 0 -14px 28px rgba(120,160,235,.28),
+    inset 14px 0 28px rgba(255,255,255,.35),inset -14px 0 28px rgba(120,160,235,.16),
+    0 0 0 .5px rgba(90,120,190,.14);
+  transition:background .5s var(--ease);
+}
+.power svg{width:104px;height:104px;position:relative;color:var(--power-ink);transition:color .4s var(--ease)}
+.power:active{transform:scale(.965)}
+body[data-state="connecting"] .power .face{background:rgba(214,230,252,.78)}
+body[data-state="connecting"] .power{animation:pulse 1.15s var(--ease) infinite}
+@keyframes pulse{0%,100%{transform:scale(1)}50%{transform:scale(1.022)}}
+body[data-state="connected"] .power .face{background:rgba(168,226,196,.66)}
+body[data-state="connected"] .power::before{background:rgba(196,240,216,.55)}
+body[data-state="connected"] .power svg{color:#14532d}
+.status{text-align:center}
+.status h1{font-size:41px;font-weight:800;letter-spacing:-.025em;line-height:1.08}
+.status p{font-size:17px;color:var(--label2);font-weight:500;margin-top:8px}
+.server-card{
+  margin-top:34px;border-radius:30px;padding:16px;width:100%;
+  display:flex;align-items:center;gap:12px;text-align:left;
+  transition:transform .35s var(--spring);
+}
+.server-card:active{transform:scale(.982)}
+.flag{width:48px;height:48px;border-radius:50%;overflow:hidden;flex:none;
+  box-shadow:0 2px 8px rgba(30,40,70,.18),inset 0 0 0 .5px rgba(20,22,28,.08)}
+.flag svg{width:100%;height:100%;display:block}
+.server-meta{flex:1;min-width:0}
+.server-meta .name{display:block;font-size:17.5px;font-weight:700;letter-spacing:-.015em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.server-meta .proto{font-size:13.5px;color:var(--label2);font-weight:500;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ping{font-size:15.5px;font-weight:700;font-variant-numeric:tabular-nums;flex:none}
+.ping.good{color:var(--green)} .ping.mid{color:var(--amber)} .ping.bad{color:var(--red)}
+.chev{color:var(--label3);flex:none;display:grid;place-items:center}
+.speeds{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:14px}
+.speed{border-radius:30px;padding:20px 12px 18px;text-align:center}
+.speed .chip{width:44px;height:44px;border-radius:15px;margin:0 auto 12px;display:grid;place-items:center}
+.speed .chip.down{background:rgba(170,196,238,.55);color:#2c4a7c}
+.speed .chip.up{background:rgba(188,228,200,.6);color:#1e6b3a}
+.speed .value{font-size:26px;font-weight:800;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.speed .unit{font-size:16px;font-weight:700}
+.speed .cap{font-size:15.5px;color:var(--label2);font-weight:500;margin-top:4px}
+.connect-btn{
+  margin-top:16px;width:100%;padding:21px;border-radius:999px;
+  font-size:19px;font-weight:700;letter-spacing:-.01em;color:#16294d;
+  background:var(--connect-face);
+  -webkit-backdrop-filter:blur(22px) saturate(190%);backdrop-filter:blur(22px) saturate(190%);
+  box-shadow:0 14px 34px rgba(90,120,200,.24),inset 0 1.5px 0 rgba(255,255,255,.95),
+    inset 0 -8px 18px rgba(110,150,230,.3),0 0 0 .5px rgba(90,120,190,.16);
+  transition:transform .4s var(--spring),background .4s var(--ease);
+}
+.connect-btn:active{transform:scale(.975)}
+body[data-state="connected"] .connect-btn{background:rgba(186,234,206,.72);color:#14532d}
+.usage{margin-top:14px;border-radius:30px;padding:18px 20px}
+.usage .row{display:flex;justify-content:space-between;align-items:baseline}
+.usage .t{font-size:16px;font-weight:700}
+.usage .v{font-size:14.5px;color:var(--label2);font-weight:600;font-variant-numeric:tabular-nums}
+.usage .bar{height:9px;border-radius:99px;background:rgba(120,140,180,.2);margin-top:12px;overflow:hidden}
+.usage .fill{height:100%;width:64%;border-radius:99px;
+  background:linear-gradient(90deg,#5aa2f0,#2f7fe0);transition:width .8s var(--ease)}
+.usage .note{font-size:13px;color:var(--label2);font-weight:500;margin-top:10px}
+.activate{
+  margin-top:14px;width:100%;border-radius:30px;padding:18px 20px;
+  display:flex;align-items:center;gap:14px;text-align:left;
+  transition:transform .35s var(--spring);
+}
+.activate:active{transform:scale(.982)}
+.activate .key{width:44px;height:44px;border-radius:15px;flex:none;display:grid;place-items:center;
+  background:rgba(250,230,170,.65);color:#8a6108}
+.activate .name{font-size:16.5px;font-weight:700}
+.activate .sub{font-size:14px;color:var(--label2);font-weight:500;margin-top:2px}
+
+/* ---------- Servers ---------- */
+.page-title{font-size:34px;font-weight:800;letter-spacing:-.025em;margin:12px 2px 4px}
+.page-sub{font-size:15.5px;color:var(--label2);font-weight:500;margin:0 2px 18px}
+.search{
+  border-radius:999px;padding:15px 20px;display:flex;align-items:center;gap:11px;
+  position:sticky;top:calc(10px + env(safe-area-inset-top));z-index:5;
+}
+.search svg{color:var(--label3);flex:none}
+.search input{border:none;background:none;font:inherit;font-size:16.5px;font-weight:500;width:100%;color:var(--label)}
+.search input::placeholder{color:var(--label3)}
+.search input:focus{outline:none}
+.section-label{font-size:15px;font-weight:700;color:#4a5a78;margin:26px 6px 10px;letter-spacing:.01em}
+.group{border-radius:32px;padding:8px 0;overflow:hidden}
+.srow{
+  width:100%;display:flex;align-items:center;gap:12px;text-align:left;
+  padding:14px 16px;position:relative;transition:background .25s var(--ease);
+}
+.srow + .srow::before{content:"";position:absolute;top:0;left:90px;right:20px;height:.5px;background:var(--hairline)}
+.srow:active{background:rgba(255,255,255,.35)}
+.srow.selected{background:rgba(196,216,250,.5)}
+.srow .flag{width:48px;height:48px}
+.srow .name{display:block;font-size:16.5px;font-weight:700;letter-spacing:-.015em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.srow .proto{font-size:14px;color:var(--label2);font-weight:500;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.srow .ping{margin-left:6px}
+.srow .check{color:var(--accent);flex:none;display:none}
+.srow.selected .check{display:grid;place-items:center}
+.import-btn{
+  margin-top:22px;width:100%;padding:18px;border-radius:999px;font-size:16.5px;font-weight:700;color:#16294d;
+  transition:transform .4s var(--spring);
+}
+.import-btn:active{transform:scale(.975)}
+.empty{display:none;text-align:center;color:var(--label2);font-weight:600;padding:34px 0 8px;font-size:15.5px}
+
+/* ---------- Settings ---------- */
+.sgroup{border-radius:32px;padding:6px 0;overflow:hidden}
+.set-row{display:flex;align-items:center;gap:14px;padding:15px 20px;position:relative;min-height:60px}
+.set-row + .set-row::before{content:"";position:absolute;top:0;left:20px;right:20px;height:.5px;background:var(--hairline)}
+.set-row .ic{width:36px;height:36px;border-radius:11px;flex:none;display:grid;place-items:center;color:#fff}
+.set-row .meta{flex:1;min-width:0}
+.set-row .name{font-size:16.5px;font-weight:600;letter-spacing:-.01em}
+.set-row .sub{font-size:13.5px;color:var(--label2);font-weight:500;margin-top:1px;line-height:1.35}
+.set-row .val{font-size:15.5px;color:var(--label2);font-weight:600;flex:none}
+.toggle{width:52px;height:32px;border-radius:99px;background:var(--toggle-off);flex:none;position:relative;
+  transition:background .35s var(--ease)}
+.toggle::after{content:"";position:absolute;top:2px;left:2px;width:28px;height:28px;border-radius:50%;
+  background:#fff;box-shadow:0 2px 7px rgba(20,30,60,.28),inset 0 1px 0 #fff;
+  transition:transform .4s var(--spring)}
+.toggle[aria-checked="true"]{background:var(--toggle-on)}
+.toggle[aria-checked="true"]::after{transform:translateX(20px)}
+.seg{display:flex;background:rgba(120,140,180,.18);border-radius:99px;padding:3px;flex:none}
+.seg button{padding:7px 15px;border-radius:99px;font-size:14px;font-weight:700;color:var(--label2);
+  transition:all .35s var(--spring)}
+.seg button.on{background:var(--selected-pill);color:var(--label);box-shadow:0 2px 9px rgba(70,90,140,.2)}
+.about{text-align:center;color:var(--label2);font-size:13.5px;font-weight:500;line-height:1.55;margin:28px 18px 0}
+
+/* ---------- Tab bar ---------- */
+.tabbar{
+  position:fixed;left:50%;transform:translateX(-50%);
+  bottom:calc(16px + env(safe-area-inset-bottom));z-index:20;
+  width:min(398px,calc(100vw - 32px));
+  border-radius:999px;padding:7px;display:grid;grid-template-columns:1fr 1fr 1fr;
+  background:rgba(255,255,255,.42);
+  -webkit-backdrop-filter:blur(26px) saturate(190%);backdrop-filter:blur(26px) saturate(190%);
+  box-shadow:0 18px 44px rgba(70,90,140,.22),inset 0 1px 0 rgba(255,255,255,.9),
+    inset 0 -1px 0 rgba(255,255,255,.4),0 0 0 .5px rgba(20,30,60,.07);
+}
+.tab{
+  border-radius:999px;padding:9px 0 7px;display:flex;flex-direction:column;align-items:center;gap:3px;
+  font-size:12.5px;font-weight:600;color:var(--label);min-height:56px;justify-content:center;
+  transition:background .4s var(--spring),transform .3s var(--spring);
+}
+.tab:active{transform:scale(.95)}
+.tab.on{background:var(--selected-pill);box-shadow:0 4px 16px rgba(70,90,140,.18),inset 0 1px 0 #fff}
+
+/* ---------- Activation sheet ---------- */
+.scrim{position:fixed;inset:0;background:rgba(30,40,70,.28);opacity:0;pointer-events:none;
+  transition:opacity .35s var(--ease);z-index:30;
+  -webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px)}
+.scrim.open{opacity:1;pointer-events:auto}
+.sheet{
+  position:fixed;left:50%;bottom:calc(14px + env(safe-area-inset-bottom));z-index:31;
+  width:min(398px,calc(100vw - 28px));border-radius:38px;padding:26px 24px 22px;
+  transform:translate(-50%,calc(100% + 40px));transition:transform .55s var(--spring);
+  background:rgba(252,253,255,.78);
+  -webkit-backdrop-filter:blur(30px) saturate(190%);backdrop-filter:blur(30px) saturate(190%);
+  box-shadow:0 24px 60px rgba(50,70,120,.3),inset 0 1px 0 #fff,0 0 0 .5px rgba(20,30,60,.07);
+}
+.sheet.open{transform:translate(-50%,0)}
+.sheet h2{font-size:22px;font-weight:800;letter-spacing:-.02em}
+.sheet p{font-size:15px;color:var(--label2);font-weight:500;line-height:1.5;margin:8px 0 18px}
+.sheet input{
+  width:100%;padding:16px 18px;border-radius:20px;border:none;font:inherit;
+  font-size:16px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;
+  background:rgba(120,140,180,.14);color:var(--label);
+}
+.sheet input::placeholder{color:var(--label3);letter-spacing:.02em;text-transform:none}
+.sheet .go{margin-top:14px;width:100%;padding:17px;border-radius:999px;font-size:16.5px;font-weight:700;
+  color:#fff;background:var(--accent);box-shadow:0 12px 28px rgba(10,99,216,.35);
+  transition:transform .4s var(--spring)}
+.sheet .go:active{transform:scale(.97)}
+.sheet .msg{font-size:14px;font-weight:600;text-align:center;margin-top:13px;min-height:18px;color:var(--label2)}
+
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important}
+}
+</style>
+</head>
+<body data-state="disconnected">
+<main class="phone">
+
+  <!-- Servers (left) -->
+  <section class="screen" id="screen-servers" aria-label="Servers">
+    <h1 class="page-title">Servers</h1>
+    <p class="page-sub">Sample servers for the design preview.</p>
+    <label class="search glass">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.8-3.8"/></svg>
+      <input id="search" type="search" placeholder="Search servers" autocomplete="off">
+    </label>
+    <div id="server-lists"></div>
+    <p class="empty" id="empty">No servers match your search.</p>
+    <button class="import-btn glass" id="import-btn">Import subscription</button>
+  </section>
+
+  <!-- Home (center) -->
+  <section class="screen active" id="screen-home" aria-label="Home">
+    <div class="brand">ProNet<small>ProNet VPN</small></div>
+    <div class="power-wrap">
+      <button class="power" id="power" aria-label="Connect">
+        <span class="face"></span>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round">
+          <path d="M12 3.2v7.6"/><path d="M6.3 6.1a8.2 8.2 0 1 0 11.4 0"/>
+        </svg>
+      </button>
+    </div>
+    <div class="status">
+      <h1 id="status-title">Not connected</h1>
+      <p id="status-sub">Your traffic isn't protected yet</p>
+    </div>
+
+    <button class="server-card glass" id="home-server" aria-label="Choose server">
+      <span class="flag" id="home-flag"></span>
+      <span class="server-meta">
+        <span class="name" id="home-server-name"></span>
+        <span class="proto" id="home-server-proto" style="display:block"></span>
+      </span>
+      <span class="ping good" id="home-ping"></span>
+      <span class="chev"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m9 5 7 7-7 7"/></svg></span>
+    </button>
+
+    <div class="speeds">
+      <div class="speed glass">
+        <div class="chip down"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v13"/><path d="m6 12 6 6 6-6"/></svg></div>
+        <div class="value"><span id="dl">0</span> <span class="unit">MB/s</span></div>
+        <div class="cap">Download</div>
+      </div>
+      <div class="speed glass">
+        <div class="chip up"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V7"/><path d="m6 12 6-6 6 6"/></svg></div>
+        <div class="value"><span id="ul">0</span> <span class="unit">MB/s</span></div>
+        <div class="cap">Upload</div>
+      </div>
+    </div>
+
+    <button class="connect-btn" id="connect">Connect</button>
+
+    <div class="usage glass">
+      <div class="row"><span class="t">Today's usage</span><span class="v" id="usage-v">640 MB of 1 GB free</span></div>
+      <div class="bar"><div class="fill" id="usage-fill"></div></div>
+      <p class="note">Free plan resets every day. Sample numbers for the preview.</p>
+    </div>
+
+    <button class="activate glass" id="activate">
+      <span class="key"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4.5"/><path d="m11.2 11.8 8.3-8.3"/><path d="M16 7l3 3"/></svg></span>
+      <span style="flex:1">
+        <span class="name">Activate ProNet Plus</span>
+        <span class="sub" style="display:block">Enter the code from Telegram. No account, no email.</span>
+      </span>
+      <span class="chev"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m9 5 7 7-7 7"/></svg></span>
+    </button>
+  </section>
+
+  <!-- Settings (right) -->
+  <section class="screen" id="screen-settings" aria-label="Settings">
+    <h1 class="page-title">Settings</h1>
+    <p class="page-sub">Simple on the surface, professional underneath.</p>
+
+    <p class="section-label">Connection</p>
+    <div class="sgroup glass">
+      <div class="set-row">
+        <span class="ic" style="background:#0a63d8"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/><circle cx="12" cy="12" r="3.4"/></svg></span>
+        <span class="meta"><span class="name">Protocol</span><span class="sub" style="display:block">Chosen automatically per server</span></span>
+        <span class="val">Auto</span>
+      </div>
+      <div class="set-row">
+        <span class="ic" style="background:#34c759"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4.5 13.5H11L9.5 22 19 10h-6.5L13 2Z"/></svg></span>
+        <span class="meta"><span class="name">Auto-connect</span><span class="sub" style="display:block">Connect when the app opens</span></span>
+        <button class="toggle" role="switch" aria-checked="true" aria-label="Auto-connect"></button>
+      </div>
+      <div class="set-row">
+        <span class="ic" style="background:#ff383c"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 5 5.8v5.4c0 4.6 3 7.7 7 9.3 4-1.6 7-4.7 7-9.3V5.8L12 3Z"/></svg></span>
+        <span class="meta"><span class="name">Kill switch</span><span class="sub" style="display:block">Android system setting, opens VPN settings</span></span>
+        <span class="chev"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m9 5 7 7-7 7"/></svg></span>
+      </div>
+      <div class="set-row">
+        <span class="ic" style="background:#7d5ae0"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h13M4 17h13"/><circle cx="19" cy="7" r="2.2"/><circle cx="19" cy="17" r="2.2" transform="translate(-14 0)"/></svg></span>
+        <span class="meta"><span class="name">Split tunneling</span><span class="sub" style="display:block">Choose which apps use the tunnel</span></span>
+        <button class="toggle" role="switch" aria-checked="false" aria-label="Split tunneling"></button>
+      </div>
+    </div>
+
+    <p class="section-label">Network</p>
+    <div class="sgroup glass">
+      <div class="set-row">
+        <span class="ic" style="background:#0aa5c4"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="8.6"/><path d="M3.4 12h17.2M12 3.4c2.4 2.3 3.6 5.2 3.6 8.6s-1.2 6.3-3.6 8.6c-2.4-2.3-3.6-5.2-3.6-8.6s1.2-6.3 3.6-8.6Z"/></svg></span>
+        <span class="meta"><span class="name">DNS</span><span class="sub" style="display:block">Resolved inside the tunnel</span></span>
+        <span class="val">Automatic</span>
+      </div>
+      <div class="set-row">
+        <span class="ic" style="background:#5e5ce6"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M4 18V8M10 18V5M16 18v-8M21 18H3"/></svg></span>
+        <span class="meta"><span class="name">IPv6</span><span class="sub" style="display:block">Route IPv6 through the tunnel</span></span>
+        <button class="toggle" role="switch" aria-checked="false" aria-label="IPv6"></button>
+      </div>
+      <div class="set-row">
+        <span class="ic" style="background:#e8890c"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 3v4h-4"/></svg></span>
+        <span class="meta"><span class="name">Subscription update</span><span class="sub" style="display:block">Refresh servers silently</span></span>
+        <span class="val">Every 6 h</span>
+      </div>
+    </div>
+
+    <p class="section-label">Plan</p>
+    <div class="sgroup glass">
+      <div class="set-row">
+        <span class="ic" style="background:#c9930a"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4.5"/><path d="m11.2 11.8 8.3-8.3"/><path d="M16 7l3 3"/></svg></span>
+        <span class="meta"><span class="name">Activation code</span><span class="sub" style="display:block">Free plan, 1 GB per day</span></span>
+        <button class="val" id="activate-2" style="color:var(--accent)">Activate</button>
+      </div>
+      <div class="set-row">
+        <span class="ic" style="background:#30b0c7"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg></span>
+        <span class="meta"><span class="name">Appearance</span></span>
+        <span class="seg" role="group" aria-label="Appearance">
+          <button class="on">Light</button><button>Dark</button>
+        </span>
+      </div>
+    </div>
+
+    <p class="about">ProNet VPN · Design preview, version 1<br>
+    This page is a visual prototype. Servers and numbers shown are samples.</p>
+  </section>
+</main>
+
+<nav class="tabbar" aria-label="Main">
+  <button class="tab" data-tab="servers">
+    <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="8.6"/><path d="M3.4 12h17.2M12 3.4c2.4 2.3 3.6 5.2 3.6 8.6s-1.2 6.3-3.6 8.6c-2.4-2.3-3.6-5.2-3.6-8.6s1.2-6.3 3.6-8.6Z"/></svg>
+    Servers
+  </button>
+  <button class="tab on" data-tab="home">
+    <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M12 3.4v6.8"/><path d="M6.6 6.4a8 8 0 1 0 10.8 0"/></svg>
+    Home
+  </button>
+  <button class="tab" data-tab="settings">
+    <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09c.24.8.86 1.42 1.66 1.51.62.1 1.25-.1 1.7-.54l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06c-.45.45-.65 1.08-.55 1.7.1.8.72 1.42 1.52 1.66H21a2 2 0 1 1 0 4h-.09c-.8.24-1.42.86-1.51 1.66Z"/></svg>
+    Settings
+  </button>
+</nav>
+
+<div class="scrim" id="scrim"></div>
+<div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-label="Activate ProNet Plus">
+  <h2>Activate ProNet Plus</h2>
+  <p>Paste the activation code you received on Telegram. No account and no email needed.</p>
+  <input id="code" placeholder="XXXX-XXXX-XXXX" autocomplete="off" spellcheck="false">
+  <button class="go" id="code-go">Activate</button>
+  <p class="msg" id="code-msg"></p>
+</div>
+
+<script>
+"use strict";
+/* Circular flags drawn as inline SVG, no external images. */
+const FLAGS = {
+  DE:'<rect width="60" height="20" fill="#1a1a1a"/><rect y="20" width="60" height="20" fill="#dd1e28"/><rect y="40" width="60" height="20" fill="#f7c948"/>',
+  NL:'<rect width="60" height="20" fill="#ae1c28"/><rect y="20" width="60" height="20" fill="#fff"/><rect y="40" width="60" height="20" fill="#21468b"/>',
+  TR:'<rect width="60" height="60" fill="#d9232e"/><circle cx="25" cy="30" r="11" fill="#fff"/><circle cx="28.5" cy="30" r="9" fill="#d9232e"/><path d="M41 24.5l1.7 3.9 4.2.3-3.2 2.7 1 4.1-3.7-2.3-3.7 2.3 1-4.1-3.2-2.7 4.2-.3z" fill="#fff"/>',
+  AE:'<rect width="60" height="20" fill="#00732f"/><rect y="20" width="60" height="20" fill="#fff"/><rect y="40" width="60" height="20" fill="#111"/><path d="M0 0h19v60H0z" fill="#e01e2b"/>',
+  FI:'<rect width="60" height="60" fill="#fff"/><path d="M17 0h11v60H17zM0 24.5h60v11H0z" fill="#002f6c"/>',
+  JP:'<rect width="60" height="60" fill="#fff"/><circle cx="30" cy="30" r="12.5" fill="#bc002d"/>',
+  US:'<rect width="60" height="60" fill="#fff"/><g fill="#b31942"><rect width="60" height="6"/><rect y="12" width="60" height="6"/><rect y="24" width="60" height="6"/><rect y="36" width="60" height="6"/><rect y="48" width="60" height="6"/></g><rect width="27" height="30" fill="#0a3161"/><g fill="#fff"><circle cx="6" cy="7" r="1.7"/><circle cx="13.5" cy="7" r="1.7"/><circle cx="21" cy="7" r="1.7"/><circle cx="6" cy="15" r="1.7"/><circle cx="13.5" cy="15" r="1.7"/><circle cx="21" cy="15" r="1.7"/><circle cx="6" cy="23" r="1.7"/><circle cx="13.5" cy="23" r="1.7"/><circle cx="21" cy="23" r="1.7"/></g>',
+  FR:'<rect width="20" height="60" fill="#0055a4"/><rect x="20" width="20" height="60" fill="#fff"/><rect x="40" width="20" height="60" fill="#ef4135"/>',
+  GB:'<rect width="60" height="60" fill="#012169"/><path d="M0 0l60 60M60 0L0 60" stroke="#fff" stroke-width="11"/><path d="M0 0l60 60M60 0L0 60" stroke="#c8102e" stroke-width="4.5"/><path d="M30 0v60M0 30h60" stroke="#fff" stroke-width="18"/><path d="M30 0v60M0 30h60" stroke="#c8102e" stroke-width="10"/>',
+  SE:'<rect width="60" height="60" fill="#006aa7"/><path d="M17 0h11v60H17zM0 24.5h60v11H0z" fill="#fecc00"/>',
+  CA:'<rect width="60" height="60" fill="#fff"/><rect width="14" height="60" fill="#d80621"/><rect x="46" width="14" height="60" fill="#d80621"/><path d="M30 15l3 7 6-3-2.5 7 6 1.5-6 4 1.5 6.5L30 34l-8 4 1.5-6.5-6-4 6-1.5L21 19l6 3z" fill="#d80621"/><rect x="28.6" y="36" width="2.8" height="8" fill="#d80621"/>',
+  SG:'<rect width="60" height="30" fill="#ef3340"/><rect y="30" width="60" height="30" fill="#fff"/><circle cx="15" cy="15" r="8" fill="#fff"/><circle cx="18" cy="15" r="6.6" fill="#ef3340"/>'
+};
+const flagSVG = code =>
+  '<svg viewBox="0 0 60 60" aria-hidden="true"><clipPath id="fc'+code+'"><circle cx="30" cy="30" r="30"/></clipPath><g clip-path="url(#fc'+code+')">'+FLAGS[code]+'</g></svg>';
+
+const SERVERS = [
+  {code:"DE",name:"Germany · Frankfurt",proto:"VLESS · Reality · TCP",ping:42,suggested:true},
+  {code:"NL",name:"Netherlands · Amsterdam",proto:"VLESS · Reality · gRPC",ping:55,suggested:true},
+  {code:"TR",name:"Türkiye · Istanbul",proto:"VMess · WS · TLS",ping:71,suggested:true},
+  {code:"AE",name:"UAE · Dubai",proto:"Trojan · TLS",ping:96,suggested:true},
+  {code:"FI",name:"Finland · Helsinki",proto:"VLESS · Reality · TCP",ping:63},
+  {code:"JP",name:"Japan · Tokyo",proto:"Hysteria2 · UDP",ping:188},
+  {code:"US",name:"USA · New York",proto:"VLESS · XHTTP",ping:164},
+  {code:"FR",name:"France · Paris",proto:"VMess · WS · TLS",ping:69},
+  {code:"GB",name:"UK · London",proto:"Trojan · TLS",ping:81},
+  {code:"SE",name:"Sweden · Stockholm",proto:"VLESS · Reality · TCP",ping:77},
+  {code:"CA",name:"Canada · Montréal",proto:"Shadowsocks",ping:110},
+  {code:"SG",name:"Singapore",proto:"VLESS · Reality · TCP",ping:132}
+];
+let selected = SERVERS[0];
+const pingClass = p => p < 80 ? "good" : p < 130 ? "mid" : "bad";
+const $ = id => document.getElementById(id);
+
+/* Tabs: left Servers, center Home, right Settings */
+function showTab(tab){
+  document.querySelectorAll(".tab").forEach(t => t.classList.toggle("on", t.dataset.tab === tab));
+  document.querySelectorAll(".screen").forEach(s => s.classList.toggle("active", s.id === "screen-" + tab));
+  window.scrollTo({top:0});
+}
+document.querySelectorAll(".tab").forEach(t => t.addEventListener("click", () => showTab(t.dataset.tab)));
+$("home-server").addEventListener("click", () => showTab("servers"));
+
+/* Home server card */
+function renderHome(){
+  $("home-flag").innerHTML = flagSVG(selected.code);
+  $("home-server-name").textContent = selected.name;
+  $("home-server-proto").textContent = selected.proto;
+  const p = $("home-ping");
+  p.textContent = selected.ping + " ms";
+  p.className = "ping " + pingClass(selected.ping);
+}
+
+/* Servers list */
+function renderServers(filter=""){
+  const q = filter.trim().toLowerCase();
+  const match = s => !q || (s.name + " " + s.proto).toLowerCase().includes(q);
+  const groups = [["Suggested", SERVERS.filter(s => s.suggested && match(s))],
+                  ["All servers", SERVERS.filter(s => !s.suggested && match(s))]];
+  let html = "", any = false;
+  for (const [label, list] of groups){
+    if (!list.length) continue;
+    any = true;
+    html += '<p class="section-label">' + label + '</p><div class="group glass">';
+    for (const s of list){
+      html += '<button class="srow' + (s === selected ? " selected" : "") + '" data-code="' + s.code + '">'
+        + '<span class="flag">' + flagSVG(s.code) + '</span>'
+        + '<span class="server-meta"><span class="name">' + s.name + '</span>'
+        + '<span class="proto" style="display:block">' + s.proto + '</span></span>'
+        + '<span class="ping ' + pingClass(s.ping) + '">' + s.ping + ' ms</span>'
+        + '<span class="check"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 12.5 5 5 10-11"/></svg></span>'
+        + '</button>';
+    }
+    html += "</div>";
+  }
+  $("server-lists").innerHTML = html;
+  $("empty").style.display = any ? "none" : "block";
+  document.querySelectorAll(".srow").forEach(r => r.addEventListener("click", () => {
+    selected = SERVERS.find(s => s.code === r.dataset.code);
+    renderHome(); renderServers($("search").value);
+    setTimeout(() => showTab("home"), 260);
+  }));
+}
+$("search").addEventListener("input", e => renderServers(e.target.value));
+$("import-btn").addEventListener("click", () => {
+  $("import-btn").textContent = "Subscription import comes with the app";
+  setTimeout(() => $("import-btn").textContent = "Import subscription", 2200);
+});
+
+/* Connect flow (preview states) */
+let timer = null, speedTimer = null;
+function setState(state){
+  document.body.dataset.state = state;
+  const title = $("status-title"), sub = $("status-sub"), btn = $("connect");
+  clearInterval(speedTimer);
+  if (state === "disconnected"){
+    title.textContent = "Not connected";
+    sub.textContent = "Your traffic isn't protected yet";
+    btn.textContent = "Connect"; $("power").setAttribute("aria-label","Connect");
+    $("dl").textContent = "0"; $("ul").textContent = "0";
+  } else if (state === "connecting"){
+    title.textContent = "Connecting…";
+    sub.textContent = "Finding the fastest server for you";
+    btn.textContent = "Cancel";
+  } else {
+    title.textContent = "Connected";
+    sub.textContent = selected.name + " · " + selected.ping + " ms";
+    btn.textContent = "Disconnect"; $("power").setAttribute("aria-label","Disconnect");
+    const tick = () => {
+      $("dl").textContent = (6 + Math.random() * 7).toFixed(1);
+      $("ul").textContent = (1.5 + Math.random() * 3).toFixed(1);
+    };
+    tick(); speedTimer = setInterval(tick, 1400);
+  }
+}
+function toggleConnect(){
+  const state = document.body.dataset.state;
+  clearTimeout(timer);
+  if (state === "disconnected"){
+    setState("connecting");
+    timer = setTimeout(() => setState("connected"), 1600);
+  } else {
+    setState("disconnected");
+  }
+}
+$("power").addEventListener("click", toggleConnect);
+$("connect").addEventListener("click", toggleConnect);
+
+/* Settings toggles + appearance segment (preview) */
+document.querySelectorAll(".toggle").forEach(t => t.addEventListener("click", () =>
+  t.setAttribute("aria-checked", t.getAttribute("aria-checked") !== "true")));
+document.querySelectorAll(".seg button").forEach(b => b.addEventListener("click", () => {
+  document.querySelectorAll(".seg button").forEach(x => x.classList.toggle("on", x === b));
+}));
+
+/* Activation sheet */
+const sheet = $("sheet"), scrim = $("scrim");
+function openSheet(){ sheet.classList.add("open"); scrim.classList.add("open"); }
+function closeSheet(){ sheet.classList.remove("open"); scrim.classList.remove("open"); }
+$("activate").addEventListener("click", openSheet);
+$("activate-2").addEventListener("click", openSheet);
+scrim.addEventListener("click", closeSheet);
+$("code-go").addEventListener("click", () => {
+  const v = $("code").value.trim();
+  $("code-msg").textContent = v
+    ? "Preview only: code checking arrives with the app."
+    : "Enter your code first.";
+});
+
+renderHome();
+renderServers();
+const startTab = location.hash.replace("#","");
+if (["servers","home","settings"].includes(startTab)) showTab(startTab);
+</script>
+</body>
+</html>
