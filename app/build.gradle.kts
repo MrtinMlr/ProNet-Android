@@ -1,0 +1,54 @@
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
+}
+
+android {
+    namespace = "com.pronet.android"
+    compileSdk = 36
+    buildToolsVersion = "35.0.0"
+    defaultConfig {
+        applicationId = "com.pronet.android"
+        minSdk = 26
+        targetSdk = 35
+        versionCode = 1
+        versionName = "1.0.0"
+        // MVP targets physical ARM phones; x86 emulator images are not shipped.
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+    }
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
+        debug { isMinifyEnabled = false }
+    }
+    compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+    kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
+    buildFeatures { compose = true }
+    packaging {
+        resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        // Xray geo data files are large and unused by the MVP routing rules.
+        resources.excludes += listOf("assets/geoip.dat", "assets/geosite.dat", "assets/geoip-only-cn-private.dat")
+    }
+}
+
+dependencies {
+    val composeBom = platform("androidx.compose:compose-bom:2025.12.00")
+    implementation(composeBom)
+    implementation("androidx.core:core-ktx:1.13.1")
+    implementation("androidx.activity:activity-compose:1.9.2")
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.compose.ui:ui-graphics")
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.foundation:foundation")
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.4")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+    // Real liquid glass (refraction + blur) for Compose, Apache-2.0.
+    // https://github.com/Kyant0/AndroidLiquidGlass
+    implementation("io.github.kyant0:backdrop:1.0.6")
+    // Xray-core Android wrapper (LGPL-3.0), pinned release v26.11.9.
+    // Fetched by scripts/fetch-core.sh; not committed to the repository.
+    implementation(files("libs/libv2ray.aar"))
+}
