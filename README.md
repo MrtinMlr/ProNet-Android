@@ -7,6 +7,8 @@ professional settings that stay out of the way until you need them.
 پرونت یک کلاینت VPN اوپن‌سورس برای اندروید است؛ اتصال با یک دکمه،
 انتخاب خودکار سریع‌ترین کانفیگ و تنظیمات حرفه‌ای در پس‌زمینه.
 
+**Design preview:** https://mrtinmlr.github.io/pronet/
+
 ## Status: MVP (1.0.0)
 
 What works now:
