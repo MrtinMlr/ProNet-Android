@@ -259,14 +259,6 @@ html[data-theme="dark"] body[data-state="connecting"] .power .face{background:rg
 /* ---------- Servers ---------- */
 .page-title{font-size:34px;font-weight:800;letter-spacing:-.025em;margin:12px 2px 4px}
 .page-sub{font-size:15.5px;color:var(--label2);font-weight:500;margin:0 2px 18px}
-.search{
-  border-radius:999px;padding:15px 20px;display:flex;align-items:center;gap:11px;
-  position:sticky;top:calc(10px + env(safe-area-inset-top));z-index:5;
-}
-.search svg{color:var(--label3);flex:none}
-.search input{border:none;background:none;font:inherit;font-size:16.5px;font-weight:500;width:100%;color:var(--label)}
-.search input::placeholder{color:var(--label3)}
-.search input:focus{outline:none}
 .section-label{font-size:15px;font-weight:700;color:var(--section);margin:26px 6px 10px;letter-spacing:.01em}
 .group{border-radius:32px;padding:8px 0;overflow:hidden}
 .srow{
@@ -282,11 +274,6 @@ html[data-theme="dark"] body[data-state="connecting"] .power .face{background:rg
 .srow .ping{margin-left:6px}
 .srow .check{color:var(--accent);flex:none;display:none}
 .srow.selected .check{display:grid;place-items:center}
-.import-btn{
-  margin-top:22px;width:100%;padding:18px;border-radius:999px;font-size:16.5px;font-weight:700;color:var(--import-ink);
-  transition:transform .4s var(--spring);
-}
-.import-btn:active{transform:scale(1.02)}
 .empty{display:none;text-align:center;color:var(--label2);font-weight:600;padding:34px 0 8px;font-size:15.5px}
 
 /* ---------- Settings ---------- */
@@ -367,33 +354,6 @@ html[data-theme="dark"] .seg{box-shadow:inset 0 1px 0 rgba(255,255,255,.22),
   transition:transform .55s var(--spring)}
 .tab:active{transform:scale(1.06)}
 
-/* ---------- Activation sheet ---------- */
-.scrim{position:fixed;inset:0;background:rgba(30,40,70,.28);opacity:0;pointer-events:none;
-  transition:opacity .35s var(--ease);z-index:30;
-  -webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px)}
-.scrim.open{opacity:1;pointer-events:auto}
-.sheet{
-  position:fixed;left:50%;bottom:calc(14px + env(safe-area-inset-bottom));z-index:31;
-  width:min(398px,calc(100vw - 28px));border-radius:38px;padding:26px 24px 22px;
-  transform:translate(-50%,calc(100% + 40px));transition:transform .55s var(--spring);
-  background:var(--sheet-bg);
-  -webkit-backdrop-filter:blur(30px) saturate(190%);backdrop-filter:blur(30px) saturate(190%);
-  box-shadow:0 24px 60px rgba(50,70,120,.3),inset 0 1px 0 #fff,0 0 0 .5px rgba(20,30,60,.07);
-}
-.sheet.open{transform:translate(-50%,0)}
-.sheet h2{font-size:22px;font-weight:800;letter-spacing:-.02em}
-.sheet p{font-size:15px;color:var(--label2);font-weight:500;line-height:1.5;margin:8px 0 18px}
-.sheet input{
-  width:100%;padding:16px 18px;border-radius:20px;border:none;font:inherit;
-  font-size:16px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;
-  background:var(--field-bg);color:var(--label);
-}
-.sheet input::placeholder{color:var(--label3);letter-spacing:.02em;text-transform:none}
-.sheet .go{margin-top:14px;width:100%;padding:17px;border-radius:999px;font-size:16.5px;font-weight:700;
-  color:#fff;background:var(--accent);box-shadow:0 12px 28px rgba(10,99,216,.35);
-  transition:transform .4s var(--spring)}
-.sheet .go:active{transform:scale(.97)}
-.sheet .msg{font-size:14px;font-weight:600;text-align:center;margin-top:13px;min-height:18px;color:var(--label2)}
 
 @media (prefers-reduced-motion:reduce){
   *,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important}
@@ -515,7 +475,6 @@ html[dir="rtl"] #screen-servers{order:2}
 #screen-home{display:flex!important;flex-direction:column;overflow:hidden;
   height:100%;padding-bottom:104px}
 .page-title{margin-top:8px}
-.search{top:6px}
 .power{width:154px;height:154px}
 .power svg{width:66px;height:66px}
 .power-wrap{padding:10px 0 6px}
@@ -622,6 +581,105 @@ html[data-theme="dark"] .toggle[aria-checked="true"]{
   .usage{margin-top:9px;padding:10px 14px}
   #screen-home{padding-bottom:96px}
 }
+
+/* ===== v7: config management in Servers + stable Home geometry =====
+   Home shift fix: the old `#screen-home.active{height:calc(100dvh - 118px)}`
+   rule made Home shorter only while active, so its auto-margin spacing
+   jumped during/after every slide. Home is now exactly the track height
+   in every state, the page uses svh (stable when the mobile URL bar
+   collapses) and the track offset uses the fractional page width. */
+body{height:100dvh;height:100svh}
+.phone{height:100dvh;height:100svh}
+#screen-home,#screen-home.active{height:100%;min-height:0}
+.track{width:100%}
+.screen{flex:0 0 100%;max-width:100%}
+.menu-sheet{max-height:74dvh;max-height:74svh}
+
+.servers-head{display:flex;align-items:center;gap:10px;margin-top:8px}
+.servers-head .page-title{margin:0;flex:1;min-width:0}
+.servers-actions{display:flex;gap:9px;flex:none}
+.srv-btn{width:43px;height:43px;border-radius:50%;display:grid;place-items:center;
+  color:var(--label);transition:transform .35s var(--spring)}
+.srv-btn:active{transform:scale(1.1)}
+#screen-servers .page-sub{margin:5px 2px 14px}
+.chips{display:flex;gap:8px;overflow-x:auto;overflow-y:hidden;padding:3px 2px 9px;
+  scrollbar-width:none;touch-action:pan-x;-webkit-overflow-scrolling:touch}
+.chips::-webkit-scrollbar{display:none}
+.chip{flex:none;display:flex;align-items:center;gap:6px;padding:9px 15px;border-radius:999px;
+  font-size:14.5px;font-weight:700;color:var(--label2);white-space:nowrap;
+  transition:color .25s var(--ease),transform .35s var(--spring)}
+.chip:active{transform:scale(1.05)}
+.chip .cnt{font-size:12.5px;font-weight:700;color:var(--label3);font-variant-numeric:tabular-nums}
+.chip.on{color:#fff;background:linear-gradient(140deg,#2f9df0,#0a63d8);
+  box-shadow:0 8px 20px rgba(10,99,216,.32),inset 0 1.5px 0 rgba(255,255,255,.5)}
+.chip.on .cnt{color:rgba(255,255,255,.75)}
+html[data-theme="dark"] .chip.on{background:linear-gradient(140deg,#3a86d8,#1c5cb0)}
+.section-note{font-size:13px;font-weight:600;color:var(--label2);margin:-4px 6px 10px}
+.srow{cursor:pointer;-webkit-user-select:none;user-select:none}
+.srow .flag{width:44px;height:44px}
+.srow{gap:10px;padding-inline:14px}
+.flag.globe{display:grid;place-items:center;color:var(--accent);
+  background:linear-gradient(140deg,rgba(90,162,240,.35),rgba(10,99,216,.22));
+  box-shadow:inset 0 1.5px 0 rgba(255,255,255,.7),inset 0 -8px 14px rgba(10,99,216,.18),
+    0 2px 8px rgba(30,40,70,.14)}
+html[data-theme="dark"] .flag.globe{background:linear-gradient(140deg,rgba(80,140,230,.4),rgba(30,80,170,.3))}
+.srow .host{display:block;font-size:12.8px;color:var(--label2);font-weight:600;margin-top:2px;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:start}
+.srow .proto{margin-top:2px;font-size:13px}
+.srow .proto b{color:var(--amber);font-weight:700}
+.srow .src{color:var(--label3);font-weight:600}
+.srow .ping{font-size:15px}
+.srow .ping.dead{color:#e64980}
+html[data-theme="dark"] .srow .ping.dead{color:#ff7aa8}
+.srow .ping.unknown{color:var(--label3)}
+.srow.testing .ping{color:var(--label3);animation:pingPulse .7s var(--ease) infinite alternate}
+@keyframes pingPulse{from{opacity:.35}to{opacity:1}}
+.row-menu{width:36px;height:44px;flex:none;display:grid;place-items:center;border-radius:14px;
+  color:var(--label2);margin-inline-end:-6px;transition:background .2s var(--ease),transform .3s var(--spring)}
+.row-menu:active{background:var(--row-active);transform:scale(1.12)}
+.menu-opt .mic{width:34px;height:34px;border-radius:12px;flex:none;display:grid;place-items:center;
+  background:var(--field-bg);color:var(--accent)}
+.menu-opt .mtext{flex:1;min-width:0}
+.menu-opt .msub{display:block;font-size:13px;font-weight:500;color:var(--label2);margin-top:1px;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.menu-opt.danger{color:var(--red)}
+.menu-opt.danger .mic{color:var(--red);background:rgba(224,49,49,.12)}
+.menu-opt .tick{margin-inline-start:auto}
+.dialog.wide{width:min(362px,calc(100vw - 36px))}
+.dialog .field{margin-top:12px;text-align:start}
+.dialog .field label{display:block;font-size:13.5px;font-weight:700;color:var(--label2);margin:0 4px 7px}
+.dialog textarea{width:100%;padding:14px 16px;border-radius:18px;border:none;font:inherit;
+  font-size:14.5px;font-weight:500;line-height:1.45;background:var(--field-bg);color:var(--label);
+  resize:none;direction:ltr;text-align:left;word-break:break-all}
+.dialog textarea::placeholder{color:var(--label3)}
+.dialog .field input{text-align:start;direction:ltr;font-size:15.5px;letter-spacing:normal}
+.dialog .field input.rtl-text{direction:rtl;text-align:right}
+.dialog .save-btn.danger{background:var(--red);box-shadow:0 10px 24px rgba(224,49,49,.3)}
+.qr-box{width:190px;height:190px;margin:4px auto 6px;border-radius:26px;position:relative;
+  background:var(--field-bg);display:grid;place-items:center;overflow:hidden}
+.qr-box .corner{position:absolute;width:34px;height:34px;border:4px solid var(--accent)}
+.qr-box .c1{top:14px;inset-inline-start:14px;border-inline-end:none;border-bottom:none;border-start-start-radius:14px}
+.qr-box .c2{top:14px;inset-inline-end:14px;border-inline-start:none;border-bottom:none;border-start-end-radius:14px}
+.qr-box .c3{bottom:14px;inset-inline-start:14px;border-inline-end:none;border-top:none;border-end-start-radius:14px}
+.qr-box .c4{bottom:14px;inset-inline-end:14px;border-inline-start:none;border-top:none;border-end-end-radius:14px}
+.qr-box .scanline{position:absolute;inset-inline:26px;top:50%;height:3px;border-radius:99px;
+  background:var(--accent);box-shadow:0 0 14px var(--accent);animation:scan 2.2s var(--ease) infinite alternate}
+@keyframes scan{from{transform:translateY(-52px)}to{transform:translateY(52px)}}
+.qr-box .qr-cap{font-size:13px;font-weight:700;color:var(--label2);text-align:center;padding:0 30px}
+.toast{position:fixed;left:50%;bottom:calc(104px + env(safe-area-inset-bottom));z-index:40;
+  transform:translate(-50%,16px);opacity:0;pointer-events:none;max-width:calc(100vw - 48px);
+  padding:13px 20px;border-radius:999px;font-size:14.5px;font-weight:700;text-align:center;
+  background:var(--sheet-bg);color:var(--label);
+  -webkit-backdrop-filter:blur(26px) saturate(190%);backdrop-filter:blur(26px) saturate(190%);
+  box-shadow:0 18px 44px rgba(50,70,120,.28),inset 0 1px 0 rgba(255,255,255,.7),
+    0 0 0 .5px rgba(20,30,60,.07);
+  transition:opacity .35s var(--ease),transform .5s var(--spring)}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+/* Status sits centered in the free space above the connect button */
+#screen-home .status{flex:1 1 auto;min-height:52px;display:flex;align-items:center;justify-content:center}
+#screen-home .power-wrap{flex:none;margin:0;padding:8px 0 14px}
+#screen-home .server-card,#screen-home .speeds,#screen-home .usage{flex:none}
+@media (max-height:760px){#screen-home .status{min-height:40px}#screen-home .power-wrap{padding:4px 0 10px}}
 </style>
 </head>
 <body data-state="disconnected" data-tab="home">
@@ -640,7 +698,7 @@ html[data-theme="dark"] .toggle[aria-checked="true"]{
       <span class="head-version" style="display:block">v1.0.0</span>
     </span>
     <a class="head-btn glass" href="https://t.me/ProNety" target="_blank" rel="noopener" data-i18n-aria="telegram" aria-label="Telegram">
-      <svg width="21" height="21" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M21.9 4.6 19 19.3c-.2 1-.8 1.2-1.7.8l-4.6-3.4-2.2 2.1c-.3.3-.5.5-1 .5l.4-5.6L20 6.4c.4-.4-.1-.6-.7-.2L6.7 14.1 1.3 12.4c-1.2-.4-1.2-1.2.2-1.7l21-8.1c1-.4 1.8.2 1.4 2Z"/></svg>
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M11.944 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0a12 12 0 0 0-.056 0zm4.962 7.224c.1-.002.321.023.465.14a.506.506 0 0 1 .171.325c.016.093.036.306.02.472-.18 1.898-.962 6.502-1.36 8.627-.168.9-.499 1.201-.82 1.23-.696.065-1.225-.46-1.9-.902-1.056-.693-1.653-1.124-2.678-1.8-1.185-.78-.417-1.21.258-1.91.177-.184 3.247-2.977 3.307-3.23.007-.032.014-.15-.056-.212s-.174-.041-.249-.024c-.106.024-1.793 1.14-5.061 3.345-.48.33-.913.49-1.302.48-.428-.008-1.252-.241-1.865-.44-.752-.245-1.349-.374-1.297-.789.027-.216.325-.437.893-.663 3.498-1.524 5.83-2.529 6.998-3.014 3.332-1.386 4.025-1.627 4.476-1.635z"/></svg>
     </a>
     <a class="head-btn glass" href="https://github.com/MrtinMlr/pronet" target="_blank" rel="noopener" data-i18n-aria="github" aria-label="GitHub">
       <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2a10 10 0 0 0-3.2 19.5c.5.1.7-.2.7-.5v-1.7c-2.8.6-3.4-1.3-3.4-1.3-.4-1.2-1.1-1.5-1.1-1.5-.9-.6.1-.6.1-.6 1 .1 1.5 1 1.5 1 .9 1.6 2.4 1.1 3 .9.1-.7.4-1.1.6-1.4-2.2-.2-4.6-1.1-4.6-4.9 0-1.1.4-2 1-2.7-.1-.2-.4-1.2.1-2.6 0 0 .8-.3 2.7 1a9.4 9.4 0 0 1 5 0c1.9-1.3 2.7-1 2.7-1 .5 1.4.2 2.4.1 2.6.6.7 1 1.6 1 2.7 0 3.8-2.4 4.7-4.6 4.9.4.3.7.9.7 1.9V21c0 .3.2.6.7.5A10 10 0 0 0 12 2Z"/></svg>
@@ -652,19 +710,28 @@ html[data-theme="dark"] .toggle[aria-checked="true"]{
 
   <!-- Servers -->
   <section class="screen" id="screen-servers" data-i18n-aria="servers" aria-label="Servers">
-    <h1 class="page-title" data-i18n="servers">Servers</h1>
-    <p class="page-sub" data-i18n="serversSub">Sample servers for the design preview.</p>
-    <label class="search glass">
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.8-3.8"/></svg>
-      <input id="search" type="search" data-i18n-ph="searchPh" placeholder="Search servers" autocomplete="off">
-    </label>
+    <div class="servers-head">
+      <h1 class="page-title" data-i18n="servers">Servers</h1>
+      <div class="servers-actions">
+        <button class="srv-btn glass" id="srv-add" data-i18n-aria="addConfig" aria-label="Add config">
+          <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+        </button>
+        <button class="srv-btn glass" id="srv-more" data-i18n-aria="moreActions" aria-label="More actions">
+          <svg width="21" height="21" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="12" cy="19" r="1.9"/></svg>
+        </button>
+      </div>
+    </div>
+    <p class="page-sub" data-i18n="serversSub">Sample ProNet servers + your own configs.</p>
+    <div class="chips" id="chips" role="tablist"></div>
     <div id="server-lists"></div>
-    <p class="empty" id="empty" data-i18n="empty">No servers match your search.</p>
-    <button class="import-btn glass" id="import-btn" data-i18n="importBtn">Import subscription</button>
+    <p class="empty" id="empty" data-i18n="empty">Nothing here yet.</p>
   </section>
 
   <!-- Home -->
   <section class="screen active" id="screen-home" data-i18n-aria="home" aria-label="Home">
+    <div class="status">
+      <h1 id="status-title">Not connected</h1>
+    </div>
     <div class="power-wrap">
       <button class="power" id="power" aria-label="Connect">
         <span class="face"></span>
@@ -672,9 +739,6 @@ html[data-theme="dark"] .toggle[aria-checked="true"]{
           <path d="M12 3.2v7.6"/><path d="M6.3 6.1a8.2 8.2 0 1 0 11.4 0"/>
         </svg>
       </button>
-    </div>
-    <div class="status">
-      <h1 id="status-title">Not connected</h1>
     </div>
 
     <button class="server-card glass" id="home-server" data-i18n-aria="chooseServer" aria-label="Choose server">
@@ -763,14 +827,6 @@ html[data-theme="dark"] .toggle[aria-checked="true"]{
       </button>
     </div>
 
-    <p class="section-label" data-i18n="plan">Plan</p>
-    <div class="sgroup glass">
-      <div class="set-row">
-        <span class="ic" style="background:#c9930a"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4.5"/><path d="m11.2 11.8 8.3-8.3"/><path d="M16 7l3 3"/></svg></span>
-        <span class="meta"><span class="name" data-i18n="activation">Activation code</span><span class="sub" style="display:block" data-i18n="activationSub">Free plan, 1 GB per day</span></span>
-        <button class="val" id="activate-2" style="color:var(--accent)" data-i18n="activate">Activate</button>
-      </div>
-    </div>
 
     <p class="section-label" data-i18n="appearance">Appearance</p>
     <div class="sgroup glass">
@@ -811,15 +867,6 @@ html[data-theme="dark"] .toggle[aria-checked="true"]{
   </button>
 </nav>
 
-<div class="scrim" id="scrim"></div>
-<div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-label="Activate ProNet Plus">
-  <h2 data-i18n="activateTitle">Activate ProNet Plus</h2>
-  <p data-i18n="activateText">Paste the activation code you received on Telegram. No account and no email needed.</p>
-  <input id="code" placeholder="XXXX-XXXX-XXXX" autocomplete="off" spellcheck="false">
-  <button class="go" id="code-go" data-i18n="activate">Activate</button>
-  <p class="msg" id="code-msg"></p>
-</div>
-
 <div class="menu-scrim" id="menu-scrim"></div>
 <div class="menu-wrap" id="menu-wrap" role="dialog" aria-modal="true">
   <div class="menu-sheet">
@@ -841,15 +888,67 @@ html[data-theme="dark"] .toggle[aria-checked="true"]{
   </div>
 </div>
 
+<div class="dialog wide" id="cfg-dialog" role="dialog" aria-modal="true">
+  <h2 id="cfg-title"></h2>
+  <p id="cfg-text"></p>
+  <div id="cfg-extra"></div>
+  <div id="cfg-fields"></div>
+  <p class="msg" id="cfg-msg"></p>
+  <div class="actions">
+    <button class="cancel-btn" id="cfg-cancel" data-i18n="cancel">Cancel</button>
+    <button class="save-btn" id="cfg-save">OK</button>
+  </div>
+</div>
+<div class="toast" id="toast" role="status"></div>
+
 <script>
 "use strict";
 /* ---------- Language: saved choice, else system language, else Persian ---------- */
 const STR = {
 en:{servers:"Servers",home:"Home",settings:"Settings",mainNav:"Main",
  telegram:"Telegram",github:"GitHub",chooseServer:"Choose server",
- serversSub:"Sample servers for the design preview.",searchPh:"Search servers",
- suggested:"Suggested",allServers:"All servers",empty:"No servers match your search.",
- importBtn:"Import subscription",importLater:"Subscription import comes with the app",
+ serversSub:"Sample ProNet servers + your own configs.",
+ addConfig:"Add config",moreActions:"More actions",all:"All",pronetSrc:"ProNet",myConfigs:"My configs",
+ sample:"sample",sortedByPing:"Sorted by ping",configActions:"Config actions",
+ impQr:"Import from QR code",impQrSub:"Scan a config QR code",
+ impClip:"Import from Clipboard",impClipSub:"Paste a config link",
+ impSub:"Import subscription",impSubSub:"Add a subscription URL",
+ addProto:p=>"Add "+p,
+ pasteTitle:"Paste config link",pasteText:"Paste one or more config links (VLESS, VMess, Trojan, Shadowsocks, WireGuard). They stay on this device.",
+ linkLabel:"Config link",nameLabel:"Name",namePh:"My server",add:"Add",
+ clipEmpty:"Clipboard was empty or not readable. Paste the link here.",
+ invalidLink:"That does not look like a valid config link.",
+ wrongProto:p=>"That link is not a "+p+" config.",
+ addedOne:"Config added",addedMany:n=>n+" configs added",
+ qrTitle:"Scan QR code",qrText:"Camera scanning arrives with the app. This is a preview of the scanner.",
+ qrCap:"Scanner preview",pasteInstead:"Paste a link instead",
+ subTitle:"Import subscription",subText:"Preview only: this creates a sample group so you can see the design. Real fetching arrives with the app.",
+ subUrlLabel:"Subscription URL",subNameLabel:"Group name (optional)",subNamePh:"My subscription",
+ invalidUrl:"Enter a valid http(s) subscription URL.",
+ subAdded:"Sample subscription group added",updatedAt:tm=>"Sample group · updated "+tm,
+ protoTitle:p=>"Add "+p,protoText:"Give it a name and paste its link. It stays on this device.",
+ testAll:"Test all",testAllSub:"Sample pings in this preview",
+ sortPing:"Sort by ping",updateSubAction:"Update subscription",
+ delDup:"Delete duplicates",delInvalid:"Delete invalid",
+ exportClip:"Export configs to clipboard",delAllMine:"Delete all my configs",
+ testing:"Testing…",testDone:"Sample test finished",
+ sortedToast:"Sorted by ping",noSub:"No subscription yet. Add one with +.",
+ subUpdated:"Subscription updated (sample)",
+ dupRemoved:n=>n?n+" duplicate(s) removed":"No duplicates found",
+ invalidRemoved:n=>n?n+" invalid config(s) removed":"No invalid configs",
+ exported:"Configs copied to clipboard",exportedNames:"Config names copied (no links to export)",
+ copyFailed:"Could not copy. Copy it manually.",
+ delAllTitle:"Delete all my configs?",
+ delAllText:"Your configs and subscription groups will be removed from this device. ProNet servers stay.",
+ delete:"Delete",deletedAll:"All your configs deleted",
+ rename:"Rename",copyLink:"Copy link",copied:"Link copied",
+ noLinkSample:"Sample config: there is no real link to copy.",
+ renamed:"Renamed",deletedOne:"Config deleted",
+ emptyMine:"No configs yet. Tap + to add your first one.",
+ emptyGroup:"This group is empty.",
+ emptyAll:"Nothing here yet.",
+
+ suggested:"Suggested",allServers:"All servers",empty:"Nothing here yet.",
  notConnected:"Not connected",connecting:"Connecting…",connected:"Connected",
  connect:"Connect",disconnect:"Disconnect",cancelConnecting:"Cancel connecting",
  download:"Download",upload:"Upload",usage:"Today's usage",
@@ -866,19 +965,53 @@ en:{servers:"Servers",home:"Home",settings:"Settings",mainNav:"Main",
  ipVersion:"IP version",ipVersionSub:"Address family for the tunnel",
  update:"Subscription update",updateSub:"Refresh servers silently",
  everyH:h=>"Every "+h+" h",
- plan:"Plan",activation:"Activation code",activationSub:"Free plan, 1 GB per day",
- activate:"Activate",activateTitle:"Activate ProNet Plus",
- activateText:"Paste the activation code you received on Telegram. No account and no email needed.",
- codePreview:"Preview only: code checking arrives with the app.",
- codeEmpty:"Enter your code first.",
  appearance:"Appearance",theme:"Theme",themeSub:"System follows your phone",
  system:"System",light:"Light",dark:"Dark",cancel:"Cancel",save:"Save",
- about:"ProNet · Design preview, version 6<br>This page is a visual prototype. Servers, numbers and protocol options shown are samples for the design. Tab lens and switch interactions follow the iOS liquid-glass behavior shown in Kyant0/AndroidLiquidGlass (Apache-2.0), recreated natively for the web."},
+ about:"ProNet · Design preview, version 7<br>This page is a visual prototype. Servers, numbers and protocol options shown are samples for the design. Tab lens and switch interactions follow the iOS liquid-glass behavior shown in Kyant0/AndroidLiquidGlass (Apache-2.0), recreated natively for the web."},
 fa:{servers:"سرورها",home:"خانه",settings:"تنظیمات",mainNav:"ناوبری اصلی",
  telegram:"تلگرام",github:"گیت‌هاب",chooseServer:"انتخاب سرور",
- serversSub:"سرورهای نمونه برای پیش‌نمایش طراحی.",searchPh:"جستجوی سرور",
- suggested:"پیشنهادی",allServers:"همه سرورها",empty:"سروری با جستجوی شما پیدا نشد.",
- importBtn:"وارد کردن اشتراک",importLater:"وارد کردن اشتراک همراه برنامه می‌آید",
+ serversSub:"سرورهای نمونه ProNet و کانفیگ‌های خودت.",
+ addConfig:"افزودن کانفیگ",moreActions:"کارهای بیشتر",all:"همه",pronetSrc:"ProNet",myConfigs:"کانفیگ‌های من",
+ sample:"نمونه",sortedByPing:"مرتب بر اساس پینگ",configActions:"کارهای کانفیگ",
+ impQr:"وارد کردن از QR",impQrSub:"اسکن کد QR کانفیگ",
+ impClip:"وارد کردن از کلیپ‌بورد",impClipSub:"چسباندن لینک کانفیگ",
+ impSub:"وارد کردن اشتراک",impSubSub:"افزودن لینک اشتراک",
+ addProto:p=>"افزودن "+p,
+ pasteTitle:"چسباندن لینک کانفیگ",pasteText:"یک یا چند لینک کانفیگ بچسبان (VLESS، VMess، Trojan، Shadowsocks، WireGuard). روی همین دستگاه می‌مانند.",
+ linkLabel:"لینک کانفیگ",nameLabel:"نام",namePh:"سرور من",add:"افزودن",
+ clipEmpty:"کلیپ‌بورد خالی بود یا خوانده نشد. لینک را اینجا بچسبان.",
+ invalidLink:"این شبیه یک لینک کانفیگ معتبر نیست.",
+ wrongProto:p=>"این لینک کانفیگ "+p+" نیست.",
+ addedOne:"کانفیگ اضافه شد",addedMany:n=>faNum(n)+" کانفیگ اضافه شد",
+ qrTitle:"اسکن کد QR",qrText:"اسکن با دوربین همراه برنامه می‌آید. این پیش‌نمایش اسکنر است.",
+ qrCap:"پیش‌نمایش اسکنر",pasteInstead:"به‌جایش لینک بچسبان",
+ subTitle:"وارد کردن اشتراک",subText:"فقط پیش‌نمایش است: یک گروه نمونه می‌سازد تا طراحی را ببینی. دریافت واقعی همراه برنامه می‌آید.",
+ subUrlLabel:"لینک اشتراک",subNameLabel:"نام گروه (اختیاری)",subNamePh:"اشتراک من",
+ invalidUrl:"یک لینک اشتراک معتبر http(s) وارد کن.",
+ subAdded:"گروه اشتراک نمونه اضافه شد",updatedAt:tm=>"گروه نمونه · به‌روزرسانی "+tm,
+ protoTitle:p=>"افزودن "+p,protoText:"یک نام بده و لینکش را بچسبان. روی همین دستگاه می‌ماند.",
+ testAll:"تست همه",testAllSub:"پینگ‌ها در این پیش‌نمایش نمونه‌اند",
+ sortPing:"مرتب‌سازی بر اساس پینگ",updateSubAction:"به‌روزرسانی اشتراک",
+ delDup:"حذف تکراری‌ها",delInvalid:"حذف نامعتبرها",
+ exportClip:"خروجی کانفیگ‌ها در کلیپ‌بورد",delAllMine:"حذف همه کانفیگ‌های من",
+ testing:"در حال تست…",testDone:"تست نمونه تمام شد",
+ sortedToast:"بر اساس پینگ مرتب شد",noSub:"هنوز اشتراکی نیست. با + اضافه کن.",
+ subUpdated:"اشتراک به‌روز شد (نمونه)",
+ dupRemoved:n=>n?faNum(n)+" تکراری حذف شد":"تکراری پیدا نشد",
+ invalidRemoved:n=>n?faNum(n)+" کانفیگ نامعتبر حذف شد":"کانفیگ نامعتبر نیست",
+ exported:"کانفیگ‌ها در کلیپ‌بورد کپی شد",exportedNames:"نام کانفیگ‌ها کپی شد (لینکی برای خروجی نیست)",
+ copyFailed:"کپی نشد. دستی کپی کن.",
+ delAllTitle:"همه کانفیگ‌های من حذف شود؟",
+ delAllText:"کانفیگ‌ها و گروه‌های اشتراکت از این دستگاه حذف می‌شوند. سرورهای ProNet می‌مانند.",
+ delete:"حذف",deletedAll:"همه کانفیگ‌هایت حذف شد",
+ rename:"تغییر نام",copyLink:"کپی لینک",copied:"لینک کپی شد",
+ noLinkSample:"کانفیگ نمونه است؛ لینک واقعی برای کپی نیست.",
+ renamed:"نام عوض شد",deletedOne:"کانفیگ حذف شد",
+ emptyMine:"هنوز کانفیگی نیست. با + اولی را اضافه کن.",
+ emptyGroup:"این گروه خالی است.",
+ emptyAll:"هنوز چیزی اینجا نیست.",
+
+ suggested:"پیشنهادی",allServers:"همه سرورها",empty:"هنوز چیزی اینجا نیست.",
  notConnected:"وصل نیست",connecting:"در حال اتصال…",connected:"وصل شد",
  connect:"اتصال",disconnect:"قطع اتصال",cancelConnecting:"لغو اتصال",
  download:"دانلود",upload:"آپلود",usage:"مصرف امروز",
@@ -895,14 +1028,9 @@ fa:{servers:"سرورها",home:"خانه",settings:"تنظیمات",mainNav:"ن
  ipVersion:"نسخه IP",ipVersionSub:"خانواده آدرس تونل",
  update:"به‌روزرسانی اشتراک",updateSub:"سرورها بی‌صدا تازه می‌شوند",
  everyH:h=>"هر "+faNum(h)+" ساعت",
- plan:"اشتراک",activation:"کد فعال‌سازی",activationSub:"پلن رایگان، روزی ۱ گیگ",
- activate:"فعال‌سازی",activateTitle:"فعال‌سازی ProNet Plus",
- activateText:"کد فعال‌سازی را که در تلگرام گرفته‌ای بچسبان. نه حساب لازم است، نه ایمیل.",
- codePreview:"فقط پیش‌نمایش است؛ بررسی کد همراه برنامه می‌آید.",
- codeEmpty:"اول کد را وارد کن.",
  appearance:"ظاهر",theme:"تم",themeSub:"سیستم از گوشی پیروی می‌کند",
  system:"سیستم",light:"روشن",dark:"تیره",cancel:"لغو",save:"ذخیره",
- about:"ProNet · پیش‌نمایش طراحی، نسخه ۶<br>این صفحه یک نمونه تصویری است. سرورها، عددها و گزینه‌های پروتکل نمونه‌اند. رفتار لنز تب‌ها و سوییچ‌ها از لیکویید گلس iOS در Kyant0/AndroidLiquidGlass (Apache-2.0) الهام گرفته و برای وب بازسازی شده است."}
+ about:"ProNet · پیش‌نمایش طراحی، نسخه ۷<br>این صفحه یک نمونه تصویری است. سرورها، عددها و گزینه‌های پروتکل نمونه‌اند. رفتار لنز تب‌ها و سوییچ‌ها از لیکویید گلس iOS در Kyant0/AndroidLiquidGlass (Apache-2.0) الهام گرفته و برای وب بازسازی شده است."}
 };
 function faNum(n){return String(n).replace(/\d/g,d=>"۰۱۲۳۴۵۶۷۸۹"[d]);}
 let lang = document.documentElement.dataset.lang || "fa";
@@ -939,23 +1067,60 @@ const flagSVG = code =>
   '<svg viewBox="0 0 60 60" aria-hidden="true"><clipPath id="fc'+code+'"><circle cx="30" cy="30" r="30"/></clipPath><g clip-path="url(#fc'+code+')">'+FLAGS[code]+'</g></svg>';
 
 const SERVERS = [
-  {code:"DE",name:"Germany · Frankfurt",nameFa:"آلمان · فرانکفورت",proto:"VLESS · Reality · TCP",ping:42,suggested:true},
-  {code:"NL",name:"Netherlands · Amsterdam",nameFa:"هلند · آمستردام",proto:"VLESS · Reality · gRPC",ping:55,suggested:true},
-  {code:"TR",name:"Türkiye · Istanbul",nameFa:"ترکیه · استانبول",proto:"VMess · WS · TLS",ping:71,suggested:true},
-  {code:"AE",name:"UAE · Dubai",nameFa:"امارات · دبی",proto:"Trojan · TLS",ping:96,suggested:true},
-  {code:"FI",name:"Finland · Helsinki",nameFa:"فنلاند · هلسینکی",proto:"VLESS · Reality · TCP",ping:63},
-  {code:"JP",name:"Japan · Tokyo",nameFa:"ژاپن · توکیو",proto:"Hysteria2 · UDP",ping:188},
-  {code:"US",name:"USA · New York",nameFa:"آمریکا · نیویورک",proto:"VLESS · XHTTP",ping:164},
-  {code:"FR",name:"France · Paris",nameFa:"فرانسه · پاریس",proto:"VMess · WS · TLS",ping:69},
-  {code:"GB",name:"UK · London",nameFa:"بریتانیا · لندن",proto:"Trojan · TLS",ping:81},
-  {code:"SE",name:"Sweden · Stockholm",nameFa:"سوئد · استکهلم",proto:"VLESS · Reality · TCP",ping:77},
-  {code:"CA",name:"Canada · Montréal",nameFa:"کانادا · مونترال",proto:"Shadowsocks",ping:110},
-  {code:"SG",name:"Singapore",nameFa:"سنگاپور",proto:"VLESS · Reality · TCP",ping:132}
+  {id:"b-DE",code:"DE",name:"Germany · Frankfurt",nameFa:"آلمان · فرانکفورت",proto:"VLESS · Reality · TCP",host:"de1.***",port:443,ping:42,suggested:true,source:"pronet"},
+  {id:"b-NL",code:"NL",name:"Netherlands · Amsterdam",nameFa:"هلند · آمستردام",proto:"VLESS · Reality · gRPC",host:"nl1.***",port:443,ping:55,suggested:true,source:"pronet"},
+  {id:"b-TR",name:"Türkiye · Istanbul",code:"TR",nameFa:"ترکیه · استانبول",proto:"VMess · WS · TLS",host:"tr1.***",port:8443,ping:71,suggested:true,source:"pronet"},
+  {id:"b-AE",code:"AE",name:"UAE · Dubai",nameFa:"امارات · دبی",proto:"Trojan · TLS",host:"ae1.***",port:443,ping:96,suggested:true,source:"pronet"},
+  {id:"b-FI",code:"FI",name:"Finland · Helsinki",nameFa:"فنلاند · هلسینکی",proto:"VLESS · Reality · TCP",host:"fi1.***",port:443,ping:63,source:"pronet"},
+  {id:"b-JP",code:"JP",name:"Japan · Tokyo",nameFa:"ژاپن · توکیو",proto:"Hysteria2 · UDP",host:"jp1.***",port:443,ping:188,source:"pronet"},
+  {id:"b-US",code:"US",name:"USA · New York",nameFa:"آمریکا · نیویورک",proto:"VLESS · XHTTP",host:"us1.***",port:443,ping:164,source:"pronet"},
+  {id:"b-FR",code:"FR",name:"France · Paris",nameFa:"فرانسه · پاریس",proto:"VMess · WS · TLS",host:"fr1.***",port:8443,ping:69,source:"pronet"},
+  {id:"b-GB",code:"GB",name:"UK · London",nameFa:"بریتانیا · لندن",proto:"Trojan · TLS",host:"gb1.***",port:443,ping:81,source:"pronet"},
+  {id:"b-SE",code:"SE",name:"Sweden · Stockholm",nameFa:"سوئد · استکهلم",proto:"VLESS · Reality · TCP",host:"se1.***",port:443,ping:77,source:"pronet"},
+  {id:"b-CA",code:"CA",name:"Canada · Montréal",nameFa:"کانادا · مونترال",proto:"Shadowsocks",host:"ca1.***",port:8388,ping:110,source:"pronet"},
+  {id:"b-SG",code:"SG",name:"Singapore",nameFa:"سنگاپور",proto:"VLESS · Reality · TCP",host:"sg1.***",port:443,ping:132,source:"pronet"}
 ];
-let selected = SERVERS[0];
-const pingClass = p => p < 80 ? "good" : p < 130 ? "mid" : "bad";
-const serverName = s => lang === "fa" ? s.nameFa : s.name;
-const pingText = p => (lang === "fa" ? faNum(p) : p) + " ms";
+/* User configs + subscription groups persist on this device only. */
+let userConfigs = store.get("pronet-user-configs", []);
+let subGroups = store.get("pronet-sub-groups", []);
+if (!Array.isArray(userConfigs)) userConfigs = [];
+if (!Array.isArray(subGroups)) subGroups = [];
+const saveConfigs = () => { store.set("pronet-user-configs", userConfigs); store.set("pronet-sub-groups", subGroups); };
+let selectedId = store.get("pronet-selected", "b-DE");
+let activeFilter = "all";       /* all | pronet | mine | <groupId> */
+let sortedByPing = false;
+let testingAll = false;
+const allItems = () => SERVERS.concat(userConfigs);
+const selectedItem = () => allItems().find(x => x.id === selectedId) || SERVERS[0];
+const pingClass = p => p == null ? "unknown" : p < 0 ? "dead" : p < 80 ? "good" : p < 130 ? "mid" : "bad";
+const serverName = s => (lang === "fa" && s.nameFa) ? s.nameFa : s.name;
+const pingText = p => p == null ? "— ms" :
+  (lang === "fa" ? faNum(p) : p) + " ms";
+const esc = v => String(v == null ? "" : v).replace(/[&<>"']/g,
+  c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const uid = () => "u" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+function sourceLabel(item){
+  if (item.source === "pronet") return t("pronetSrc");
+  if (item.source === "sub"){
+    const g = subGroups.find(x => x.id === item.groupId);
+    return g ? g.name : t("myConfigs");
+  }
+  return t("myConfigs");
+}
+const GLOBE_SVG = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="12" cy="12" r="8.6"/><path d="M3.4 12h17.2M12 3.4c2.4 2.3 3.6 5.2 3.6 8.6s-1.2 6.3-3.6 8.6c-2.4-2.3-3.6-5.2-3.6-8.6s1.2-6.3 3.6-8.6Z"/></svg>';
+function shortSource(item){
+  if (item.source === "pronet") return t("pronetSrc");
+  if (item.source === "sub"){
+    const g = subGroups.find(x => x.id === item.groupId);
+    return g ? g.name : t("myConfigs");
+  }
+  return lang === "fa" ? "کانفیگ من" : "My config";
+}
+function flagHTML(item){
+  if (item.code && FLAGS[item.code])
+    return '<span class="flag">' + flagSVG(item.code) + '</span>';
+  return '<span class="flag globe">' + GLOBE_SVG + '</span>';
+}
 
 /* Spring physics for lens interactions (from v5). */
 function springTo(state, target, stiffness, damping, onFrame){
@@ -1006,9 +1171,14 @@ function markHotPhys(p){
   const tab = p < 0 ? null : tabAtPhys(p);
   tabBtns.forEach(btn => btn.classList.toggle("hot", btn.dataset.tab === tab));
 }
+function pageWidth(){
+  const first = track.children[0];
+  const w = first ? first.getBoundingClientRect().width : 0;
+  return w > 0 ? w : pager.clientWidth;
+}
 function setTrack(phys, dxPx, animate){
   track.classList.toggle("dragging", !animate);
-  const base = -phys * pager.clientWidth;
+  const base = -phys * pageWidth();
   track.style.transform = "translateX(" + (base + (dxPx || 0)) + "px)";
 }
 function showTab(tab, opts = {}){
@@ -1062,8 +1232,11 @@ $("home-server").addEventListener("click", () => showTab("servers"));
 /* Finger swipe between pages: horizontal gestures follow the finger and
    snap with the track transition; vertical scrolling stays native. */
 let swipe = null, suppressClickUntil = 0;
+const anySheetOpen = () => !!document.querySelector(
+  ".menu-wrap.open,.dialog.open");
 pager.addEventListener("pointerdown", e => {
-  if (e.target.closest("input,textarea,.toggle,.seg")) return;
+  if (anySheetOpen()) return;
+  if (e.target.closest("input,textarea,.toggle,.seg,.chips,.row-menu,.srv-btn")) return;
   swipe = {id:e.pointerId, x0:e.clientX, y0:e.clientY, dx:0, mode:null,
            t0:performance.now(), lastX:e.clientX, lastT:performance.now(), vx:0};
 });
@@ -1088,7 +1261,7 @@ pager.addEventListener("pointermove", e => {
   setTrack(p, eff, false);
   /* lens follows the page swipe partway */
   const {w} = lensGeom();
-  const frac = Math.max(0, Math.min(2, p - eff / pager.clientWidth));
+  const frac = Math.max(0, Math.min(2, p - eff / pageWidth()));
   lensX.x = lensX.target = frac * w; drawLens();
   markHotPhys(Math.round(frac));
   e.preventDefault();
@@ -1118,50 +1291,120 @@ addEventListener("resize", () => {
 
 /* ---------- Home + servers ---------- */
 function renderHome(){
-  $("home-flag").innerHTML = flagSVG(selected.code);
-  $("home-server-name").textContent = serverName(selected);
-  $("home-server-proto").textContent = selected.proto;
+  const sel = selectedItem();
+  const hf = $("home-flag");
+  if (sel.code && FLAGS[sel.code]){ hf.className = "flag"; hf.innerHTML = flagSVG(sel.code); }
+  else { hf.className = "flag globe"; hf.innerHTML = GLOBE_SVG; }
+  $("home-server-name").textContent = serverName(sel);
+  $("home-server-proto").textContent = sel.proto + " · " + shortSource(sel);
   const p = $("home-ping");
-  p.textContent = pingText(selected.ping);
-  p.className = "ping num " + pingClass(selected.ping);
+  p.textContent = pingText(sel.ping);
+  p.className = "ping num " + pingClass(sel.ping);
   $("usage-v").textContent = t("usageVal");
 }
-function renderServers(filter = ""){
-  const q = filter.trim().toLowerCase();
-  const match = s => !q || (s.name + " " + s.nameFa + " " + s.proto).toLowerCase().includes(q);
-  const groups = [[t("suggested"), SERVERS.filter(s => s.suggested && match(s))],
-                  [t("allServers"), SERVERS.filter(s => !s.suggested && match(s))]];
-  let html = "", any = false;
-  for (const [label, list] of groups){
-    if (!list.length) continue;
-    any = true;
-    html += '<p class="section-label">' + label + '</p><div class="group glass">';
-    for (const s of list){
-      html += '<button class="srow' + (s === selected ? " selected" : "") + '" data-code="' + s.code + '">'
-        + '<span class="flag">' + flagSVG(s.code) + '</span>'
-        + '<span class="server-meta"><span class="name">' + serverName(s) + '</span>'
-        + '<span class="proto" style="display:block">' + s.proto + '</span></span>'
-        + '<span class="ping num ' + pingClass(s.ping) + '">' + pingText(s.ping) + '</span>'
-        + '<span class="check"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 12.5 5 5 10-11"/></svg></span>'
-        + '</button>';
-    }
-    html += "</div>";
+function countFor(filter){
+  if (filter === "all") return allItems().length;
+  if (filter === "pronet") return SERVERS.length;
+  if (filter === "mine") return userConfigs.filter(c => c.source === "mine").length;
+  return userConfigs.filter(c => c.groupId === filter).length;
+}
+function renderChips(){
+  const chips = [
+    {id:"all", label:t("all")},
+    {id:"pronet", label:t("pronetSrc")},
+    {id:"mine", label:t("myConfigs")}
+  ].concat(subGroups.map(g => ({id:g.id, label:g.name})));
+  if (!chips.some(c => c.id === activeFilter)) activeFilter = "all";
+  $("chips").innerHTML = chips.map(c =>
+    '<button class="chip glass' + (c.id === activeFilter ? " on" : "") +
+    '" role="tab" aria-selected="' + (c.id === activeFilter) + '" data-filter="' + esc(c.id) + '">' +
+    esc(c.label) + '<span class="cnt num">' +
+    (lang === "fa" ? faNum(countFor(c.id)) : countFor(c.id)) + '</span></button>').join("");
+  document.querySelectorAll("#chips .chip").forEach(ch =>
+    ch.addEventListener("click", () => { activeFilter = ch.dataset.filter; renderServers(); }));
+}
+function rowHTML(item){
+  const sel = item.id === selectedId;
+  const protoMain = item.proto.split(" · ")[0];
+  const protoRest = item.proto.slice(protoMain.length);
+  let h = '<div class="srow' + (sel ? " selected" : "") + (testingAll ? " testing" : "") +
+    '" role="button" tabindex="0" data-id="' + esc(item.id) + '" aria-pressed="' + sel + '">'
+    + flagHTML(item)
+    + '<span class="server-meta"><span class="name">' + esc(serverName(item)) + '</span>'
+    + '<span class="host"><span class="num">' + esc(item.host) + ' : ' + esc(item.port) +
+      '</span> <span class="src">· ' + esc(sourceLabel(item)) + '</span></span>'
+    + '<span class="proto" style="display:block"><b>' + esc(protoMain) + '</b>' + esc(protoRest) + '</span></span>'
+    + '<span class="ping num ' + pingClass(item.ping) + '">' +
+      (testingAll ? "···" : pingText(item.ping)) + '</span>'
+    + '<span class="check"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 12.5 5 5 10-11"/></svg></span>';
+  if (item.source !== "pronet")
+    h += '<button class="row-menu" data-menu="' + esc(item.id) + '" aria-label="' + esc(t("configActions")) +
+      '"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="12" cy="19" r="1.9"/></svg></button>';
+  return h + '</div>';
+}
+function groupHTML(label, list, note){
+  if (!list.length) return "";
+  return '<p class="section-label">' + esc(label) + '</p>' +
+    (note ? '<p class="section-note">' + esc(note) + '</p>' : "") +
+    '<div class="group glass">' + list.map(rowHTML).join("") + '</div>';
+}
+const byPing = (a, b) => {
+  const pa = a.ping == null || a.ping < 0 ? 1e9 : a.ping;
+  const pb = b.ping == null || b.ping < 0 ? 1e9 : b.ping;
+  return pa - pb;
+};
+function renderServers(){
+  renderChips();
+  const mine = userConfigs.filter(c => c.source === "mine");
+  let html = "";
+  if (sortedByPing){
+    let list = allItems();
+    if (activeFilter === "pronet") list = SERVERS.slice();
+    else if (activeFilter === "mine") list = mine.slice();
+    else if (activeFilter !== "all") list = userConfigs.filter(c => c.groupId === activeFilter);
+    html = groupHTML(t("sortedByPing"), list.slice().sort(byPing));
+  } else if (activeFilter === "pronet"){
+    html = groupHTML(t("suggested"), SERVERS.filter(x => x.suggested)) +
+           groupHTML(t("allServers"), SERVERS.filter(x => !x.suggested));
+  } else if (activeFilter === "mine"){
+    html = groupHTML(t("myConfigs"), mine);
+  } else if (activeFilter !== "all"){
+    const g = subGroups.find(x => x.id === activeFilter);
+    if (g) html = groupHTML(g.name, userConfigs.filter(c => c.groupId === g.id),
+      t("updatedAt")(new Date(g.updatedAt).toLocaleTimeString(
+        lang === "fa" ? "fa-IR" : "en-GB", {hour:"2-digit", minute:"2-digit"})));
+  } else {
+    html = groupHTML(t("suggested"), SERVERS.filter(x => x.suggested)) +
+           groupHTML(t("myConfigs"), mine);
+    for (const g of subGroups)
+      html += groupHTML(g.name, userConfigs.filter(c => c.groupId === g.id),
+        t("updatedAt")(new Date(g.updatedAt).toLocaleTimeString(
+          lang === "fa" ? "fa-IR" : "en-GB", {hour:"2-digit", minute:"2-digit"})));
+    html += groupHTML(t("allServers"), SERVERS.filter(x => !x.suggested));
   }
   $("server-lists").innerHTML = html;
-  $("empty").style.display = any ? "none" : "block";
-  document.querySelectorAll(".srow").forEach(r => r.addEventListener("click", () => {
-    selected = SERVERS.find(s => s.code === r.dataset.code);
-    renderHome(); renderServers($("search").value);
-    setTimeout(() => showTab("home"), 260);
-  }));
+  const emptyEl = $("empty");
+  emptyEl.style.display = html ? "none" : "block";
+  emptyEl.textContent = activeFilter === "mine" ? t("emptyMine")
+    : activeFilter !== "all" && activeFilter !== "pronet" ? t("emptyGroup") : t("emptyAll");
+  document.querySelectorAll(".srow").forEach(r => {
+    const pick = () => {
+      selectedId = r.dataset.id;
+      store.set("pronet-selected", selectedId);
+      renderHome(); renderServers();
+      setTimeout(() => showTab("home"), 260);
+    };
+    r.addEventListener("click", e => {
+      if (e.target.closest(".row-menu")) return;
+      pick();
+    });
+    r.addEventListener("keydown", e => {
+      if (e.key === "Enter" || e.key === " "){ e.preventDefault(); pick(); }
+    });
+  });
+  document.querySelectorAll(".row-menu").forEach(b =>
+    b.addEventListener("click", e => { e.stopPropagation(); openRowMenu(b.dataset.menu); }));
 }
-$("search").addEventListener("input", e => renderServers(e.target.value));
-let importTimer = null;
-$("import-btn").addEventListener("click", () => {
-  $("import-btn").textContent = t("importLater");
-  clearTimeout(importTimer);
-  importTimer = setTimeout(() => $("import-btn").textContent = t("importBtn"), 2200);
-});
 
 /* Connect flow (preview states) */
 let timer = null, speedTimer = null;
@@ -1336,9 +1579,17 @@ function openSelect(title, options, current, onPick){
   box.innerHTML = "";
   options.forEach(o => {
     const b = document.createElement("button");
-    b.className = "menu-opt" + (o.value === current ? " on" : "");
-    b.innerHTML = '<span class="tick"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 12.5 5 5 10-11"/></svg></span><span></span>';
-    b.lastChild.textContent = o.label;
+    b.className = "menu-opt" + (current != null && o.value === current ? " on" : "") +
+      (o.danger ? " danger" : "");
+    let h = "";
+    if (o.icon) h += '<span class="mic">' + o.icon + '</span>';
+    h += '<span class="mtext"><span></span>' +
+      (o.sub ? '<span class="msub"></span>' : "") + '</span>';
+    if (current != null)
+      h += '<span class="tick"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 12.5 5 5 10-11"/></svg></span>';
+    b.innerHTML = h;
+    b.querySelector(".mtext span").textContent = o.label;
+    if (o.sub) b.querySelector(".msub").textContent = o.sub;
     b.addEventListener("click", () => { closeSelect(); onPick(o.value); });
     box.appendChild(b);
   });
@@ -1384,7 +1635,7 @@ function openDns(){
 }
 function closeDns(){ dnsDialog.classList.remove("open"); dnsScrim.classList.remove("open"); }
 $("row-dns").addEventListener("click", openDns);
-dnsScrim.addEventListener("click", closeDns);
+dnsScrim.addEventListener("click", () => { closeDns(); closeCfgDialog(); });
 $("dns-cancel").addEventListener("click", closeDns);
 $("dns-save").addEventListener("click", () => {
   const v = dnsInput.value.trim();
@@ -1396,21 +1647,445 @@ $("dns-save").addEventListener("click", () => {
 });
 dnsInput.addEventListener("keydown", e => { if (e.key === "Enter") $("dns-save").click(); });
 
-/* ---------- Activation sheet ---------- */
-const sheet = $("sheet"), scrim = $("scrim");
-function openSheet(){
-  sheet.classList.add("open"); scrim.classList.add("open");
-  setTimeout(() => $("code").focus({preventScroll:true}), 350);
-}
-function closeSheet(){ sheet.classList.remove("open"); scrim.classList.remove("open"); }
-$("activate-2").addEventListener("click", openSheet);
-scrim.addEventListener("click", closeSheet);
-$("code-go").addEventListener("click", () => {
-  $("code-msg").textContent = $("code").value.trim() ? t("codePreview") : t("codeEmpty");
-});
 addEventListener("keydown", e => {
-  if (e.key === "Escape"){ closeSheet(); closeSelect(); closeDns(); }
+  if (e.key === "Escape"){ closeSelect(); closeDns(); closeCfgDialog(); }
 });
+
+/* ---------- Servers: add / manage configs (v7) ---------- */
+const IC = (() => {
+  const w = inner => '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + inner + '</svg>';
+  return {
+    qr: w('<path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><rect x="8" y="8" width="3.4" height="3.4" rx=".8"/><rect x="13.6" y="13.6" width="3.4" height="3.4" rx=".8"/><path d="M15.5 8h1.5M8 15.5v1.5"/>'),
+    clip: w('<rect x="6" y="4.5" width="12" height="16" rx="2.5"/><path d="M9.5 4.5V3h5v1.5M9.5 11h5M9.5 15h3.5"/>'),
+    sub: w('<path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 3v4h-4"/>'),
+    bolt: w('<path d="M13 2 4.5 13.5H11L9.5 22 19 10h-6.5L13 2Z"/>'),
+    shield: w('<path d="M12 3 5 5.8v5.4c0 4.6 3 7.7 7 9.3 4-1.6 7-4.7 7-9.3V5.8L12 3Z"/>'),
+    key: w('<circle cx="8" cy="15" r="4.5"/><path d="m11.2 11.8 8.3-8.3"/><path d="M16 7l3 3"/>'),
+    eye: w('<path d="M3 12s3.2-5.5 9-5.5S21 12 21 12s-3.2 5.5-9 5.5S3 12 3 12Z"/><circle cx="12" cy="12" r="3"/>'),
+    wg: w('<path d="M4 7h13M4 17h13"/><circle cx="19" cy="7" r="2.2"/><circle cx="5" cy="17" r="2.2"/>'),
+    test: w('<path d="M4 18V9M10 18V5M16 18v-7M21 18H3"/>'),
+    sort: w('<path d="M7 4v13M7 17l-3.5-3.5M7 17l3.5-3.5M17 20V7M17 7l-3.5 3.5M17 7l3.5 3.5"/>'),
+    dup: w('<rect x="8.5" y="8.5" width="11" height="11" rx="2.5"/><path d="M15.5 8.5v-2a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2"/>'),
+    invalid: w('<circle cx="12" cy="12" r="8.6"/><path d="m6.2 6.2 11.6 11.6"/>'),
+    export: w('<path d="M12 15V4M12 4 8 8M12 4l4 4"/><path d="M5 13v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"/>'),
+    trash: w('<path d="M4.5 6h15M9.5 6V4h5v2M6.5 6l1 13a2 2 0 0 0 2 1.8h5a2 2 0 0 0 2-1.8l1-13"/><path d="M10 10.5v6M14 10.5v6"/>'),
+    rename: w('<path d="M4 20h4L19.5 8.5a2.1 2.1 0 0 0-3-3L5 17v3Z"/><path d="m13.8 6.3 3 3"/>'),
+    copy: w('<rect x="8.5" y="8.5" width="11" height="11" rx="2.5"/><path d="M15.5 8.5v-2a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2"/>')
+  };
+})();
+
+let toastTimer = null;
+function toast(msg){
+  const el = $("toast");
+  el.textContent = msg;
+  el.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("show"), 2400);
+}
+async function copyText(text){
+  try { await navigator.clipboard.writeText(text); return true; }
+  catch(e){
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
+      document.body.appendChild(ta); ta.select();
+      const ok = document.execCommand("copy");
+      ta.remove(); return ok;
+    } catch(err){ return false; }
+  }
+}
+
+/* Generic designed dialog (paste / add / subscription / rename / confirm / QR) */
+const cfgDialog = $("cfg-dialog");
+let cfgConfirm = null;
+function openCfgDialog(opts){
+  $("cfg-title").textContent = opts.title || "";
+  $("cfg-text").textContent = opts.text || "";
+  $("cfg-text").style.display = opts.text ? "" : "none";
+  $("cfg-extra").innerHTML = opts.extraHTML || "";
+  $("cfg-msg").textContent = "";
+  const box = $("cfg-fields");
+  box.innerHTML = "";
+  (opts.fields || []).forEach(f => {
+    const wrap = document.createElement("div");
+    wrap.className = "field";
+    const lab = document.createElement("label");
+    lab.textContent = f.label; lab.htmlFor = "cfg-f-" + f.id;
+    wrap.appendChild(lab);
+    let input;
+    if (f.textarea){
+      input = document.createElement("textarea");
+      input.rows = f.rows || 3;
+    } else {
+      input = document.createElement("input");
+      input.type = f.type || "text";
+      if (f.rtl) input.className = "rtl-text";
+    }
+    input.id = "cfg-f-" + f.id;
+    input.placeholder = f.placeholder || "";
+    input.value = f.value || "";
+    input.autocomplete = "off"; input.spellcheck = false;
+    wrap.appendChild(input);
+    box.appendChild(wrap);
+  });
+  const save = $("cfg-save");
+  save.textContent = opts.confirmLabel || t("save");
+  save.className = "save-btn" + (opts.danger ? " danger" : "");
+  cfgConfirm = opts.onConfirm || null;
+  cfgDialog.classList.add("open"); dnsScrim.classList.add("open");
+  const focusId = opts.focus || (opts.fields && opts.fields.length
+    ? opts.fields[opts.fields.length - 1].id : null);
+  if (focusId) setTimeout(() => {
+    const el = $("cfg-f-" + focusId);
+    if (el){ el.focus({preventScroll:true}); if (el.select) el.select(); }
+  }, 90);
+}
+function closeCfgDialog(){
+  cfgDialog.classList.remove("open");
+  if (!dnsDialog.classList.contains("open")) dnsScrim.classList.remove("open");
+  cfgConfirm = null;
+}
+$("cfg-cancel").addEventListener("click", closeCfgDialog);
+$("cfg-save").addEventListener("click", () => {
+  if (!cfgConfirm){ closeCfgDialog(); return; }
+  const values = {};
+  document.querySelectorAll("#cfg-fields input, #cfg-fields textarea").forEach(el =>
+    values[el.id.replace("cfg-f-", "")] = el.value);
+  const err = cfgConfirm(values);
+  if (err){ $("cfg-msg").textContent = err; return; }
+  closeCfgDialog();
+});
+
+/* ---- config link parsing (preview: name, protocol, masked host) ---- */
+function maskHost(host){
+  host = String(host || "").trim();
+  if (!host) return "***";
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(host)) return host.split(".")[0] + ".***";
+  const first = host.split(".")[0];
+  return (first.length > 14 ? first.slice(0, 14) : first) + ".***";
+}
+function flagCodeFromName(name){
+  const m = String(name || "").match(/[\u{1F1E6}-\u{1F1FF}]{2}/u);
+  if (!m) return null;
+  const code = [...m[0]].map(ch =>
+    String.fromCharCode(ch.codePointAt(0) - 0x1F1E6 + 65)).join("");
+  return FLAGS[code] ? code : null;
+}
+function b64decode(str){
+  str = str.replace(/-/g, "+").replace(/_/g, "/");
+  while (str.length % 4) str += "=";
+  return decodeURIComponent(escape(atob(str)));
+}
+const SCHEME_PROTO = {vless:"VLESS", vmess:"VMess", trojan:"Trojan",
+  ss:"Shadowsocks", wireguard:"WireGuard", wg:"WireGuard"};
+function parseOneLink(raw){
+  const link = String(raw || "").trim();
+  if (!link) return null;
+  /* WireGuard config file text */
+  if (/\[Interface\]/i.test(link) && /Endpoint\s*=/i.test(link)){
+    const ep = link.match(/Endpoint\s*=\s*([^\s:]+):(\d+)/i);
+    if (!ep) return null;
+    return {proto:"WireGuard", name:"WireGuard", host:maskHost(ep[1]),
+      port:+ep[2], link};
+  }
+  const m = link.match(/^([a-zA-Z][a-zA-Z0-9+.-]*):\/\/(.+)$/s);
+  if (!m) return null;
+  const scheme = m[1].toLowerCase();
+  const proto = SCHEME_PROTO[scheme];
+  if (!proto) return null;
+  try {
+    if (scheme === "vmess"){
+      const body = m[2].split("#")[0].trim();
+      const j = JSON.parse(b64decode(body));
+      if (!j.add) return null;
+      const parts = ["VMess"];
+      if (j.net) parts.push(String(j.net).toUpperCase());
+      if (j.tls) parts.push(String(j.tls).toUpperCase());
+      return {proto:parts.join(" · "), name:j.ps || "VMess",
+        host:maskHost(j.add), port:+j.port || 443, link};
+    }
+    if (scheme === "ss" && !m[2].includes("@")){
+      /* legacy ss://base64(method:pass@host:port)#name */
+      const hash = m[2].split("#");
+      const decoded = b64decode(hash[0].trim());
+      const mm = decoded.match(/@([^:@/]+):(\d+)/);
+      if (!mm) return null;
+      return {proto:"Shadowsocks",
+        name:hash[1] ? decodeURIComponent(hash[1]) : "Shadowsocks",
+        host:maskHost(mm[1]), port:+mm[2], link};
+    }
+    const u = new URL(link);
+    if (!u.hostname) return null;
+    const name = u.hash ? decodeURIComponent(u.hash.slice(1)).trim() : "";
+    let label = proto;
+    if (scheme === "vless"){
+      const type = u.searchParams.get("type");
+      const sec = u.searchParams.get("security");
+      if (type && type !== "tcp") label += " · " + type.toUpperCase();
+      if (sec && sec !== "none") label += " · " + sec.toUpperCase();
+    } else if (scheme === "trojan") label += " · TLS";
+    else if (scheme === "ss"){
+      try {
+        const method = b64decode(decodeURIComponent(u.username)).split(":")[0];
+        if (method && method.length < 24) label += " · " + method;
+      } catch(e){}
+    }
+    return {proto:label, name:name || proto, host:maskHost(u.hostname),
+      port:u.port ? +u.port : 443, link};
+  } catch(e){ return null; }
+}
+function parseLinks(text){
+  const raw = String(text || "").trim();
+  if (!raw) return [];
+  if (/\[Interface\]/i.test(raw)){
+    const one = parseOneLink(raw);
+    return one ? [one] : [];
+  }
+  return raw.split(/\s+/).map(parseOneLink).filter(Boolean);
+}
+function addParsedConfigs(parsed, source, groupId){
+  const added = parsed.map(p => {
+    const item = {id:uid(), code:flagCodeFromName(p.name), name:p.name,
+      proto:p.proto, host:p.host, port:p.port, ping:null, link:p.link,
+      source:source || "mine"};
+    if (groupId) item.groupId = groupId;
+    userConfigs.push(item);
+    return item;
+  });
+  saveConfigs();
+  return added;
+}
+function afterAdd(added, filter){
+  if (filter) activeFilter = filter;
+  sortedByPing = false;
+  renderServers(); renderHome();
+  toast(added.length === 1 ? t("addedOne") : t("addedMany")(added.length));
+}
+
+/* ---- add flows ---- */
+function openPasteDialog(prefill, note){
+  openCfgDialog({
+    title:t("pasteTitle"),
+    text:note || t("pasteText"),
+    fields:[{id:"link", label:t("linkLabel"), textarea:true, rows:4,
+      placeholder:"vless://…", value:prefill || ""}],
+    confirmLabel:t("add"), focus:"link",
+    onConfirm:v => {
+      const parsed = parseLinks(v.link);
+      if (!parsed.length) return t("invalidLink");
+      afterAdd(addParsedConfigs(parsed, "mine"), "mine");
+      return null;
+    }
+  });
+}
+async function importFromClipboard(){
+  let text = "";
+  try {
+    text = await Promise.race([
+      navigator.clipboard.readText(),
+      new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), 1400))
+    ]);
+  } catch(e){ text = ""; }
+  if (text && parseLinks(text).length) openPasteDialog(text.trim());
+  else openPasteDialog("", t("clipEmpty"));
+}
+function openQrDialog(){
+  openCfgDialog({
+    title:t("qrTitle"), text:t("qrText"),
+    extraHTML:'<div class="qr-box"><span class="corner c1"></span><span class="corner c2"></span>' +
+      '<span class="corner c3"></span><span class="corner c4"></span><span class="scanline"></span>' +
+      '<span class="qr-cap">' + esc(t("qrCap")) + '</span></div>',
+    confirmLabel:t("pasteInstead"),
+    onConfirm:() => { setTimeout(() => openPasteDialog(""), 60); return null; }
+  });
+}
+function openSubscriptionDialog(){
+  openCfgDialog({
+    title:t("subTitle"), text:t("subText"),
+    fields:[
+      {id:"name", label:t("subNameLabel"), placeholder:t("subNamePh")},
+      {id:"url", label:t("subUrlLabel"), placeholder:"https://…"}
+    ],
+    confirmLabel:t("add"), focus:"url",
+    onConfirm:v => {
+      let u;
+      try { u = new URL(v.url.trim()); } catch(e){ return t("invalidUrl"); }
+      if (u.protocol !== "http:" && u.protocol !== "https:") return t("invalidUrl");
+      const group = {id:uid(), name:(v.name || "").trim() || u.hostname,
+        updatedAt:Date.now(), sample:true};
+      subGroups.push(group);
+      /* Preview sample configs, clearly labeled sample, no real links. */
+      const samples = [
+        {code:"DE", name:"Germany · Frankfurt", nameFa:"آلمان · فرانکفورت", proto:"VLESS · WS · TLS", host:"sub-de.***", port:443, ping:122},
+        {code:"NL", name:"Netherlands · Amsterdam", nameFa:"هلند · آمستردام", proto:"VLESS · Reality", host:"sub-nl.***", port:443, ping:131},
+        {code:"US", name:"USA · New York", nameFa:"آمریکا · نیویورک", proto:"VLESS · XHTTP", host:"sub-us.***", port:443, ping:213},
+        {code:"JP", name:"Japan · Tokyo", nameFa:"ژاپن · توکیو", proto:"Trojan · TLS", host:"sub-jp.***", port:443, ping:-1}
+      ];
+      samples.forEach(sm => userConfigs.push(Object.assign(
+        {id:uid(), link:"", source:"sub", groupId:group.id}, sm)));
+      saveConfigs();
+      activeFilter = group.id; sortedByPing = false;
+      renderServers(); renderHome();
+      toast(t("subAdded"));
+      return null;
+    }
+  });
+}
+function openProtoDialog(proto){
+  const scheme = {VLESS:"vless", VMess:"vmess", Trojan:"trojan",
+    Shadowsocks:"ss", WireGuard:"wireguard"}[proto];
+  openCfgDialog({
+    title:t("protoTitle")(proto), text:t("protoText"),
+    fields:[
+      {id:"name", label:t("nameLabel"), placeholder:t("namePh")},
+      {id:"link", label:t("linkLabel"), textarea:true, rows:3,
+        placeholder:scheme + "://…"}
+    ],
+    confirmLabel:t("add"), focus:"link",
+    onConfirm:v => {
+      const parsed = parseLinks(v.link);
+      if (!parsed.length) return t("invalidLink");
+      if (!parsed[0].proto.toLowerCase().startsWith(proto.toLowerCase()))
+        return t("wrongProto")(proto);
+      if ((v.name || "").trim()) parsed[0].name = v.name.trim();
+      afterAdd(addParsedConfigs(parsed.slice(0, 1), "mine"), "mine");
+      return null;
+    }
+  });
+}
+$("srv-add").addEventListener("click", () =>
+  openSelect(t("addConfig"), [
+    {value:"qr", label:t("impQr"), sub:t("impQrSub"), icon:IC.qr},
+    {value:"clip", label:t("impClip"), sub:t("impClipSub"), icon:IC.clip},
+    {value:"sub", label:t("impSub"), sub:t("impSubSub"), icon:IC.sub},
+    {value:"VLESS", label:t("addProto")("VLESS"), icon:IC.bolt},
+    {value:"VMess", label:t("addProto")("VMess"), icon:IC.eye},
+    {value:"Trojan", label:t("addProto")("Trojan"), icon:IC.shield},
+    {value:"Shadowsocks", label:t("addProto")("Shadowsocks"), icon:IC.key},
+    {value:"WireGuard", label:t("addProto")("WireGuard"), icon:IC.wg}
+  ], null, v => {
+    if (v === "qr") openQrDialog();
+    else if (v === "clip") importFromClipboard();
+    else if (v === "sub") openSubscriptionDialog();
+    else openProtoDialog(v);
+  }));
+
+/* ---- overflow actions ---- */
+function testAll(){
+  if (testingAll) return;
+  testingAll = true;
+  renderServers();
+  toast(t("testing"));
+  setTimeout(() => {
+    testingAll = false;
+    SERVERS.forEach(sv => {
+      sv.ping = Math.max(28, Math.round(sv.ping * (0.85 + Math.random() * 0.35)));
+    });
+    userConfigs.forEach(c => {
+      c.ping = Math.random() < 0.15 ? -1 : Math.round(45 + Math.random() * 215);
+    });
+    saveConfigs();
+    renderServers(); renderHome();
+    toast(t("testDone"));
+  }, 950);
+}
+$("srv-more").addEventListener("click", () =>
+  openSelect(t("moreActions"), [
+    {value:"test", label:t("testAll"), sub:t("testAllSub"), icon:IC.test},
+    {value:"sort", label:t("sortPing"), icon:IC.sort},
+    {value:"update", label:t("updateSubAction"), icon:IC.sub},
+    {value:"dup", label:t("delDup"), icon:IC.dup},
+    {value:"invalid", label:t("delInvalid"), icon:IC.invalid},
+    {value:"export", label:t("exportClip"), icon:IC.export},
+    {value:"delall", label:t("delAllMine"), icon:IC.trash, danger:true}
+  ], null, async v => {
+    if (v === "test") testAll();
+    else if (v === "sort"){
+      sortedByPing = true; renderServers(); toast(t("sortedToast"));
+    } else if (v === "update"){
+      if (!subGroups.length){ toast(t("noSub")); return; }
+      subGroups.forEach(g => g.updatedAt = Date.now());
+      userConfigs.filter(c => c.source === "sub").forEach(c => {
+        if (c.ping != null && c.ping > 0)
+          c.ping = Math.max(40, Math.round(c.ping * (0.9 + Math.random() * 0.25)));
+      });
+      saveConfigs(); renderServers(); toast(t("subUpdated"));
+    } else if (v === "dup"){
+      const seen = new Set(); let removed = 0;
+      userConfigs = userConfigs.filter(c => {
+        const key = (c.link || (c.name + "|" + c.host + "|" + c.port + "|" + c.proto))
+          .trim().toLowerCase();
+        if (seen.has(key)){ removed++; return false; }
+        seen.add(key); return true;
+      });
+      if (!allItems().some(x => x.id === selectedId)) selectedId = "b-DE";
+      saveConfigs(); renderServers(); renderHome();
+      toast(t("dupRemoved")(removed));
+    } else if (v === "invalid"){
+      const before = userConfigs.length;
+      userConfigs = userConfigs.filter(c => c.ping !== -1);
+      if (!allItems().some(x => x.id === selectedId)) selectedId = "b-DE";
+      saveConfigs(); renderServers(); renderHome();
+      toast(t("invalidRemoved")(before - userConfigs.length));
+    } else if (v === "export"){
+      const links = userConfigs.map(c => c.link).filter(Boolean);
+      const text = links.length ? links.join("\n")
+        : userConfigs.map(c => c.name).join("\n");
+      if (!text){ toast(t("emptyMine")); return; }
+      const ok = await copyText(text);
+      toast(ok ? (links.length ? t("exported") : t("exportedNames")) : t("copyFailed"));
+    } else if (v === "delall"){
+      openCfgDialog({
+        title:t("delAllTitle"), text:t("delAllText"),
+        confirmLabel:t("delete"), danger:true,
+        onConfirm:() => {
+          userConfigs = []; subGroups = [];
+          selectedId = "b-DE"; activeFilter = "all"; sortedByPing = false;
+          saveConfigs(); renderServers(); renderHome();
+          toast(t("deletedAll"));
+          return null;
+        }
+      });
+    }
+  }));
+
+/* ---- per-row menu (user configs only) ---- */
+function openRowMenu(id){
+  const item = userConfigs.find(c => c.id === id);
+  if (!item) return;
+  openSelect(serverName(item), [
+    {value:"rename", label:t("rename"), icon:IC.rename},
+    {value:"copy", label:t("copyLink"), icon:IC.copy},
+    {value:"delete", label:t("delete"), icon:IC.trash, danger:true}
+  ], null, async v => {
+    if (v === "rename"){
+      openCfgDialog({
+        title:t("rename"), text:"",
+        fields:[{id:"name", label:t("nameLabel"), value:item.name,
+          rtl:lang === "fa"}],
+        confirmLabel:t("save"), focus:"name",
+        onConfirm:vals => {
+          const name = (vals.name || "").trim();
+          if (!name) return t("invalidLink");
+          item.name = name; item.nameFa = name;
+          item.code = flagCodeFromName(name) || item.code;
+          saveConfigs(); renderServers(); renderHome();
+          toast(t("renamed"));
+          return null;
+        }
+      });
+    } else if (v === "copy"){
+      if (!item.link){ toast(t("noLinkSample")); return; }
+      toast(await copyText(item.link) ? t("copied") : t("copyFailed"));
+    } else if (v === "delete"){
+      userConfigs = userConfigs.filter(c => c.id !== id);
+      if (selectedId === id) selectedId = "b-DE";
+      saveConfigs(); renderServers(); renderHome();
+      toast(t("deletedOne"));
+    }
+  });
+}
+
 
 /* ---------- Language apply ---------- */
 function setLanguage(next, save){
@@ -1427,10 +2102,9 @@ function setLanguage(next, save){
   document.querySelectorAll("[data-i18n-aria]").forEach(el =>
     el.setAttribute("aria-label", t(el.dataset.i18nAria)));
   $("about").innerHTML = t("about");
-  $("import-btn").textContent = t("importBtn");
   setState(document.body.dataset.state || "disconnected");
   renderHome();
-  renderServers($("search").value);
+  renderServers();
   refreshSettingValues();
   /* physical order mirrors with direction: re-place pager, lens, seg, knobs */
   setTrack(physOf(currentTab), 0, false);
@@ -1469,6 +2143,18 @@ if (demo === "nav-hold"){
 } else if (demo === "dns"){
   showTab("settings", {instant:true});
   openDns();
+} else if (demo === "add"){
+  showTab("servers", {instant:true});
+  $("srv-add").click();
+} else if (demo === "more"){
+  showTab("servers", {instant:true});
+  $("srv-more").click();
+} else if (demo === "paste"){
+  showTab("servers", {instant:true});
+  openPasteDialog("");
+} else if (demo === "qr"){
+  showTab("servers", {instant:true});
+  openQrDialog();
 } else if (demo === "language"){
   showTab("settings", {instant:true});
   $("row-language").click();
