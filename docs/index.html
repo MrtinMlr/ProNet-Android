@@ -946,6 +946,21 @@ body[data-state="failed"] .ring-arc{stroke:var(--red);stroke-dashoffset:60}
 .srow .ping{font-size:14px}.srow .name{font-size:15.5px}
 body[data-state="failed"] .power{width:120px;height:120px}
 body[data-state="failed"] .retry-btn{margin-top:6px;padding:8px 22px}
+
+/* v13: metrics, compare, expired, about */
+.row-meta2{display:block;font-size:11.5px;color:var(--muted);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.badge-exp{display:inline-block;font-size:10.5px;font-weight:700;color:#fff;background:#d92d20;border-radius:999px;padding:1px 7px;margin-inline-start:6px;vertical-align:1px}
+.srow.expired{opacity:.62}
+.status-actions{display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
+.diag-copy-btn{border:0;border-radius:999px;padding:8px 16px;font:inherit;font-weight:650;background:var(--glass);color:var(--text);cursor:pointer}
+.cmp-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:6px}
+.cmp-card{border-radius:16px;padding:12px;background:rgba(127,127,127,.10)}
+.cmp-card h3{margin:0 0 8px;font-size:14px}
+.cmp-card p{margin:4px 0;font-size:12.5px;color:var(--muted)}
+.cmp-card b{color:var(--text)}
+.mini-spark{width:100%;height:44px;display:block;margin:8px 0}
+.about-links{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.about-links a{color:var(--accent,#0a63d8);font-weight:650;text-decoration:none}
 </style>
 </head>
 <body data-state="disconnected" data-tab="home">
@@ -1004,7 +1019,7 @@ body[data-state="failed"] .retry-btn{margin-top:6px;padding:8px 22px}
     <div class="status">
       <h1 id="status-title">Not connected</h1>
       <p class="status-sub num" id="status-sub"></p>
-      <button class="retry-btn" id="retry-btn" hidden></button>
+      <div class="status-actions"><button class="retry-btn" id="retry-btn" hidden></button><button class="diag-copy-btn" id="diag-copy-btn" hidden></button></div>
     </div>
     <div class="power-wrap">
       <button class="power" id="power" aria-label="Connect">
@@ -1115,6 +1130,10 @@ body[data-state="failed"] .retry-btn{margin-top:6px;padding:8px 22px}
         <span class="meta"><span class="name" data-i18n="failover">Auto failover</span><span class="sub" style="display:block" data-i18n="failoverSub">Switch server if the connection drops</span></span>
         <button class="toggle" id="tgl-failover" role="switch" aria-checked="true" data-i18n-aria="failover" aria-label="Auto failover"><span class="knob"></span></button>
       </div>
+      <button class="set-row" id="row-reset-connection">
+        <span class="ic" style="background:#8e8e93"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 3v4h-4"/></svg></span>
+        <span class="meta"><span class="name" data-i18n="resetConnection">Reset connection section</span></span>
+      </button>
     </div>
 
     <p class="section-label" data-i18n="network">Network</p>
@@ -1133,6 +1152,15 @@ body[data-state="failed"] .retry-btn{margin-top:6px;padding:8px 22px}
         <span class="ic" style="background:#e8890c"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 3v4h-4"/></svg></span>
         <span class="meta"><span class="name" data-i18n="update">Subscription update</span><span class="sub" style="display:block" data-i18n="updateSub">Refresh servers silently</span></span>
         <span class="val"><span id="val-update"></span><span class="chev"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m9 5 7 7-7 7"/></svg></span></span>
+      </button>
+      <button class="set-row" id="row-substatus">
+        <span class="ic" style="background:#30b0c7"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 3v4h-4"/></svg></span>
+        <span class="meta"><span class="name" data-i18n="subStatus">Subscription status</span><span class="sub" style="display:block" id="sub-status-sub"></span></span>
+        <span class="val"><span class="chev"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m9 5 7 7-7 7"/></svg></span></span>
+      </button>
+      <button class="set-row" id="row-reset-network">
+        <span class="ic" style="background:#8e8e93"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 3v4h-4"/></svg></span>
+        <span class="meta"><span class="name" data-i18n="resetNetwork">Reset network section</span></span>
       </button>
     </div>
 
@@ -1209,6 +1237,24 @@ body[data-state="failed"] .retry-btn{margin-top:6px;padding:8px 22px}
           <button role="radio" data-appearance="dark" aria-checked="false" data-i18n="dark">Dark</button>
         </div>
       </div>
+      <button class="set-row" id="row-reset-appearance">
+        <span class="ic" style="background:#8e8e93"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 3v4h-4"/></svg></span>
+        <span class="meta"><span class="name" data-i18n="resetAppearance">Reset appearance section</span></span>
+      </button>
+    </div>
+
+    <p class="section-label" data-i18n="aboutSec">About</p>
+    <div class="sgroup glass">
+      <button class="set-row" id="row-about">
+        <span class="ic" style="background:#0a63d8"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><circle cx="12" cy="12" r="8.6"/><path d="M12 11v5M12 8h.01"/></svg></span>
+        <span class="meta"><span class="name" data-i18n="aboutRow">About ProNet</span><span class="sub" style="display:block">v1.0.0 · GPL-3.0</span></span>
+        <span class="val"><span class="chev"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m9 5 7 7-7 7"/></svg></span></span>
+      </button>
+      <button class="set-row" id="row-backend">
+        <span class="ic" style="background:#5e5ce6"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="6" rx="2"/><rect x="4" y="14" width="16" height="6" rx="2"/><path d="M7 7h.01M7 17h.01"/></svg></span>
+        <span class="meta"><span class="name" data-i18n="backendStatus">Backend status</span><span class="sub" style="display:block" data-i18n="backendSub">Not connected yet · preview</span></span>
+        <span class="val"><span class="chev"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m9 5 7 7-7 7"/></svg></span></span>
+      </button>
     </div>
 
   </section>
@@ -1332,7 +1378,7 @@ en:{servers:"Servers",home:"Home",settings:"Settings",mainNav:"Main",
  ipVersion:"IP version",ipVersionSub:"Address family for the tunnel",
  update:"Subscription update",updateSub:"Refresh servers silently",
  everyH:h=>"Every "+h+" h",
- smartFast:"Smart fastest server",smartFastSub:"Pick the fastest live server automatically",
+ smartFast:"Smart fastest server",smartFastSub:"Scores latency, jitter, loss and stability",
  failover:"Auto failover",failoverSub:"Switch server if the connection drops",
  tools:"Tools",exitIp:"Exit IP check",exitIpSub:"See the address sites see",
  leakCheck:"DNS / IPv6 leak check",leakCheckSub:"Make sure nothing escapes the tunnel",
@@ -1370,7 +1416,8 @@ en:{servers:"Servers",home:"Home",settings:"Settings",mainNav:"Main",
  exportedSettings:"Settings exported",importedSettings:"Settings imported",importInvalid:"That file is not a valid ProNet settings file.",
  resetTitle:"Reset settings?",resetText:"Protocol, DNS, toggles, theme and language return to defaults. Your configs stay.",
  resetDone:"Settings reset",
- about:"ProNet · Design preview, version 12<br>This page is a visual prototype. Servers, numbers and protocol options shown are samples for the design. Tab lens and switch interactions follow the iOS liquid-glass behavior shown in Kyant0/AndroidLiquidGlass (Apache-2.0), recreated natively for the web."},
+ lastTest:tm=>"Last test "+tm,neverTested:"Not tested yet",packetLoss:"Loss",jitter:"Jitter",expired:"Expired",details:"Details",compare:"Compare",comparePick:"Pick one more server to compare",compareTitle:"Compare servers",score:"Smart score",lowerBetter:"lower is better",dupWarning:n=>"Duplicate warning: "+n+" skipped",noneAdded:"Nothing added",errorCode:"Error code",copyDiag:"Copy diagnostics",diagCopied:"Diagnostics copied",subStatus:"Subscription status",subNone:"No subscription group yet",subStatusVal:(n,tm)=>n+" group(s) · last refresh "+tm,backendStatus:"Backend status",backendSub:"Not connected yet · preview",backendText:"No backend is connected in this preview. Subscription delivery, usage accounting and the management panel arrive in a later phase. Last API response: none (preview).",aboutSec:"About",aboutRow:"About ProNet",aboutText:"ProNet v1.0.0 · Core: Xray-core (preview label). Free and open source under GPL-3.0. This page is a design preview; sample numbers are labeled sample.",resetConnection:"Reset connection section",resetNetwork:"Reset network section",resetAppearance:"Reset appearance section",resetSectionTitle:"Reset this section?",resetSectionText:"Only this section returns to defaults. Other settings and configs stay.",sectionResetDone:"Section reset",smartExplain:"Smart score combines latency, jitter, packet loss and stability; ping alone does not decide.",
+ about:"ProNet · Design preview, version 13<br>This page is a visual prototype. Servers, numbers and protocol options shown are samples for the design. Tab lens and switch interactions follow the iOS liquid-glass behavior shown in Kyant0/AndroidLiquidGlass (Apache-2.0), recreated natively for the web."},
 fa:{servers:"سرورها",home:"خانه",settings:"تنظیمات",mainNav:"ناوبری اصلی",
  telegram:"تلگرام",github:"گیت‌هاب",chooseServer:"انتخاب سرور",
  addConfig:"افزودن کانفیگ",moreActions:"کارهای بیشتر",all:"همه",pronetSrc:"ProNet",myConfigs:"کانفیگ‌های من",
@@ -1433,7 +1480,7 @@ fa:{servers:"سرورها",home:"خانه",settings:"تنظیمات",mainNav:"ن
  ipVersion:"نسخه IP",ipVersionSub:"خانواده آدرس تونل",
  update:"به‌روزرسانی اشتراک",updateSub:"سرورها بی‌صدا تازه می‌شوند",
  everyH:h=>"هر "+faNum(h)+" ساعت",
- smartFast:"انتخاب هوشمند سریع‌ترین سرور",smartFastSub:"سریع‌ترین سرور زنده خودکار انتخاب می‌شود",
+ smartFast:"انتخاب هوشمند سریع‌ترین سرور",smartFastSub:"امتیاز تأخیر، جیتر، افت بسته و پایداری",
  failover:"جابه‌جایی خودکار",failoverSub:"اگر اتصال افتاد سرور عوض می‌شود",
  tools:"ابزارها",exitIp:"بررسی IP خروجی",exitIpSub:"ببین سایت‌ها چه آدرسی می‌بینند",
  leakCheck:"بررسی نشت DNS و IPv6",leakCheckSub:"مطمئن شو چیزی از تونل بیرون نمی‌رود",
@@ -1471,7 +1518,8 @@ fa:{servers:"سرورها",home:"خانه",settings:"تنظیمات",mainNav:"ن
  exportedSettings:"تنظیمات خروجی گرفته شد",importedSettings:"تنظیمات وارد شد",importInvalid:"این فایل تنظیمات معتبر پرونت نیست.",
  resetTitle:"تنظیمات بازنشانی شود؟",resetText:"پروتکل، DNS، سوییچ‌ها، تم و زبان به پیش‌فرض برمی‌گردند. کانفیگ‌هایت می‌مانند.",
  resetDone:"تنظیمات بازنشانی شد",
- about:"ProNet · پیش‌نمایش طراحی، نسخه ۱۲<br>این صفحه یک نمونه تصویری است. سرورها، عددها و گزینه‌های پروتکل نمونه‌اند. رفتار لنز تب‌ها و سوییچ‌ها از لیکویید گلس iOS در Kyant0/AndroidLiquidGlass (Apache-2.0) الهام گرفته و برای وب بازسازی شده است."}
+ lastTest:tm=>"آخرین تست "+tm,neverTested:"هنوز تست نشده",packetLoss:"افت بسته",jitter:"جیتر",expired:"منقضی",details:"جزئیات",compare:"مقایسه",comparePick:"یک سرور دیگر برای مقایسه انتخاب کن",compareTitle:"مقایسه سرورها",score:"امتیاز هوشمند",lowerBetter:"کمتر بهتر است",dupWarning:n=>"هشدار تکراری: "+faNum(n)+" رد شد",noneAdded:"چیزی اضافه نشد",errorCode:"کد خطا",copyDiag:"کپی گزارش عیب‌یابی",diagCopied:"گزارش عیب‌یابی کپی شد",subStatus:"وضعیت اشتراک",subNone:"هنوز گروه اشتراکی نیست",subStatusVal:(n,tm)=>faNum(n)+" گروه · آخرین تازه‌سازی "+tm,backendStatus:"وضعیت بک‌اند",backendSub:"هنوز وصل نیست · پیش‌نمایش",backendText:"در این پیش‌نمایش هیچ بک‌اندی وصل نیست. تحویل اشتراک، حساب مصرف و پنل مدیریت در فاز بعد می‌آیند. آخرین پاسخ API: هیچ‌کدام (پیش‌نمایش).",aboutSec:"درباره",aboutRow:"درباره پرونت",aboutText:"پرونت v1.0.0 · هسته: Xray-core (برچسب پیش‌نمایش). رایگان و اوپن‌سورس با مجوز GPL-3.0. این صفحه پیش‌نمایش طراحی است و عددهای نمونه برچسب نمونه دارند.",resetConnection:"بازنشانی بخش اتصال",resetNetwork:"بازنشانی بخش شبکه",resetAppearance:"بازنشانی بخش ظاهر",resetSectionTitle:"این بخش بازنشانی شود؟",resetSectionText:"فقط همین بخش به پیش‌فرض برمی‌گردد. بقیه تنظیمات و کانفیگ‌ها می‌مانند.",sectionResetDone:"بخش بازنشانی شد",smartExplain:"امتیاز هوشمند تأخیر، جیتر، از دست رفتن بسته و پایداری را ترکیب می‌کند؛ فقط پینگ تصمیم نمی‌گیرد.",
+ about:"ProNet · پیش‌نمایش طراحی، نسخه ۱۳<br>این صفحه یک نمونه تصویری است. سرورها، عددها و گزینه‌های پروتکل نمونه‌اند. رفتار لنز تب‌ها و سوییچ‌ها از لیکویید گلس iOS در Kyant0/AndroidLiquidGlass (Apache-2.0) الهام گرفته و برای وب بازسازی شده است."}
 };
 function faNum(n){return String(n).replace(/\d/g,d=>"۰۱۲۳۴۵۶۷۸۹"[d]);}
 let lang = document.documentElement.dataset.lang || "fa";
@@ -1567,6 +1615,54 @@ function itemStatus(item){
   if (item.ping != null && item.ping < 0) return "offline";
   if (item.ping != null) return "online";
   return null;
+}
+/* v13 metrics: sample jitter/loss/history, expiry, smart score */
+let lastTests = store.get("pronet-last-tests", {});
+if (!lastTests || typeof lastTests !== "object") lastTests = {};
+function seedMetrics(item){
+  if (item.ping != null && item.ping > 0){
+    if (item.jitter == null) item.jitter = 2 + (item.ping % 7);
+    if (item.loss == null) item.loss = item.ping > 150 ? 3.5 : item.ping > 100 ? 1.8 : 0.6;
+    if (!Array.isArray(item.history) || !item.history.length)
+      item.history = [0.92,1.05,0.97,1.12,1,0.95,1.03].map(k=>Math.round(item.ping*k));
+  }
+  if (item.lastTest == null && lastTests[item.id]) item.lastTest = lastTests[item.id];
+  return item;
+}
+SERVERS.forEach(seedMetrics); userConfigs.forEach(seedMetrics);
+function expiryOf(item){
+  if (item.expiresAt) return item.expiresAt;
+  const text = decodeURIComponent(String((item.name||"")+" "+(item.link||"")));
+  const m = text.match(/(?:exp(?:iry|ire|ires)?|until)[^0-9]{0,8}(20\d{2})[-\/](\d{1,2})[-\/](\d{1,2})/i)
+    || text.match(/(20\d{2})[-\/](\d{1,2})[-\/](\d{1,2})/);
+  if (!m) return null;
+  const d = new Date(+m[1], +m[2]-1, +m[3], 23, 59, 59);
+  return isNaN(d) ? null : d.getTime();
+}
+const isExpired = item => { const e = expiryOf(item); return e != null && e < Date.now(); };
+function stability(item){
+  const h = item.history || [];
+  if (h.length < 2) return 0;
+  const mean = h.reduce((a,b)=>a+b,0)/h.length;
+  return Math.sqrt(h.reduce((a,b)=>a+(b-mean)*(b-mean),0)/h.length);
+}
+function smartScore(item){
+  seedMetrics(item);
+  if (item.ping == null || item.ping < 0) return 1e9;
+  return Math.round(item.ping + (item.jitter||0)*4 + (item.loss||0)*18 + stability(item)*2);
+}
+function bestSmart(){
+  return allItems().filter(x=>!isExpired(x) && itemStatus(x)==="online" && x.ping>0)
+    .sort((a,b)=>smartScore(a)-smartScore(b))[0] || null;
+}
+const fmtTime = ts => new Date(ts).toLocaleTimeString(lang==="fa"?"fa-IR":"en-GB",{hour:"2-digit",minute:"2-digit"});
+const fmtPct = v => (lang==="fa"?faNum(v):v)+"%";
+function sparkSVG(item){
+  seedMetrics(item);
+  const h = (item.history && item.history.length) ? item.history : [item.ping||0];
+  const max = Math.max(...h)*1.15 || 1;
+  const pts = h.map((v,i)=>(h.length<2?0:i*300/(h.length-1)).toFixed(1)+","+(38-v/max*34).toFixed(1)).join(" ");
+  return '<svg class="mini-spark" viewBox="0 0 300 44" preserveAspectRatio="none" aria-hidden="true"><polyline points="'+pts+'" fill="none" stroke="#2f7fe0" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/></svg>';
 }
 function flagHTML(item){
   const st = itemStatus(item);
@@ -1791,13 +1887,16 @@ function rowHTML(item){
   const sel = item.id === selectedId;
   const protoMain = item.proto.split(" · ")[0];
   const protoRest = item.proto.slice(protoMain.length);
-  let h = '<div class="srow' + (sel ? " selected" : "") + (testingAll ? " testing" : "") +
+  seedMetrics(item);
+  const expired = isExpired(item);
+  let h = '<div class="srow' + (sel ? " selected" : "") + (testingAll ? " testing" : "") + (expired ? " expired" : "") +
     '" role="button" tabindex="0" data-id="' + esc(item.id) + '" aria-pressed="' + sel + '">'
     + flagHTML(item)
-    + '<span class="server-meta"><span class="name">' + esc(serverName(item)) + '</span>'
+    + '<span class="server-meta"><span class="name">' + esc(serverName(item)) + (expired ? '<span class="badge-exp">' + esc(t("expired")) + '</span>' : '') + '</span>'
     + '<span class="host"><span class="num">' + esc(item.host) + ' : ' + esc(item.port) +
       '</span> <span class="src">· ' + esc(sourceLabel(item)) + '</span></span>'
-    + '<span class="proto" style="display:block"><b>' + esc(protoMain) + '</b>' + esc(protoRest) + '</span></span>'
+    + '<span class="proto" style="display:block"><b>' + esc(protoMain) + '</b>' + esc(protoRest) + '</span>'
+    + '<span class="row-meta2 num">' + esc(t("packetLoss")) + ' ' + (item.loss==null?"—":fmtPct(item.loss)) + ' (' + esc(t("sample")) + ') · ' + esc(item.lastTest ? t("lastTest")(fmtTime(item.lastTest)) : t("neverTested")) + '</span></span>'
     + '<span class="ping num ' + pingClass(item.ping) + '">' +
       (testingAll ? "···" : pingText(item.ping)) + '</span>'
     + '<span class="check"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 12.5 5 5 10-11"/></svg></span>';
@@ -1831,6 +1930,7 @@ function subNote(g){
 }
 function renderServers(){
   renderChips();
+  if (typeof refreshSubStatus === "function") refreshSubStatus();
   const mine = userConfigs.filter(c => c.source === "mine");
   let html = "";
   if (sortedByPing){
@@ -2012,7 +2112,9 @@ function renderStatusSub(){
     const jitter = 2 + (ping % 5);
     sub.textContent = serverName(sel) + " · " + dur + " · " + t("pingJitter")(ping, jitter);
   } else if (state === "failed"){
-    sub.textContent = serverName(sel) + " · " + t(itemStatus(sel) || "offline");
+    const code = isExpired(sel) ? "ERR_CONFIG_EXPIRED"
+      : itemStatus(sel) === "maintenance" ? "ERR_NODE_MAINTENANCE" : "ERR_NODE_OFFLINE";
+    sub.textContent = serverName(sel) + " · " + t("errorCode") + ": " + code;
   } else if (state === "connecting" || state === "disconnecting"){
     sub.textContent = serverName(sel);
   } else {
@@ -2024,6 +2126,8 @@ function renderStatusSub(){
   if (ses) ses.textContent = t("sessionUsage") + ": " + fmtMB(sessionMB) + " (" + t("sample") + ")";
   const retry = $("retry-btn");
   if (retry){ retry.hidden = state !== "failed"; retry.textContent = t("retry"); }
+  const dc = $("diag-copy-btn");
+  if (dc){ dc.hidden = state !== "failed"; dc.textContent = t("copyDiag"); }
 }
 function setState(state){
   const prev = document.body.dataset.state;
@@ -2067,11 +2171,12 @@ function setState(state){
 }
 function connectFlow(){
   clearTimeout(timer);
+  if (prefs.smart){ const best = bestSmart(); if (best && best.id !== selectedId){ selectedId = best.id; store.set("pronet-selected", selectedId); renderHome(); renderServers(); } }
   setState("connecting");
   timer = setTimeout(() => {
     const sel = selectedItem();
     const st = itemStatus(sel);
-    if (st === "offline" || st === "maintenance") setState("failed");
+    if (isExpired(sel) || st === "offline" || st === "maintenance") setState("failed");
     else setState("connected");
   }, 1600);
 }
@@ -2081,7 +2186,7 @@ function reconnectFlow(){
   timer = setTimeout(() => {
     const sel = selectedItem();
     const st = itemStatus(sel);
-    if (st === "offline" || st === "maintenance") setState("failed");
+    if (isExpired(sel) || st === "offline" || st === "maintenance") setState("failed");
     else { connectedSince = Date.now(); store.set("pronet-last-ok", Date.now()); setState("connected"); }
   }, 1300);
 }
@@ -2563,6 +2668,7 @@ function addParsedConfigs(parsed, source, groupId){
     const item = {id:uid(), code:flagCodeFromName(p.name), name:p.name,
       proto:p.proto, host:p.host, port:p.port, ping:null, link:p.link,
       source:source || "mine"};
+    const exp = expiryOf(item); if (exp) item.expiresAt = exp;
     if (groupId) item.groupId = groupId;
     userConfigs.push(item);
     return item;
@@ -2574,8 +2680,9 @@ function afterAdd(added, filter){
   if (filter) activeFilter = filter;
   sortedByPing = false;
   renderServers(); renderHome();
-  let msg = added.length === 1 ? t("addedOne") : t("addedMany")(added.length);
-  if (lastDupSkipped) msg += " · " + t("dupSkipped")(lastDupSkipped);
+  let msg = added.length === 0 ? t("noneAdded")
+    : added.length === 1 ? t("addedOne") : t("addedMany")(added.length);
+  if (lastDupSkipped) msg += " · " + t("dupWarning")(lastDupSkipped);
   toast(msg);
 }
 
@@ -2702,12 +2809,20 @@ function testAll(){
   toast(t("testing"));
   setTimeout(() => {
     testingAll = false;
+    const now = Date.now();
     SERVERS.forEach(sv => {
       sv.ping = Math.max(28, Math.round(sv.ping * (0.85 + Math.random() * 0.35)));
+      sv.jitter = 2 + Math.floor(Math.random()*8);
+      sv.loss = Math.round(Math.random()*40)/10;
+      sv.history = (sv.history||[]).concat(sv.ping).slice(-12);
+      sv.lastTest = now; lastTests[sv.id] = now;
     });
     userConfigs.forEach(c => {
       c.ping = Math.random() < 0.15 ? -1 : Math.round(45 + Math.random() * 215);
+      if (c.ping > 0){ c.jitter = 2 + Math.floor(Math.random()*8); c.loss = Math.round(Math.random()*40)/10; c.history = (c.history||[]).concat(c.ping).slice(-12); }
+      c.lastTest = now; lastTests[c.id] = now;
     });
+    store.set("pronet-last-tests", lastTests);
     subGroups.forEach(g => g.updatedAt = Date.now());
     saveConfigs();
     renderServers(); renderHome();
@@ -2795,6 +2910,7 @@ function qrArtHTML(seedText){
   }
   return '<div class="qr-art" aria-hidden="true">' + cells + '</div>';
 }
+let compareFirst = null;
 function openRowMenu(id){
   const item = allItems().find(c => c.id === id);
   if (!item) return;
@@ -2805,7 +2921,9 @@ function openRowMenu(id){
     {value:"exportFull", label:t("exportFull"), icon:IC.clip},
     {value:"edit", label:builtin ? t("viewCfg") : t("edit"), icon:IC.rename},
     {value:"copy", label:t("copyLink"), icon:IC.copy},
-    {value:"ping", label:t("testPing"), icon:IC.test}
+    {value:"ping", label:t("testPing"), icon:IC.test},
+    {value:"details", label:t("details"), icon:IC.eye},
+    {value:"compare", label:t("compare"), icon:IC.sort}
   ];
   if (!builtin) opts.push({value:"delete", label:t("delete"), icon:IC.trash, danger:true});
   openSelect(serverName(item), opts, null, async v => {
@@ -2828,10 +2946,40 @@ function openRowMenu(id){
       setTimeout(() => {
         if (item.ping == null || item.ping < 0)
           item.ping = 45 + Math.floor(Math.random() * 140);
+        item.jitter = 2 + Math.floor(Math.random()*8);
+        item.loss = Math.round(Math.random()*40)/10;
+        item.history = (item.history||[]).concat(item.ping).slice(-12);
+        item.lastTest = Date.now(); lastTests[item.id] = item.lastTest;
+        store.set("pronet-last-tests", lastTests);
         if (!builtin) saveConfigs();
         renderServers(); renderHome();
         toast(t("pingDone")(item.ping));
       }, 650);
+    } else if (v === "details"){
+      seedMetrics(item);
+      openCfgDialog({title:serverName(item), text:t("smartExplain"),
+        extraHTML: sparkSVG(item) + '<div class="log-list">'
+          + '<div class="log-item"><b>Ping</b><span class="num">' + esc(pingText(item.ping)) + ' (' + esc(t("sample")) + ')</span></div>'
+          + '<div class="log-item"><b>' + esc(t("jitter")) + '</b><span class="num">' + (item.jitter==null?"—":(lang==="fa"?faNum(item.jitter):item.jitter)+" ms") + ' (' + esc(t("sample")) + ')</span></div>'
+          + '<div class="log-item"><b>' + esc(t("packetLoss")) + '</b><span class="num">' + (item.loss==null?"—":fmtPct(item.loss)) + ' (' + esc(t("sample")) + ')</span></div>'
+          + '<div class="log-item"><b>' + esc(t("score")) + '</b><span class="num">' + (smartScore(item)>=1e9?"—":(lang==="fa"?faNum(smartScore(item)):smartScore(item))) + ' · ' + esc(t("lowerBetter")) + '</span></div>'
+          + '<div class="log-item"><b>' + esc(t("lastTest")("").trim()) + '</b><span>' + esc(item.lastTest ? fmtTime(item.lastTest) : t("neverTested")) + '</span></div>'
+          + (isExpired(item) ? '<div class="log-item"><b>' + esc(t("expired")) + '</b><span>' + esc(new Date(expiryOf(item)).toLocaleDateString(lang==="fa"?"fa-IR":"en-GB")) + '</span></div>' : '')
+          + '</div>',
+        confirmLabel:t("ok"), onConfirm:() => null});
+    } else if (v === "compare"){
+      if (!compareFirst || compareFirst === id){ compareFirst = id; toast(t("comparePick")); return; }
+      const a = allItems().find(c=>c.id===compareFirst); compareFirst = null;
+      if (!a) return;
+      const card = x => { seedMetrics(x); return '<div class="cmp-card"><h3>' + esc(serverName(x)) + '</h3>'
+        + '<p>Ping <b class="num">' + esc(pingText(x.ping)) + '</b></p>'
+        + '<p>' + esc(t("jitter")) + ' <b class="num">' + (x.jitter==null?"—":x.jitter+" ms") + '</b></p>'
+        + '<p>' + esc(t("packetLoss")) + ' <b class="num">' + (x.loss==null?"—":fmtPct(x.loss)) + '</b></p>'
+        + '<p>' + esc(t("score")) + ' <b class="num">' + (smartScore(x)>=1e9?"—":smartScore(x)) + '</b></p>'
+        + '<p>' + esc(x.proto) + '</p><p>' + esc(t(itemStatus(x)||"offline")) + (isExpired(x)?" · "+esc(t("expired")):"") + '</p></div>'; };
+      openCfgDialog({title:t("compareTitle"), text:t("sample") + " · " + t("lowerBetter"),
+        extraHTML:'<div class="cmp-grid">' + card(a) + card(item) + '</div>',
+        confirmLabel:t("ok"), onConfirm:() => null});
     } else if (v === "edit"){
       if (builtin){
         openCfgDialog({title:serverName(item), text:t("viewText"),
@@ -2892,7 +3040,7 @@ $("row-diag").addEventListener("click", () => {
   openCfgDialog({title:t("diagTitle"), text:t("diagSample"),
     extraHTML:'<div class="log-list">' + rows.map(r =>
       '<div class="log-item"><b>' + esc(r[0]) + '</b><span>' + esc(r[1]) + '</span></div>').join("") + '</div>',
-    confirmLabel:t("ok"), onConfirm:() => null});
+    confirmLabel:t("copyDiag"), onConfirm:() => { copyDiagnostics(); return null; }});
 });
 $("row-export").addEventListener("click", () => {
   const data = {app:"ProNet", kind:"settings", version:1, exportedAt:new Date().toISOString(),
@@ -2948,6 +3096,65 @@ $("row-reset").addEventListener("click", () =>
       toast(t("resetDone"));
       return null;
     }}));
+
+/* ---------- v13: diagnostics copy, subscription/backend/about, section resets ---------- */
+function diagnosticsText(){
+  const sel = selectedItem(); seedMetrics(sel);
+  const state = document.body.dataset.state || "disconnected";
+  const code = state === "failed" ? (isExpired(sel) ? "ERR_CONFIG_EXPIRED" : itemStatus(sel)==="maintenance" ? "ERR_NODE_MAINTENANCE" : "ERR_NODE_OFFLINE") : "none";
+  return ["ProNet diagnostics (preview)", "App: v1.0.0", "Core: Xray-core (preview label)",
+    "State: " + state, "Error code: " + code,
+    "Server: " + sel.name + " · " + sel.proto + " · " + sel.host + ":" + sel.port,
+    "Ping: " + (sel.ping==null?"—":sel.ping+" ms") + " (sample)",
+    "Jitter: " + (sel.jitter==null?"—":sel.jitter+" ms") + " (sample)",
+    "Packet loss: " + (sel.loss==null?"—":sel.loss+"%") + " (sample)",
+    "Smart score: " + (smartScore(sel)>=1e9?"—":smartScore(sel)),
+    "DNS: " + prefs.dns, "IP version: " + prefs.ip, "Protocol setting: " + prefs.protocol,
+    "Backend: not connected (preview)", "Last API response: none (preview)"].join("\n");
+}
+async function copyDiagnostics(){ toast(await copyText(diagnosticsText()) ? t("diagCopied") : t("copyFailed")); }
+$("diag-copy-btn").addEventListener("click", copyDiagnostics);
+function refreshSubStatus(){
+  const el = $("sub-status-sub"); if (!el) return;
+  if (!subGroups.length){ el.textContent = t("subNone"); return; }
+  const last = Math.max(...subGroups.map(g=>g.updatedAt||0));
+  el.textContent = t("subStatusVal")(subGroups.length, last ? fmtTime(last) : "—");
+}
+$("row-substatus").addEventListener("click", () => {
+  const rows = subGroups.length ? subGroups.map(g =>
+    '<div class="log-item"><b>' + esc(g.name) + '</b><span>' + esc(subNote(g)) + '</span></div>').join("")
+    : '<div class="log-item"><b>' + esc(t("subStatus")) + '</b><span>' + esc(t("subNone")) + '</span></div>';
+  openCfgDialog({title:t("subStatus"), text:t("sample"),
+    extraHTML:'<div class="log-list">' + rows + '</div>',
+    confirmLabel:t("ok"), onConfirm:() => null});
+});
+$("row-backend").addEventListener("click", () =>
+  openCfgDialog({title:t("backendStatus"), text:t("backendText"),
+    confirmLabel:t("ok"), onConfirm:() => null}));
+$("row-about").addEventListener("click", () =>
+  openCfgDialog({title:t("aboutRow"), text:t("aboutText"),
+    extraHTML:'<div class="about-links"><a href="https://github.com/MrtinMlr/pronet" target="_blank" rel="noopener">GitHub</a><a href="https://t.me/ProNety" target="_blank" rel="noopener">Telegram</a><a href="https://github.com/MrtinMlr/pronet/blob/main/LICENSE" target="_blank" rel="noopener">GPL-3.0</a></div>',
+    confirmLabel:t("ok"), onConfirm:() => null}));
+function resetSection(kind){
+  openCfgDialog({title:t("resetSectionTitle"), text:t("resetSectionText"),
+    confirmLabel:t("resetSettings"), danger:true,
+    onConfirm:() => {
+      if (kind === "connection"){
+        Object.assign(prefs,{protocol:"Auto",auto:true,kill:true,split:false,smart:true,failover:true});
+        ["auto","kill","split","smart","failover"].forEach(k=>{ if(toggleCtl[k]) toggleCtl[k].settle(!!prefs[k]); });
+      } else if (kind === "network"){
+        Object.assign(prefs,{dns:"1.1.1.1",ip:"IPv4 + IPv6",update:6});
+      } else if (kind === "appearance"){
+        applyAppearance("system");
+      }
+      savePrefs(); refreshSettingValues(); renderServers(); renderHome();
+      toast(t("sectionResetDone"));
+      return null;
+    }});
+}
+$("row-reset-connection").addEventListener("click", () => resetSection("connection"));
+$("row-reset-network").addEventListener("click", () => resetSection("network"));
+$("row-reset-appearance").addEventListener("click", () => resetSection("appearance"));
 
 /* ---------- Tools / privacy (v11, honestly labeled preview) ---------- */
 $("row-exitip").addEventListener("click", () => {

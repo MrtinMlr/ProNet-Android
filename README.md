@@ -1,40 +1,77 @@
 # ProNet — پرونت
 
 ProNet VPN is an open-source Android VPN client built for one-tap connection:
-a clean liquid-glass interface, automatic fastest-config selection, and
+a clean liquid-glass interface, automatic best-config selection, and
 professional settings that stay out of the way until you need them.
 
 پرونت یک کلاینت VPN اوپن‌سورس برای اندروید است؛ اتصال با یک دکمه،
-انتخاب خودکار سریع‌ترین کانفیگ و تنظیمات حرفه‌ای در پس‌زمینه.
+انتخاب خودکار بهترین کانفیگ و تنظیمات حرفه‌ای در پس‌زمینه.
 
 **Design preview:** https://mrtinmlr.github.io/pronet/
 
-## Status: MVP (1.0.0)
+Version stays **1.0.0** while the product is in testing.
 
-What works now:
+## What exists today
+
+ProNet currently has two separate pieces. They are not the same thing, and
+this README keeps them apart on purpose.
+
+### 1. Android MVP (real tunnel, early)
 
 - One-tap connect/disconnect with a real Android `VpnService` tunnel.
 - Xray-core (via AndroidLibXrayLite) with its native TUN inbound.
 - Share-link configs: VLESS (including REALITY), VMess, Trojan, Shadowsocks.
 - Subscription import (URL or clipboard) with base64 decoding.
 - Latency test for all configs and automatic fastest selection.
-- Daily free-usage counter with a 1 GB/day free limit display.
-- Activation-code entry (local format/checksum validation in the MVP;
-  server-side validation arrives with the subscription backend).
+- Daily usage counter with a 1 GB/day free-limit display, counted locally.
 - Tools: public IP check, download speed test, ping.
-- Persian RTL interface, light/dark themes, real liquid-glass material
+- Persian RTL interface, light/dark themes, liquid-glass material
   (refraction + blur) on the tab bar, cards, connect button and sheets.
 
-Honest limits of the MVP:
+Honest limits of the Android MVP:
 
 - Sample configs shown on first run are placeholders and cannot connect;
   import a real subscription or config link first.
-- The 1 GB/day free limit is counted locally on the device. Enforcing it
-  per user needs per-user subscriptions with server-side accounting, which
-  is not built yet.
-- DNS leak test, QR import and settings backup are designed but not yet
-  implemented; they are marked as coming soon in the app.
-- ProNet is a censorship-circumvention tool. It does not promise anonymity.
+- The 1 GB/day limit is counted locally on the device and can be bypassed
+  by reinstalling. Per-user enforcement needs a backend with server-side
+  accounting, which is not built yet.
+- Real DNS/IPv6 leak tests, camera QR import and settings backup are not
+  implemented in the Android MVP yet.
+- There is no activation or payment system. ProNet is free and open source.
+
+### 2. Web design preview (interface prototype)
+
+The GitHub Pages page is a visual, interactive prototype of the interface:
+Home, Servers and Settings with Persian/English and RTL/LTR, light/dark/system
+themes, liquid-glass tab lens and switches, slide/swipe navigation, config
+management (add by link, clipboard, subscription group, per-config menus,
+favorites, recent, compare, details), connection states, tools and
+diagnostics screens, and settings export/import/reset.
+
+Honest limits of the preview:
+
+- It is not a VPN. Browsers cannot tunnel device traffic, and nothing on
+  the page connects anywhere.
+- Servers, pings, jitter, packet loss, speeds, usage, exit-IP and leak-check
+  results, subscription groups and connection logs are samples for the
+  design and are labeled "sample" in the interface.
+- The QR scanner and QR view are designed placeholders; camera scanning and
+  real QR generation arrive with the app.
+- Settings export/import/reset in the preview are real for the preview's
+  own local settings only. They do not back up configs or secrets.
+- Protocol options beyond the MVP's share-link protocols are preview
+  choices, not implemented engines.
+
+### 3. Not built yet anywhere
+
+- Backend: subscription delivery, per-user usage accounting from node
+  counters, device management and a management panel are planned, not built.
+  The preview's backend status row says so honestly.
+- Real leak protection tests, a real kill switch and split tunneling at the
+  system level, encrypted config storage, and an iOS version.
+- Payment or paid plans are out of scope. ProNet is free and open source.
+
+ProNet is a censorship-circumvention tool. It does not promise anonymity.
 
 ## Build
 
