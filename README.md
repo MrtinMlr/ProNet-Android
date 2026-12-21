@@ -33,8 +33,8 @@ Honest limits of the Android MVP:
 - Sample configs shown on first run are placeholders and cannot connect;
   import a real subscription or config link first.
 - The 1 GB/day limit is counted locally on the device and can be bypassed
-  by reinstalling. Per-user enforcement needs a backend with server-side
-  accounting, which is not built yet.
+  by reinstalling. Per-user enforcement needs the backend's server-side
+  accounting, which exists but is not deployed or wired to the app yet.
 - Real DNS/IPv6 leak tests, camera QR import and settings backup are not
   implemented in the Android MVP yet.
 - There is no activation or payment system. ProNet is free and open source.
@@ -64,9 +64,10 @@ Honest limits of the preview:
 
 ### 3. Not built yet anywhere
 
-- Backend: subscription delivery, per-user usage accounting from node
-  counters, device management and a management panel are planned, not built.
-  The preview's backend status row says so honestly.
+- Backend: a Rust API v1 now exists in
+  [MrtinMlr/pronet-server](https://github.com/MrtinMlr/pronet-server)
+  (devices, subscriptions, configs, nodes, usage accounting), tested but
+  not deployed yet; the management panel comes later on the same API.
 - Real leak protection tests, a real kill switch and split tunneling at the
   system level, encrypted config storage, and an iOS version.
 - Payment or paid plans are out of scope. ProNet is free and open source.
