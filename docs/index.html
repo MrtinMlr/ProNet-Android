@@ -1,22 +1,41 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="fa" dir="rtl">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>ProNet VPN</title>
-<meta name="description" content="ProNet VPN - a simple one-tap VPN client with professional settings and network tools.">
+<title>ProNet</title>
+<meta name="description" content="ProNet - a simple one-tap VPN client with professional settings and network tools.">
 <meta name="theme-color" id="theme-color" content="#f4f7fd">
 <script>
-/* Appearance before first paint: saved choice, default System. */
+/* Appearance + language before first paint.
+   Language: saved choice, else the system/browser language, else Persian. */
 (function(){
   var choice = "system";
   try { choice = localStorage.getItem("pronet-appearance") || "system"; } catch(e){}
-  var q = new URLSearchParams(location.search).get("theme");
-  if (q === "dark" || q === "light" || q === "system") choice = q;
+  var q = new URLSearchParams(location.search);
+  if (["dark","light","system"].includes(q.get("theme"))) choice = q.get("theme");
   var dark = choice === "dark" || (choice === "system" &&
     window.matchMedia("(prefers-color-scheme: dark)").matches);
-  document.documentElement.dataset.theme = dark ? "dark" : "light";
-  document.documentElement.dataset.appearance = choice;
+  var root = document.documentElement;
+  root.dataset.theme = dark ? "dark" : "light";
+  root.dataset.appearance = choice;
+  var lang = null;
+  try { lang = localStorage.getItem("pronet-language"); } catch(e){}
+  if (lang !== "fa" && lang !== "en"){
+    lang = null;
+    var sys = navigator.languages && navigator.languages.length
+      ? navigator.languages : [navigator.language || ""];
+    for (var i = 0; i < sys.length; i++){
+      var l = String(sys[i]).toLowerCase();
+      if (l.startsWith("fa")){ lang = "fa"; break; }
+      if (l.startsWith("en")){ lang = "en"; break; }
+    }
+    if (!lang) lang = "fa";
+  }
+  if (q.get("lang") === "fa" || q.get("lang") === "en") lang = q.get("lang");
+  root.lang = lang;
+  root.dir = lang === "fa" ? "rtl" : "ltr";
+  root.dataset.lang = lang;
 })();
 </script>
 <style>
@@ -462,27 +481,190 @@ html[data-theme="dark"] .seg.held .seg-lens{
 html[data-theme="dark"] .seg button.on{color:#5db0ff}
 .seg button.hot{color:#0a6cff}
 .seg button:active{transform:none}
+
+
+/* ===== v6: header, sliding pager, language/RTL, iOS selects ===== */
+html[lang="fa"] body{font-family:"Vazirmatn","Noto Sans Arabic","Segoe UI",Tahoma,Arial,sans-serif}
+html[lang="fa"] *{letter-spacing:normal!important}
+body{height:100dvh;overflow:hidden}
+.phone{height:100dvh;display:flex;flex-direction:column;
+  padding:calc(10px + env(safe-area-inset-top)) 14px 0}
+.app-header{flex:none;display:flex;align-items:center;gap:11px;
+  border-radius:30px;padding:9px 12px;position:relative;z-index:6}
+.logo{width:45px;height:45px;border-radius:15px;flex:none;display:grid;place-items:center;
+  background:linear-gradient(140deg,#2f9df0,#0a63d8 55%,#0aa5c4);
+  box-shadow:0 8px 20px rgba(10,99,216,.35),inset 0 1.5px 0 rgba(255,255,255,.55),
+    inset 0 -8px 14px rgba(0,40,110,.28)}
+.head-meta{flex:1;min-width:0;line-height:1.15}
+.head-name{font-size:19px;font-weight:800;letter-spacing:-.02em}
+.head-version{font-size:12px;font-weight:600;color:var(--label2);margin-top:2px;direction:ltr;text-align:start}
+.head-btn{width:43px;height:43px;border-radius:50%;flex:none;display:grid;place-items:center;
+  color:var(--label);text-decoration:none;transition:transform .35s var(--spring)}
+.head-btn:active{transform:scale(1.08)}
+.pager{flex:1;min-height:0;overflow:hidden;position:relative;margin-top:8px;touch-action:pan-y}
+.track{display:flex;height:100%;direction:ltr;will-change:transform;
+  transition:transform .58s cubic-bezier(.32,.72,.24,1)}
+.track.dragging{transition:none}
+.screen{display:block!important;flex:0 0 100%;width:100%;height:100%;
+  overflow-y:auto;overflow-x:hidden;padding:6px 4px 118px;scrollbar-width:none;
+  animation:none!important}
+html[dir="rtl"] .screen{direction:rtl}
+html[dir="rtl"] #screen-settings{order:0}
+html[dir="rtl"] #screen-home{order:1}
+html[dir="rtl"] #screen-servers{order:2}
+#screen-home{display:flex!important;flex-direction:column;overflow:hidden;
+  height:100%;padding-bottom:104px}
+.page-title{margin-top:8px}
+.search{top:6px}
+.power{width:154px;height:154px}
+.power svg{width:66px;height:66px}
+.power-wrap{padding:10px 0 6px}
+.status h1{font-size:29px}
+.server-card{margin:14px 2px 0;text-align:start;width:calc(100% - 4px)}
+.speeds{margin:11px 2px 0}
+.speed{padding:11px 8px 10px}
+.usage{margin:11px 2px 0;padding:12px 16px}
+.srow{text-align:start}
+.srow + .srow::before{left:auto;right:auto;inset-inline-start:90px;inset-inline-end:20px}
+.srow .ping{margin-left:0;margin-inline-start:6px}
+html[dir="rtl"] .chev svg{transform:scaleX(-1)}
+.num{direction:ltr;unicode-bidi:embed;font-variant-numeric:tabular-nums}
+.set-row{width:100%;text-align:start}
+button.set-row{cursor:pointer;transition:background .25s var(--ease)}
+button.set-row:active{background:var(--row-active)}
+.set-row .val{display:flex;align-items:center;gap:5px;white-space:nowrap}
+.set-row .val .chev svg{width:15px;height:15px}
+.toggle{flex:none}
+
+/* iOS-style select sheet */
+.menu-scrim{position:fixed;inset:0;background:rgba(30,40,70,.28);opacity:0;pointer-events:none;
+  transition:opacity .35s var(--ease);z-index:32;
+  -webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px)}
+.menu-scrim.open{opacity:1;pointer-events:auto}
+.menu-wrap{position:fixed;left:50%;bottom:calc(14px + env(safe-area-inset-bottom));z-index:33;
+  width:min(398px,calc(100vw - 28px));
+  transform:translate(-50%,calc(100% + 40px));transition:transform .55s var(--spring)}
+.menu-wrap.open{transform:translate(-50%,0)}
+.menu-sheet{border-radius:34px;padding:10px 8px;background:var(--sheet-bg);
+  -webkit-backdrop-filter:blur(30px) saturate(190%);backdrop-filter:blur(30px) saturate(190%);
+  box-shadow:0 24px 60px rgba(50,70,120,.3),inset 0 1px 0 rgba(255,255,255,.7),
+    0 0 0 .5px rgba(20,30,60,.07);max-height:62dvh;overflow-y:auto}
+.menu-title{text-align:center;font-size:14px;font-weight:700;color:var(--label2);
+  padding:8px 12px 10px}
+.menu-opt{width:100%;display:flex;align-items:center;gap:10px;text-align:start;
+  padding:14px 16px;border-radius:22px;font-size:16.5px;font-weight:600;position:relative;
+  transition:background .2s var(--ease)}
+.menu-opt:active{background:var(--row-active)}
+.menu-opt + .menu-opt::before{content:"";position:absolute;top:0;
+  inset-inline-start:16px;inset-inline-end:16px;height:.5px;background:var(--hairline)}
+.menu-opt .tick{width:22px;flex:none;color:var(--accent);display:grid;place-items:center;
+  opacity:0;transform:scale(.6);transition:opacity .25s var(--ease),transform .35s var(--spring)}
+.menu-opt.on .tick{opacity:1;transform:scale(1)}
+.menu-opt.on{color:var(--accent)}
+.menu-cancel{margin-top:10px;width:100%;padding:17px;border-radius:999px;
+  font-size:16.5px;font-weight:700;color:var(--accent);background:var(--sheet-bg);
+  -webkit-backdrop-filter:blur(30px) saturate(190%);backdrop-filter:blur(30px) saturate(190%);
+  box-shadow:0 18px 44px rgba(50,70,120,.24),inset 0 1px 0 rgba(255,255,255,.7);
+  transition:transform .4s var(--spring)}
+.menu-cancel:active{transform:scale(.97)}
+
+/* Centered DNS dialog */
+.dialog-scrim{position:fixed;inset:0;background:rgba(30,40,70,.34);opacity:0;pointer-events:none;
+  transition:opacity .35s var(--ease);z-index:34;
+  -webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px)}
+.dialog-scrim.open{opacity:1;pointer-events:auto}
+.dialog{position:fixed;left:50%;top:50%;z-index:35;width:min(340px,calc(100vw - 44px));
+  border-radius:34px;padding:24px 22px 18px;background:var(--sheet-bg);
+  -webkit-backdrop-filter:blur(30px) saturate(190%);backdrop-filter:blur(30px) saturate(190%);
+  box-shadow:0 28px 70px rgba(50,70,120,.36),inset 0 1px 0 rgba(255,255,255,.7),
+    0 0 0 .5px rgba(20,30,60,.07);
+  opacity:0;pointer-events:none;
+  transform:translate(-50%,-46%) scale(.9);
+  transition:opacity .32s var(--ease),transform .5s var(--spring)}
+.dialog.open{opacity:1;pointer-events:auto;transform:translate(-50%,-50%) scale(1)}
+.dialog h2{font-size:20px;font-weight:800;text-align:center}
+.dialog p{font-size:14.5px;color:var(--label2);font-weight:500;line-height:1.55;
+  text-align:center;margin:8px 0 16px}
+.dialog input{width:100%;padding:15px 17px;border-radius:18px;border:none;font:inherit;
+  font-size:17px;font-weight:600;background:var(--field-bg);color:var(--label);
+  text-align:center;direction:ltr}
+.dialog .msg{font-size:13.5px;font-weight:600;text-align:center;margin-top:10px;
+  min-height:17px;color:var(--red)}
+.dialog .actions{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:6px}
+.dialog .actions button{padding:15px;border-radius:999px;font-size:16px;font-weight:700;
+  transition:transform .4s var(--spring)}
+.dialog .actions button:active{transform:scale(.96)}
+.dialog .cancel-btn{background:var(--field-bg);color:var(--label)}
+.dialog .save-btn{background:var(--accent);color:#fff;box-shadow:0 10px 24px rgba(10,99,216,.32)}
+
+/* v6 fixes from render check */
+.head-meta{text-align:start}
+html[dir="rtl"] .head-version{text-align:right}
+html[dir="ltr"] .head-version{text-align:left}
+html[dir="rtl"] .toggle .knob{left:auto;right:3px}
+html[data-theme="dark"] .toggle[aria-checked="true"]{
+  background:linear-gradient(135deg,rgba(255,255,255,.3),rgba(255,255,255,0) 55%),var(--toggle-on)}
+.menu-sheet{max-height:72dvh}
+.menu-opt{padding:11px 16px}
+@media (max-height:760px){
+  .app-header{padding:7px 10px}
+  .logo{width:40px;height:40px;border-radius:13px}
+  .head-btn{width:39px;height:39px}
+  .power{width:126px;height:126px}
+  .power svg{width:54px;height:54px}
+  .power-wrap{padding:6px 0 2px}
+  .status h1{font-size:25px}
+  .server-card{margin-top:10px;padding:9px 12px}
+  .speeds{margin-top:9px}
+  .speed{padding:8px 8px 8px}
+  .speed .chip{width:29px;height:29px;margin-bottom:4px}
+  .speed .value{font-size:18px}
+  .usage{margin-top:9px;padding:10px 14px}
+  #screen-home{padding-bottom:96px}
+}
 </style>
 </head>
-<body data-state="disconnected">
+<body data-state="disconnected" data-tab="home">
 <main class="phone">
 
-  <!-- Servers (left) -->
-  <section class="screen" id="screen-servers" aria-label="Servers">
-    <h1 class="page-title">Servers</h1>
-    <p class="page-sub">Sample servers for the design preview.</p>
+  <header class="app-header glass">
+    <span class="logo" aria-hidden="true">
+      <svg width="27" height="27" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M7 20V5.2C7 4.5 7.5 4 8.2 4h4.1a4.6 4.6 0 0 1 0 9.2H7"/>
+        <circle cx="17.6" cy="17.4" r="2.1" fill="#fff" stroke="none"/>
+        <path d="M13.8 20.4a7.4 7.4 0 0 1 6.4-6.2" opacity=".75"/>
+      </svg>
+    </span>
+    <span class="head-meta">
+      <span class="head-name">ProNet</span>
+      <span class="head-version" style="display:block">v1.0.0</span>
+    </span>
+    <a class="head-btn glass" href="https://t.me/ProNety" target="_blank" rel="noopener" data-i18n-aria="telegram" aria-label="Telegram">
+      <svg width="21" height="21" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M21.9 4.6 19 19.3c-.2 1-.8 1.2-1.7.8l-4.6-3.4-2.2 2.1c-.3.3-.5.5-1 .5l.4-5.6L20 6.4c.4-.4-.1-.6-.7-.2L6.7 14.1 1.3 12.4c-1.2-.4-1.2-1.2.2-1.7l21-8.1c1-.4 1.8.2 1.4 2Z"/></svg>
+    </a>
+    <a class="head-btn glass" href="https://github.com/MrtinMlr/pronet" target="_blank" rel="noopener" data-i18n-aria="github" aria-label="GitHub">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2a10 10 0 0 0-3.2 19.5c.5.1.7-.2.7-.5v-1.7c-2.8.6-3.4-1.3-3.4-1.3-.4-1.2-1.1-1.5-1.1-1.5-.9-.6.1-.6.1-.6 1 .1 1.5 1 1.5 1 .9 1.6 2.4 1.1 3 .9.1-.7.4-1.1.6-1.4-2.2-.2-4.6-1.1-4.6-4.9 0-1.1.4-2 1-2.7-.1-.2-.4-1.2.1-2.6 0 0 .8-.3 2.7 1a9.4 9.4 0 0 1 5 0c1.9-1.3 2.7-1 2.7-1 .5 1.4.2 2.4.1 2.6.6.7 1 1.6 1 2.7 0 3.8-2.4 4.7-4.6 4.9.4.3.7.9.7 1.9V21c0 .3.2.6.7.5A10 10 0 0 0 12 2Z"/></svg>
+    </a>
+  </header>
+
+  <div class="pager" id="pager">
+  <div class="track" id="track">
+
+  <!-- Servers -->
+  <section class="screen" id="screen-servers" data-i18n-aria="servers" aria-label="Servers">
+    <h1 class="page-title" data-i18n="servers">Servers</h1>
+    <p class="page-sub" data-i18n="serversSub">Sample servers for the design preview.</p>
     <label class="search glass">
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.8-3.8"/></svg>
-      <input id="search" type="search" placeholder="Search servers" autocomplete="off">
+      <input id="search" type="search" data-i18n-ph="searchPh" placeholder="Search servers" autocomplete="off">
     </label>
     <div id="server-lists"></div>
-    <p class="empty" id="empty">No servers match your search.</p>
-    <button class="import-btn glass" id="import-btn">Import subscription</button>
+    <p class="empty" id="empty" data-i18n="empty">No servers match your search.</p>
+    <button class="import-btn glass" id="import-btn" data-i18n="importBtn">Import subscription</button>
   </section>
 
-  <!-- Home (center) -->
-  <section class="screen active" id="screen-home" aria-label="Home">
-    <div class="brand">ProNet<small>ProNet VPN</small></div>
+  <!-- Home -->
+  <section class="screen active" id="screen-home" data-i18n-aria="home" aria-label="Home">
     <div class="power-wrap">
       <button class="power" id="power" aria-label="Connect">
         <span class="face"></span>
@@ -493,147 +675,251 @@ html[data-theme="dark"] .seg button.on{color:#5db0ff}
     </div>
     <div class="status">
       <h1 id="status-title">Not connected</h1>
-      <p id="status-sub">Your traffic isn't protected yet</p>
     </div>
 
-    <button class="server-card glass" id="home-server" aria-label="Choose server">
+    <button class="server-card glass" id="home-server" data-i18n-aria="chooseServer" aria-label="Choose server">
       <span class="flag" id="home-flag"></span>
       <span class="server-meta">
         <span class="name" id="home-server-name"></span>
         <span class="proto" id="home-server-proto" style="display:block"></span>
       </span>
-      <span class="ping good" id="home-ping"></span>
+      <span class="ping good num" id="home-ping"></span>
       <span class="chev"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m9 5 7 7-7 7"/></svg></span>
     </button>
 
     <div class="speeds">
       <div class="speed glass">
         <div class="chip down"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v13"/><path d="m6 12 6 6 6-6"/></svg></div>
-        <div class="value"><span id="dl">0</span> <span class="unit">MB/s</span></div>
-        <div class="cap">Download</div>
+        <div class="value num"><span id="dl">0</span> <span class="unit">MB/s</span></div>
+        <div class="cap" data-i18n="download">Download</div>
       </div>
       <div class="speed glass">
         <div class="chip up"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V7"/><path d="m6 12 6-6 6 6"/></svg></div>
-        <div class="value"><span id="ul">0</span> <span class="unit">MB/s</span></div>
-        <div class="cap">Upload</div>
+        <div class="value num"><span id="ul">0</span> <span class="unit">MB/s</span></div>
+        <div class="cap" data-i18n="upload">Upload</div>
       </div>
     </div>
-
 
     <div class="usage glass">
-      <div class="row"><span class="t">Today's usage</span><span class="v" id="usage-v">640 MB of 1 GB free</span></div>
+      <div class="row"><span class="t" data-i18n="usage">Today's usage</span><span class="v" id="usage-v"></span></div>
       <div class="bar"><div class="fill" id="usage-fill"></div></div>
-      <p class="note">Free plan resets every day. Sample numbers for the preview.</p>
     </div>
-
   </section>
 
-  <!-- Settings (right) -->
-  <section class="screen" id="screen-settings" aria-label="Settings">
-    <h1 class="page-title">Settings</h1>
-    <p class="page-sub">Simple on the surface, professional underneath.</p>
+  <!-- Settings -->
+  <section class="screen" id="screen-settings" data-i18n-aria="settings" aria-label="Settings">
+    <h1 class="page-title" data-i18n="settings">Settings</h1>
+    <p class="page-sub" data-i18n="settingsSub">Simple on the surface, professional underneath.</p>
 
-    <p class="section-label">Connection</p>
+    <p class="section-label" data-i18n="general">General</p>
     <div class="sgroup glass">
-      <div class="set-row">
+      <button class="set-row" id="row-language">
+        <span class="ic" style="background:#0aa5c4"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.6"/><path d="M3.4 12h17.2M12 3.4c2.4 2.3 3.6 5.2 3.6 8.6s-1.2 6.3-3.6 8.6c-2.4-2.3-3.6-5.2-3.6-8.6s1.2-6.3 3.6-8.6Z"/></svg></span>
+        <span class="meta"><span class="name" data-i18n="language">Language</span><span class="sub" style="display:block" data-i18n="languageSub">App language</span></span>
+        <span class="val"><span id="val-language"></span><span class="chev"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m9 5 7 7-7 7"/></svg></span></span>
+      </button>
+    </div>
+
+    <p class="section-label" data-i18n="connection">Connection</p>
+    <div class="sgroup glass">
+      <button class="set-row" id="row-protocol">
         <span class="ic" style="background:#0a63d8"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/><circle cx="12" cy="12" r="3.4"/></svg></span>
-        <span class="meta"><span class="name">Protocol</span><span class="sub" style="display:block">Chosen automatically per server</span></span>
-        <span class="val">Auto</span>
-      </div>
+        <span class="meta"><span class="name" data-i18n="protocol">Protocol</span><span class="sub" style="display:block" data-i18n="protocolSub">Chosen automatically per server</span></span>
+        <span class="val"><span id="val-protocol"></span><span class="chev"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m9 5 7 7-7 7"/></svg></span></span>
+      </button>
       <div class="set-row">
         <span class="ic" style="background:#34c759"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4.5 13.5H11L9.5 22 19 10h-6.5L13 2Z"/></svg></span>
-        <span class="meta"><span class="name">Auto-connect</span><span class="sub" style="display:block">Connect when the app opens</span></span>
-        <button class="toggle" role="switch" aria-checked="true" aria-label="Auto-connect"><span class="knob"></span></button>
+        <span class="meta"><span class="name" data-i18n="autoConnect">Auto-connect</span><span class="sub" style="display:block" data-i18n="autoConnectSub">Connect when the app opens</span></span>
+        <button class="toggle" id="tgl-auto" role="switch" aria-checked="true" data-i18n-aria="autoConnect" aria-label="Auto-connect"><span class="knob"></span></button>
       </div>
       <div class="set-row">
         <span class="ic" style="background:#ff383c"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 5 5.8v5.4c0 4.6 3 7.7 7 9.3 4-1.6 7-4.7 7-9.3V5.8L12 3Z"/></svg></span>
-        <span class="meta"><span class="name">Kill switch</span><span class="sub" style="display:block">Android system setting, opens VPN settings</span></span>
-        <span class="chev"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m9 5 7 7-7 7"/></svg></span>
+        <span class="meta"><span class="name" data-i18n="killSwitch">Kill switch</span><span class="sub" style="display:block" data-i18n="killSwitchSub">Stop traffic if the tunnel drops</span></span>
+        <button class="toggle" id="tgl-kill" role="switch" aria-checked="true" data-i18n-aria="killSwitch" aria-label="Kill switch"><span class="knob"></span></button>
       </div>
       <div class="set-row">
         <span class="ic" style="background:#7d5ae0"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h13M4 17h13"/><circle cx="19" cy="7" r="2.2"/><circle cx="19" cy="17" r="2.2" transform="translate(-14 0)"/></svg></span>
-        <span class="meta"><span class="name">Split tunneling</span><span class="sub" style="display:block">Choose which apps use the tunnel</span></span>
-        <button class="toggle" role="switch" aria-checked="false" aria-label="Split tunneling"><span class="knob"></span></button>
+        <span class="meta"><span class="name" data-i18n="split">Split tunneling</span><span class="sub" style="display:block" data-i18n="splitSub">Choose which apps use the tunnel</span></span>
+        <button class="toggle" id="tgl-split" role="switch" aria-checked="false" data-i18n-aria="split" aria-label="Split tunneling"><span class="knob"></span></button>
       </div>
     </div>
 
-    <p class="section-label">Network</p>
+    <p class="section-label" data-i18n="network">Network</p>
     <div class="sgroup glass">
-      <div class="set-row">
+      <button class="set-row" id="row-dns">
         <span class="ic" style="background:#0aa5c4"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="8.6"/><path d="M3.4 12h17.2M12 3.4c2.4 2.3 3.6 5.2 3.6 8.6s-1.2 6.3-3.6 8.6c-2.4-2.3-3.6-5.2-3.6-8.6s1.2-6.3 3.6-8.6Z"/></svg></span>
-        <span class="meta"><span class="name">DNS</span><span class="sub" style="display:block">Resolved inside the tunnel</span></span>
-        <span class="val">Automatic</span>
-      </div>
-      <div class="set-row">
+        <span class="meta"><span class="name">DNS</span><span class="sub" style="display:block" data-i18n="dnsSub">Resolved inside the tunnel</span></span>
+        <span class="val"><span class="num" id="val-dns">1.1.1.1</span><span class="chev"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m9 5 7 7-7 7"/></svg></span></span>
+      </button>
+      <button class="set-row" id="row-ip">
         <span class="ic" style="background:#5e5ce6"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M4 18V8M10 18V5M16 18v-8M21 18H3"/></svg></span>
-        <span class="meta"><span class="name">IPv6</span><span class="sub" style="display:block">Route IPv6 through the tunnel</span></span>
-        <button class="toggle" role="switch" aria-checked="false" aria-label="IPv6"><span class="knob"></span></button>
-      </div>
-      <div class="set-row">
+        <span class="meta"><span class="name" data-i18n="ipVersion">IP version</span><span class="sub" style="display:block" data-i18n="ipVersionSub">Address family for the tunnel</span></span>
+        <span class="val"><span class="num" id="val-ip"></span><span class="chev"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m9 5 7 7-7 7"/></svg></span></span>
+      </button>
+      <button class="set-row" id="row-update">
         <span class="ic" style="background:#e8890c"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 3v4h-4"/></svg></span>
-        <span class="meta"><span class="name">Subscription update</span><span class="sub" style="display:block">Refresh servers silently</span></span>
-        <span class="val">Every 6 h</span>
-      </div>
+        <span class="meta"><span class="name" data-i18n="update">Subscription update</span><span class="sub" style="display:block" data-i18n="updateSub">Refresh servers silently</span></span>
+        <span class="val"><span id="val-update"></span><span class="chev"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m9 5 7 7-7 7"/></svg></span></span>
+      </button>
     </div>
 
-    <p class="section-label">Plan</p>
+    <p class="section-label" data-i18n="plan">Plan</p>
     <div class="sgroup glass">
       <div class="set-row">
         <span class="ic" style="background:#c9930a"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4.5"/><path d="m11.2 11.8 8.3-8.3"/><path d="M16 7l3 3"/></svg></span>
-        <span class="meta"><span class="name">Activation code</span><span class="sub" style="display:block">Free plan, 1 GB per day</span></span>
-        <button class="val" id="activate-2" style="color:var(--accent)">Activate</button>
+        <span class="meta"><span class="name" data-i18n="activation">Activation code</span><span class="sub" style="display:block" data-i18n="activationSub">Free plan, 1 GB per day</span></span>
+        <button class="val" id="activate-2" style="color:var(--accent)" data-i18n="activate">Activate</button>
       </div>
     </div>
 
-
-    <p class="section-label">Appearance</p>
+    <p class="section-label" data-i18n="appearance">Appearance</p>
     <div class="sgroup glass">
       <div class="set-row">
         <span class="ic" style="background:#30b0c7"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg></span>
-        <span class="meta"><span class="name">Theme</span><span class="sub" style="display:block">System follows your phone</span></span>
+        <span class="meta"><span class="name" data-i18n="theme">Theme</span><span class="sub" style="display:block" data-i18n="themeSub">System follows your phone</span></span>
       </div>
       <div style="padding:4px 16px 16px">
-        <div class="seg" id="appearance-seg" role="radiogroup" aria-label="Appearance">
+        <div class="seg" id="appearance-seg" role="radiogroup" data-i18n-aria="appearance" aria-label="Appearance">
           <span class="seg-lens" id="seg-lens" aria-hidden="true"></span>
-          <button role="radio" data-appearance="system" aria-checked="true">System</button>
-          <button role="radio" data-appearance="light" aria-checked="false">Light</button>
-          <button role="radio" data-appearance="dark" aria-checked="false">Dark</button>
+          <button role="radio" data-appearance="system" aria-checked="true" data-i18n="system">System</button>
+          <button role="radio" data-appearance="light" aria-checked="false" data-i18n="light">Light</button>
+          <button role="radio" data-appearance="dark" aria-checked="false" data-i18n="dark">Dark</button>
         </div>
       </div>
     </div>
 
-    <p class="about">ProNet VPN · Design preview, version 5<br>
-    This page is a visual prototype. Servers and numbers shown are samples. Tab lens and switch interactions follow the iOS liquid-glass behavior shown in Kyant0/AndroidLiquidGlass (Apache-2.0), recreated natively for the web.</p>
+    <p class="about" id="about"></p>
   </section>
+
+  </div>
+  </div>
 </main>
 
-<nav class="tabbar" aria-label="Main">
+<nav class="tabbar" data-i18n-aria="mainNav" aria-label="Main">
   <span class="lens" id="lens" aria-hidden="true"></span>
   <button class="tab" data-tab="servers">
     <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="8.6"/><path d="M3.4 12h17.2M12 3.4c2.4 2.3 3.6 5.2 3.6 8.6s-1.2 6.3-3.6 8.6c-2.4-2.3-3.6-5.2-3.6-8.6s1.2-6.3 3.6-8.6Z"/></svg>
-    Servers
+    <span data-i18n="servers">Servers</span>
   </button>
   <button class="tab on" data-tab="home">
     <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M12 3.4v6.8"/><path d="M6.6 6.4a8 8 0 1 0 10.8 0"/></svg>
-    Home
+    <span data-i18n="home">Home</span>
   </button>
   <button class="tab" data-tab="settings">
     <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09c.24.8.86 1.42 1.66 1.51.62.1 1.25-.1 1.7-.54l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06c-.45.45-.65 1.08-.55 1.7.1.8.72 1.42 1.52 1.66H21a2 2 0 1 1 0 4h-.09c-.8.24-1.42.86-1.51 1.66Z"/></svg>
-    Settings
+    <span data-i18n="settings">Settings</span>
   </button>
 </nav>
 
 <div class="scrim" id="scrim"></div>
 <div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-label="Activate ProNet Plus">
-  <h2>Activate ProNet Plus</h2>
-  <p>Paste the activation code you received on Telegram. No account and no email needed.</p>
+  <h2 data-i18n="activateTitle">Activate ProNet Plus</h2>
+  <p data-i18n="activateText">Paste the activation code you received on Telegram. No account and no email needed.</p>
   <input id="code" placeholder="XXXX-XXXX-XXXX" autocomplete="off" spellcheck="false">
-  <button class="go" id="code-go">Activate</button>
+  <button class="go" id="code-go" data-i18n="activate">Activate</button>
   <p class="msg" id="code-msg"></p>
+</div>
+
+<div class="menu-scrim" id="menu-scrim"></div>
+<div class="menu-wrap" id="menu-wrap" role="dialog" aria-modal="true">
+  <div class="menu-sheet">
+    <p class="menu-title" id="menu-title"></p>
+    <div id="menu-options"></div>
+  </div>
+  <button class="menu-cancel" id="menu-cancel" data-i18n="cancel">Cancel</button>
+</div>
+
+<div class="dialog-scrim" id="dialog-scrim"></div>
+<div class="dialog" id="dns-dialog" role="dialog" aria-modal="true" aria-label="DNS">
+  <h2>DNS</h2>
+  <p data-i18n="dnsDialogText">Enter the DNS server used inside the tunnel.</p>
+  <input id="dns-input" inputmode="decimal" autocomplete="off" spellcheck="false" value="1.1.1.1">
+  <p class="msg" id="dns-msg"></p>
+  <div class="actions">
+    <button class="cancel-btn" id="dns-cancel" data-i18n="cancel">Cancel</button>
+    <button class="save-btn" id="dns-save" data-i18n="save">Save</button>
+  </div>
 </div>
 
 <script>
 "use strict";
+/* ---------- Language: saved choice, else system language, else Persian ---------- */
+const STR = {
+en:{servers:"Servers",home:"Home",settings:"Settings",mainNav:"Main",
+ telegram:"Telegram",github:"GitHub",chooseServer:"Choose server",
+ serversSub:"Sample servers for the design preview.",searchPh:"Search servers",
+ suggested:"Suggested",allServers:"All servers",empty:"No servers match your search.",
+ importBtn:"Import subscription",importLater:"Subscription import comes with the app",
+ notConnected:"Not connected",connecting:"Connecting…",connected:"Connected",
+ connect:"Connect",disconnect:"Disconnect",cancelConnecting:"Cancel connecting",
+ download:"Download",upload:"Upload",usage:"Today's usage",
+ usageVal:"640 MB of 1 GB free",
+ settingsSub:"Simple on the surface, professional underneath.",
+ general:"General",language:"Language",languageSub:"App language",
+ connection:"Connection",protocol:"Protocol",protocolSub:"Chosen automatically per server",
+ auto:"Auto",autoConnect:"Auto-connect",autoConnectSub:"Connect when the app opens",
+ killSwitch:"Kill switch",killSwitchSub:"Stop traffic if the tunnel drops",
+ split:"Split tunneling",splitSub:"Choose which apps use the tunnel",
+ network:"Network",dnsSub:"Resolved inside the tunnel",
+ dnsDialogText:"Enter the DNS server used inside the tunnel.",
+ dnsInvalid:"Enter a valid DNS address.",
+ ipVersion:"IP version",ipVersionSub:"Address family for the tunnel",
+ update:"Subscription update",updateSub:"Refresh servers silently",
+ everyH:h=>"Every "+h+" h",
+ plan:"Plan",activation:"Activation code",activationSub:"Free plan, 1 GB per day",
+ activate:"Activate",activateTitle:"Activate ProNet Plus",
+ activateText:"Paste the activation code you received on Telegram. No account and no email needed.",
+ codePreview:"Preview only: code checking arrives with the app.",
+ codeEmpty:"Enter your code first.",
+ appearance:"Appearance",theme:"Theme",themeSub:"System follows your phone",
+ system:"System",light:"Light",dark:"Dark",cancel:"Cancel",save:"Save",
+ about:"ProNet · Design preview, version 6<br>This page is a visual prototype. Servers, numbers and protocol options shown are samples for the design. Tab lens and switch interactions follow the iOS liquid-glass behavior shown in Kyant0/AndroidLiquidGlass (Apache-2.0), recreated natively for the web."},
+fa:{servers:"سرورها",home:"خانه",settings:"تنظیمات",mainNav:"ناوبری اصلی",
+ telegram:"تلگرام",github:"گیت‌هاب",chooseServer:"انتخاب سرور",
+ serversSub:"سرورهای نمونه برای پیش‌نمایش طراحی.",searchPh:"جستجوی سرور",
+ suggested:"پیشنهادی",allServers:"همه سرورها",empty:"سروری با جستجوی شما پیدا نشد.",
+ importBtn:"وارد کردن اشتراک",importLater:"وارد کردن اشتراک همراه برنامه می‌آید",
+ notConnected:"وصل نیست",connecting:"در حال اتصال…",connected:"وصل شد",
+ connect:"اتصال",disconnect:"قطع اتصال",cancelConnecting:"لغو اتصال",
+ download:"دانلود",upload:"آپلود",usage:"مصرف امروز",
+ usageVal:"۶۴۰ مگابایت از ۱ گیگ رایگان",
+ settingsSub:"سطحش ساده است، زیرش حرفه‌ای.",
+ general:"عمومی",language:"زبان",languageSub:"زبان برنامه",
+ connection:"اتصال",protocol:"پروتکل",protocolSub:"انتخاب خودکار",
+ auto:"خودکار",autoConnect:"اتصال خودکار",autoConnectSub:"هنگام باز شدن برنامه وصل شو",
+ killSwitch:"کیل‌سوییچ",killSwitchSub:"قطع ترافیک هنگام افت تونل",
+ split:"تقسیم ترافیک",splitSub:"انتخاب کن کدام برنامه‌ها از تونل استفاده کنند",
+ network:"شبکه",dnsSub:"داخل تونل حل می‌شود",
+ dnsDialogText:"سرور DNS داخل تونل را وارد کن.",
+ dnsInvalid:"یک آدرس DNS معتبر وارد کن.",
+ ipVersion:"نسخه IP",ipVersionSub:"خانواده آدرس تونل",
+ update:"به‌روزرسانی اشتراک",updateSub:"سرورها بی‌صدا تازه می‌شوند",
+ everyH:h=>"هر "+faNum(h)+" ساعت",
+ plan:"اشتراک",activation:"کد فعال‌سازی",activationSub:"پلن رایگان، روزی ۱ گیگ",
+ activate:"فعال‌سازی",activateTitle:"فعال‌سازی ProNet Plus",
+ activateText:"کد فعال‌سازی را که در تلگرام گرفته‌ای بچسبان. نه حساب لازم است، نه ایمیل.",
+ codePreview:"فقط پیش‌نمایش است؛ بررسی کد همراه برنامه می‌آید.",
+ codeEmpty:"اول کد را وارد کن.",
+ appearance:"ظاهر",theme:"تم",themeSub:"سیستم از گوشی پیروی می‌کند",
+ system:"سیستم",light:"روشن",dark:"تیره",cancel:"لغو",save:"ذخیره",
+ about:"ProNet · پیش‌نمایش طراحی، نسخه ۶<br>این صفحه یک نمونه تصویری است. سرورها، عددها و گزینه‌های پروتکل نمونه‌اند. رفتار لنز تب‌ها و سوییچ‌ها از لیکویید گلس iOS در Kyant0/AndroidLiquidGlass (Apache-2.0) الهام گرفته و برای وب بازسازی شده است."}
+};
+function faNum(n){return String(n).replace(/\d/g,d=>"۰۱۲۳۴۵۶۷۸۹"[d]);}
+let lang = document.documentElement.dataset.lang || "fa";
+const t = k => STR[lang][k] ?? STR.en[k] ?? k;
+const isRTL = () => document.documentElement.dir === "rtl";
+const $ = id => document.getElementById(id);
+
+/* Persisted preview settings */
+const store = {
+  get(k,d){ try{ const v=localStorage.getItem(k); return v==null?d:JSON.parse(v);}catch(e){return d;} },
+  set(k,v){ try{ localStorage.setItem(k,JSON.stringify(v)); }catch(e){} }
+};
+const prefs = Object.assign(
+  {protocol:"Auto",ip:"IPv4 + IPv6",update:6,dns:"1.1.1.1",auto:true,kill:true,split:false},
+  store.get("pronet-prefs",{}));
+const savePrefs = () => store.set("pronet-prefs",prefs);
+
 /* Circular flags drawn as inline SVG, no external images. */
 const FLAGS = {
   DE:'<rect width="60" height="20" fill="#1a1a1a"/><rect y="20" width="60" height="20" fill="#dd1e28"/><rect y="40" width="60" height="20" fill="#f7c948"/>',
@@ -653,27 +939,25 @@ const flagSVG = code =>
   '<svg viewBox="0 0 60 60" aria-hidden="true"><clipPath id="fc'+code+'"><circle cx="30" cy="30" r="30"/></clipPath><g clip-path="url(#fc'+code+')">'+FLAGS[code]+'</g></svg>';
 
 const SERVERS = [
-  {code:"DE",name:"Germany · Frankfurt",proto:"VLESS · Reality · TCP",ping:42,suggested:true},
-  {code:"NL",name:"Netherlands · Amsterdam",proto:"VLESS · Reality · gRPC",ping:55,suggested:true},
-  {code:"TR",name:"Türkiye · Istanbul",proto:"VMess · WS · TLS",ping:71,suggested:true},
-  {code:"AE",name:"UAE · Dubai",proto:"Trojan · TLS",ping:96,suggested:true},
-  {code:"FI",name:"Finland · Helsinki",proto:"VLESS · Reality · TCP",ping:63},
-  {code:"JP",name:"Japan · Tokyo",proto:"Hysteria2 · UDP",ping:188},
-  {code:"US",name:"USA · New York",proto:"VLESS · XHTTP",ping:164},
-  {code:"FR",name:"France · Paris",proto:"VMess · WS · TLS",ping:69},
-  {code:"GB",name:"UK · London",proto:"Trojan · TLS",ping:81},
-  {code:"SE",name:"Sweden · Stockholm",proto:"VLESS · Reality · TCP",ping:77},
-  {code:"CA",name:"Canada · Montréal",proto:"Shadowsocks",ping:110},
-  {code:"SG",name:"Singapore",proto:"VLESS · Reality · TCP",ping:132}
+  {code:"DE",name:"Germany · Frankfurt",nameFa:"آلمان · فرانکفورت",proto:"VLESS · Reality · TCP",ping:42,suggested:true},
+  {code:"NL",name:"Netherlands · Amsterdam",nameFa:"هلند · آمستردام",proto:"VLESS · Reality · gRPC",ping:55,suggested:true},
+  {code:"TR",name:"Türkiye · Istanbul",nameFa:"ترکیه · استانبول",proto:"VMess · WS · TLS",ping:71,suggested:true},
+  {code:"AE",name:"UAE · Dubai",nameFa:"امارات · دبی",proto:"Trojan · TLS",ping:96,suggested:true},
+  {code:"FI",name:"Finland · Helsinki",nameFa:"فنلاند · هلسینکی",proto:"VLESS · Reality · TCP",ping:63},
+  {code:"JP",name:"Japan · Tokyo",nameFa:"ژاپن · توکیو",proto:"Hysteria2 · UDP",ping:188},
+  {code:"US",name:"USA · New York",nameFa:"آمریکا · نیویورک",proto:"VLESS · XHTTP",ping:164},
+  {code:"FR",name:"France · Paris",nameFa:"فرانسه · پاریس",proto:"VMess · WS · TLS",ping:69},
+  {code:"GB",name:"UK · London",nameFa:"بریتانیا · لندن",proto:"Trojan · TLS",ping:81},
+  {code:"SE",name:"Sweden · Stockholm",nameFa:"سوئد · استکهلم",proto:"VLESS · Reality · TCP",ping:77},
+  {code:"CA",name:"Canada · Montréal",nameFa:"کانادا · مونترال",proto:"Shadowsocks",ping:110},
+  {code:"SG",name:"Singapore",nameFa:"سنگاپور",proto:"VLESS · Reality · TCP",ping:132}
 ];
 let selected = SERVERS[0];
 const pingClass = p => p < 80 ? "good" : p < 130 ? "mid" : "bad";
-const $ = id => document.getElementById(id);
+const serverName = s => lang === "fa" ? s.nameFa : s.name;
+const pingText = p => (lang === "fa" ? faNum(p) : p) + " ms";
 
-
-/* Spring physics for the lens interactions: position and scale are
-   integrated per frame, underdamped so release overshoots slightly,
-   like the iOS liquid-glass lens settling. */
+/* Spring physics for lens interactions (from v5). */
 function springTo(state, target, stiffness, damping, onFrame){
   state.target = target; state.k = stiffness; state.c = damping;
   if (state.raf) return;
@@ -691,103 +975,162 @@ function springTo(state, target, stiffness, damping, onFrame){
 }
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-/* Tabs: left Servers, center Home, right Settings.
-   The selected indicator is a lens: press and hold and it expands into a
-   transparent lens taller than the bar, drag and it follows the finger,
-   release and it springs into the nearest tab. Tap selects too. */
+/* ---------- Sliding pager + tab lens ----------
+   Logical order: Servers, Home, Settings. In RTL the physical order
+   mirrors, so Home -> Settings slides from the left, matching the nav. */
 const TAB_ORDER = ["servers","home","settings"];
+const pager = $("pager"), track = $("track");
 const tabbar = document.querySelector(".tabbar");
 const lens = $("lens");
 const tabBtns = [...document.querySelectorAll(".tab")];
 let currentTab = "home";
+const physOf = tab => { const i = TAB_ORDER.indexOf(tab); return isRTL() ? 2 - i : i; };
+const tabAtPhys = p => TAB_ORDER[isRTL() ? 2 - p : p];
 const lensX = {x:0, v:0, target:0, k:200, c:24, raf:null};
 const lensS = {x:1, v:0, target:1, k:220, c:20, raf:null};
 function lensGeom(){
   const w = (tabbar.clientWidth - 14) / 3;
-  return {w, xFor: i => i * w};
+  return {w, xForPhys: p => p * w};
 }
 function drawLens(){
   lens.style.transform = "translateX(" + lensX.x + "px) scale(" +
     (1 + (lensS.x - 1) * .55) + "," + lensS.x + ")";
 }
-function moveLensTo(i, held){
-  const {xFor} = lensGeom();
-  if (reducedMotion){ lensX.x = xFor(i); lensS.x = 1; drawLens(); return; }
-  springTo(lensX, xFor(i), held ? 320 : 190, held ? 34 : 21, drawLens);
+function moveLensToPhys(p, held, instant){
+  const {xForPhys} = lensGeom();
+  if (instant || reducedMotion){ lensX.x = lensX.target = xForPhys(p); lensS.x = lensS.target = held ? 1.42 : 1; drawLens(); return; }
+  springTo(lensX, xForPhys(p), held ? 320 : 190, held ? 34 : 21, drawLens);
   springTo(lensS, held ? 1.42 : 1, 240, 19, drawLens);
 }
-function markHot(i){
-  tabBtns.forEach((t, j) => t.classList.toggle("hot", j === i));
+function markHotPhys(p){
+  const tab = p < 0 ? null : tabAtPhys(p);
+  tabBtns.forEach(btn => btn.classList.toggle("hot", btn.dataset.tab === tab));
 }
-function showTab(tab, fromDrag){
+function setTrack(phys, dxPx, animate){
+  track.classList.toggle("dragging", !animate);
+  const base = -phys * pager.clientWidth;
+  track.style.transform = "translateX(" + (base + (dxPx || 0)) + "px)";
+}
+function showTab(tab, opts = {}){
   currentTab = tab;
-  tabBtns.forEach(t => t.classList.toggle("on", t.dataset.tab === tab));
-  markHot(-1);
+  tabBtns.forEach(b => b.classList.toggle("on", b.dataset.tab === tab));
+  markHotPhys(-1);
   document.body.dataset.tab = tab;
   document.querySelectorAll(".screen").forEach(sc =>
     sc.classList.toggle("active", sc.id === "screen-" + tab));
-  window.scrollTo({top:0});
-  if (!fromDrag) moveLensTo(TAB_ORDER.indexOf(tab), false);
+  setTrack(physOf(tab), 0, !opts.instant && !reducedMotion);
+  if (!opts.fromDrag) moveLensToPhys(physOf(tab), false, opts.instant);
 }
 let navDrag = null;
 tabbar.addEventListener("pointerdown", e => {
   const r = tabbar.getBoundingClientRect();
-  navDrag = {id:e.pointerId, moved:false};
+  navDrag = {id:e.pointerId};
   tabbar.setPointerCapture(e.pointerId);
   tabbar.classList.add("held");
   const {w} = lensGeom();
   const x = Math.max(0, Math.min(2 * w, e.clientX - r.left - 7 - w / 2));
-  if (reducedMotion){ lensX.x = x; lensS.x = 1.42; drawLens(); }
-  else {
-    springTo(lensX, x, 340, 34, drawLens);
-    springTo(lensS, 1.42, 260, 20, drawLens);
-  }
-  markHot(Math.round(x / w));
+  if (reducedMotion){ lensX.x = lensX.target = x; lensS.x = 1.42; drawLens(); }
+  else { springTo(lensX, x, 340, 34, drawLens); springTo(lensS, 1.42, 260, 20, drawLens); }
+  markHotPhys(Math.round(x / w));
   e.preventDefault();
 });
 tabbar.addEventListener("pointermove", e => {
   if (!navDrag || e.pointerId !== navDrag.id) return;
-  navDrag.moved = true;
   const r = tabbar.getBoundingClientRect();
   const {w} = lensGeom();
   const x = Math.max(0, Math.min(2 * w, e.clientX - r.left - 7 - w / 2));
-  if (reducedMotion){ lensX.x = x; drawLens(); }
+  if (reducedMotion){ lensX.x = lensX.target = x; drawLens(); }
   else springTo(lensX, x, 340, 34, drawLens);
-  markHot(Math.round(x / w));
+  markHotPhys(Math.round(x / w));
 });
 function navRelease(e){
   if (!navDrag || e.pointerId !== navDrag.id) return;
   navDrag = null;
   tabbar.classList.remove("held");
   const {w} = lensGeom();
-  const i = Math.max(0, Math.min(2, Math.round(lensX.target / w)));
-  showTab(TAB_ORDER[i], true);
-  moveLensTo(i, false);
+  const p = Math.max(0, Math.min(2, Math.round(lensX.target / w)));
+  showTab(tabAtPhys(p), {fromDrag:true});
+  moveLensToPhys(p, false);
 }
 tabbar.addEventListener("pointerup", navRelease);
 tabbar.addEventListener("pointercancel", navRelease);
-tabBtns.forEach(t => t.addEventListener("click", e => {
-  if (e.detail === 0) showTab(t.dataset.tab); /* keyboard */
+tabBtns.forEach(b => b.addEventListener("click", e => {
+  if (e.detail === 0) showTab(b.dataset.tab);
 }));
-addEventListener("resize", () => moveLensTo(TAB_ORDER.indexOf(currentTab), false));
 $("home-server").addEventListener("click", () => showTab("servers"));
 
-/* Home server card */
+/* Finger swipe between pages: horizontal gestures follow the finger and
+   snap with the track transition; vertical scrolling stays native. */
+let swipe = null, suppressClickUntil = 0;
+pager.addEventListener("pointerdown", e => {
+  if (e.target.closest("input,textarea,.toggle,.seg")) return;
+  swipe = {id:e.pointerId, x0:e.clientX, y0:e.clientY, dx:0, mode:null,
+           t0:performance.now(), lastX:e.clientX, lastT:performance.now(), vx:0};
+});
+pager.addEventListener("pointermove", e => {
+  if (!swipe || e.pointerId !== swipe.id) return;
+  const dx = e.clientX - swipe.x0, dy = e.clientY - swipe.y0;
+  if (!swipe.mode){
+    if (Math.abs(dx) > 14 && Math.abs(dx) > Math.abs(dy) * 1.25){
+      swipe.mode = "h";
+      try { pager.setPointerCapture(e.pointerId); } catch(err){}
+    } else if (Math.abs(dy) > 14){ swipe.mode = "v"; return; }
+    else return;
+  }
+  if (swipe.mode !== "h") return;
+  const now = performance.now();
+  if (now > swipe.lastT) swipe.vx = (e.clientX - swipe.lastX) / (now - swipe.lastT);
+  swipe.lastX = e.clientX; swipe.lastT = now;
+  const p = physOf(currentTab);
+  let eff = dx;
+  if ((p === 0 && dx > 0) || (p === 2 && dx < 0)) eff = dx * .32; /* edge resistance */
+  swipe.dx = dx;
+  setTrack(p, eff, false);
+  /* lens follows the page swipe partway */
+  const {w} = lensGeom();
+  const frac = Math.max(0, Math.min(2, p - eff / pager.clientWidth));
+  lensX.x = lensX.target = frac * w; drawLens();
+  markHotPhys(Math.round(frac));
+  e.preventDefault();
+});
+function swipeEnd(e){
+  if (!swipe || e.pointerId !== swipe.id) return;
+  const s = swipe; swipe = null;
+  if (s.mode !== "h") return;
+  suppressClickUntil = performance.now() + 350;
+  const p = physOf(currentTab);
+  let np = p;
+  if (s.dx < -56 || s.vx < -.45) np = Math.min(2, p + 1);
+  else if (s.dx > 56 || s.vx > .45) np = Math.max(0, p - 1);
+  showTab(tabAtPhys(np), {fromDrag:true});
+  moveLensToPhys(np, false);
+}
+pager.addEventListener("pointerup", swipeEnd);
+pager.addEventListener("pointercancel", swipeEnd);
+pager.addEventListener("click", e => {
+  if (performance.now() < suppressClickUntil){ e.stopPropagation(); e.preventDefault(); }
+}, true);
+addEventListener("resize", () => {
+  setTrack(physOf(currentTab), 0, false);
+  moveLensToPhys(physOf(currentTab), false, true);
+  moveSegLens(APPEARANCES.indexOf(document.documentElement.dataset.appearance || "system"), false, true);
+});
+
+/* ---------- Home + servers ---------- */
 function renderHome(){
   $("home-flag").innerHTML = flagSVG(selected.code);
-  $("home-server-name").textContent = selected.name;
+  $("home-server-name").textContent = serverName(selected);
   $("home-server-proto").textContent = selected.proto;
   const p = $("home-ping");
-  p.textContent = selected.ping + " ms";
-  p.className = "ping " + pingClass(selected.ping);
+  p.textContent = pingText(selected.ping);
+  p.className = "ping num " + pingClass(selected.ping);
+  $("usage-v").textContent = t("usageVal");
 }
-
-/* Servers list */
-function renderServers(filter=""){
+function renderServers(filter = ""){
   const q = filter.trim().toLowerCase();
-  const match = s => !q || (s.name + " " + s.proto).toLowerCase().includes(q);
-  const groups = [["Suggested", SERVERS.filter(s => s.suggested && match(s))],
-                  ["All servers", SERVERS.filter(s => !s.suggested && match(s))]];
+  const match = s => !q || (s.name + " " + s.nameFa + " " + s.proto).toLowerCase().includes(q);
+  const groups = [[t("suggested"), SERVERS.filter(s => s.suggested && match(s))],
+                  [t("allServers"), SERVERS.filter(s => !s.suggested && match(s))]];
   let html = "", any = false;
   for (const [label, list] of groups){
     if (!list.length) continue;
@@ -796,9 +1139,9 @@ function renderServers(filter=""){
     for (const s of list){
       html += '<button class="srow' + (s === selected ? " selected" : "") + '" data-code="' + s.code + '">'
         + '<span class="flag">' + flagSVG(s.code) + '</span>'
-        + '<span class="server-meta"><span class="name">' + s.name + '</span>'
+        + '<span class="server-meta"><span class="name">' + serverName(s) + '</span>'
         + '<span class="proto" style="display:block">' + s.proto + '</span></span>'
-        + '<span class="ping ' + pingClass(s.ping) + '">' + s.ping + ' ms</span>'
+        + '<span class="ping num ' + pingClass(s.ping) + '">' + pingText(s.ping) + '</span>'
         + '<span class="check"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 12.5 5 5 10-11"/></svg></span>'
         + '</button>';
     }
@@ -813,30 +1156,29 @@ function renderServers(filter=""){
   }));
 }
 $("search").addEventListener("input", e => renderServers(e.target.value));
+let importTimer = null;
 $("import-btn").addEventListener("click", () => {
-  $("import-btn").textContent = "Subscription import comes with the app";
-  setTimeout(() => $("import-btn").textContent = "Import subscription", 2200);
+  $("import-btn").textContent = t("importLater");
+  clearTimeout(importTimer);
+  importTimer = setTimeout(() => $("import-btn").textContent = t("importBtn"), 2200);
 });
 
 /* Connect flow (preview states) */
 let timer = null, speedTimer = null;
 function setState(state){
   document.body.dataset.state = state;
-  const title = $("status-title"), sub = $("status-sub");
   clearInterval(speedTimer);
+  const title = $("status-title");
   if (state === "disconnected"){
-    title.textContent = "Not connected";
-    sub.textContent = "Your traffic isn't protected yet";
-    $("power").setAttribute("aria-label","Connect");
+    title.textContent = t("notConnected");
+    $("power").setAttribute("aria-label", t("connect"));
     $("dl").textContent = "0"; $("ul").textContent = "0";
   } else if (state === "connecting"){
-    title.textContent = "Connecting…";
-    sub.textContent = "Finding the fastest server for you";
-    $("power").setAttribute("aria-label","Cancel connecting");
+    title.textContent = t("connecting");
+    $("power").setAttribute("aria-label", t("cancelConnecting"));
   } else {
-    title.textContent = "Connected";
-    sub.textContent = selected.name + " · " + selected.ping + " ms";
-    $("power").setAttribute("aria-label","Disconnect");
+    title.textContent = t("connected");
+    $("power").setAttribute("aria-label", t("disconnect"));
     const tick = () => {
       $("dl").textContent = (6 + Math.random() * 7).toFixed(1);
       $("ul").textContent = (1.5 + Math.random() * 3).toFixed(1);
@@ -844,78 +1186,91 @@ function setState(state){
     tick(); speedTimer = setInterval(tick, 1400);
   }
 }
-function toggleConnect(){
+$("power").addEventListener("click", () => {
   const state = document.body.dataset.state;
   clearTimeout(timer);
   if (state === "disconnected"){
     setState("connecting");
     timer = setTimeout(() => setState("connected"), 1600);
-  } else {
-    setState("disconnected");
-  }
-}
-$("power").addEventListener("click", toggleConnect);
+  } else setState("disconnected");
+});
 
-/* Switches like iOS liquid glass: white thumb at rest; hold and the thumb
-   expands into a transparent lens bigger than the track; drag it across;
-   release and it springs to on or off and shrinks back. Tap toggles. */
-document.querySelectorAll(".toggle").forEach(t => {
-  const knob = t.querySelector(".knob");
+/* ---------- Switches: iOS hold-drag lens, mirrored in RTL ---------- */
+const toggleCtl = {};
+document.querySelectorAll(".toggle").forEach(tgl => {
+  const knob = tgl.querySelector(".knob");
   const TRAVEL = 22;
-  const kx = {x: t.getAttribute("aria-checked") === "true" ? TRAVEL : 0,
-              v:0, target:0, k:240, c:22, raf:null};
+  const key = tgl.id.replace("tgl-","");
+  const kx = {x: prefs[key] ? TRAVEL : 0, v:0, target:0, k:240, c:22, raf:null};
   kx.target = kx.x;
   const ks = {x:1, v:0, target:1, k:260, c:20, raf:null};
   const draw = () => {
-    knob.style.transform = "translateX(" + kx.x + "px) scale(" +
+    const sign = isRTL() ? -1 : 1;
+    knob.style.transform = "translateX(" + sign * kx.x + "px) scale(" +
       (1 + (ks.x - 1) * 1.25) + "," + (1 + (ks.x - 1) * .72) + ")";
   };
+  tgl.setAttribute("aria-checked", !!prefs[key]);
   draw();
   const settle = on => {
-    t.setAttribute("aria-checked", on);
-    if (reducedMotion){ kx.x = on ? TRAVEL : 0; ks.x = 1; draw(); return; }
+    tgl.setAttribute("aria-checked", on);
+    prefs[key] = on; savePrefs();
+    if (reducedMotion){ kx.x = kx.target = on ? TRAVEL : 0; ks.x = 1; draw(); return; }
     springTo(kx, on ? TRAVEL : 0, 230, 19, draw);
     springTo(ks, 1, 260, 19, draw);
   };
   let drag = null;
-  t.addEventListener("pointerdown", e => {
+  tgl.addEventListener("pointerdown", e => {
     drag = {id:e.pointerId, startX:e.clientX, startKx:kx.x, moved:false, t0:performance.now()};
-    t.setPointerCapture(e.pointerId);
-    t.classList.add("held");
+    tgl.setPointerCapture(e.pointerId);
+    tgl.classList.add("held");
     if (reducedMotion){ ks.x = 1.5; draw(); }
     else springTo(ks, 1.5, 300, 20, draw);
-    e.preventDefault();
+    e.preventDefault(); e.stopPropagation();
   });
-  t.addEventListener("pointermove", e => {
+  tgl.addEventListener("pointermove", e => {
     if (!drag || e.pointerId !== drag.id) return;
-    const dx = e.clientX - drag.startX;
+    const dx = (e.clientX - drag.startX) * (isRTL() ? -1 : 1);
     if (Math.abs(dx) > 4) drag.moved = true;
     const x = Math.max(0, Math.min(TRAVEL, drag.startKx + dx));
-    t.setAttribute("aria-checked", x > TRAVEL / 2);
-    if (reducedMotion){ kx.x = x; draw(); }
+    tgl.setAttribute("aria-checked", x > TRAVEL / 2);
+    if (reducedMotion){ kx.x = kx.target = x; draw(); }
     else springTo(kx, x, 420, 38, draw);
   });
   const release = e => {
     if (!drag || e.pointerId !== drag.id) return;
     const wasTap = !drag.moved && performance.now() - drag.t0 < 350;
     drag = null;
-    t.classList.remove("held");
-    if (wasTap) settle(t.getAttribute("aria-checked") !== "true");
+    tgl.classList.remove("held");
+    if (wasTap) settle(tgl.getAttribute("aria-checked") !== "true");
     else settle(kx.target > TRAVEL / 2);
   };
-  t.addEventListener("pointerup", release);
-  t.addEventListener("pointercancel", release);
-  t.addEventListener("click", e => {
-    if (e.detail === 0) settle(t.getAttribute("aria-checked") !== "true");
+  tgl.addEventListener("pointerup", release);
+  tgl.addEventListener("pointercancel", release);
+  tgl.addEventListener("click", e => {
+    if (e.detail === 0) settle(tgl.getAttribute("aria-checked") !== "true");
   });
-  t._settle = settle; t._kx = kx; t._ks = ks; t._draw = draw;
+  toggleCtl[key] = {settle, kx, ks, draw, el:tgl};
 });
 
-/* Appearance: System (left) / Light (center) / Dark (right), default System.
-   GlassTabs-style travelling lens; choice persists; System follows the phone. */
+/* ---------- Appearance segmented lens ---------- */
 const APPEARANCES = ["system","light","dark"];
 const seg = $("appearance-seg"), segLens = $("seg-lens");
 const schemeQuery = window.matchMedia("(prefers-color-scheme: dark)");
+const segX = {x:0, v:0, target:0, k:220, c:22, raf:null};
+const segS = {x:1, v:0, target:1, k:260, c:20, raf:null};
+let segHeld = false;
+function drawSeg(){
+  segLens.style.transform = "translateX(" + segX.x + "px) scale(" +
+    (1 + (segS.x - 1) * .5) + "," + segS.x + ")";
+}
+const segPhysOf = i => isRTL() ? 2 - i : i;
+function moveSegLens(i, held, instant){
+  const w = (seg.clientWidth - 8) / 3;
+  const x = segPhysOf(i) * w;
+  if (instant || reducedMotion){ segX.x = segX.target = x; segS.x = segS.target = held ? 1.38 : 1; drawSeg(); return; }
+  springTo(segX, x, held ? 340 : 200, held ? 34 : 21, drawSeg);
+  springTo(segS, held ? 1.38 : 1, 260, 20, drawSeg);
+}
 function applyAppearance(choice, save = true){
   if (!APPEARANCES.includes(choice)) choice = "system";
   const resolved = choice === "system" ? (schemeQuery.matches ? "dark" : "light") : choice;
@@ -930,19 +1285,6 @@ function applyAppearance(choice, save = true){
   moveSegLens(APPEARANCES.indexOf(choice), segHeld);
   if (save){ try { localStorage.setItem("pronet-appearance", choice); } catch(e){} }
 }
-const segX = {x:0, v:0, target:0, k:220, c:22, raf:null};
-const segS = {x:1, v:0, target:1, k:260, c:20, raf:null};
-let segHeld = false;
-function drawSeg(){
-  segLens.style.transform = "translateX(" + segX.x + "px) scale(" +
-    (1 + (segS.x - 1) * .5) + "," + segS.x + ")";
-}
-function moveSegLens(i, held){
-  const w = (seg.clientWidth - 8) / 3;
-  if (reducedMotion){ segX.x = i * w; segS.x = 1; drawSeg(); return; }
-  springTo(segX, i * w, held ? 340 : 200, held ? 34 : 21, drawSeg);
-  springTo(segS, held ? 1.38 : 1, 260, 20, drawSeg);
-}
 let segDrag = null;
 seg.addEventListener("pointerdown", e => {
   segDrag = {id:e.pointerId}; segHeld = true;
@@ -950,27 +1292,29 @@ seg.addEventListener("pointerdown", e => {
   seg.classList.add("held");
   const r = seg.getBoundingClientRect(), w = (seg.clientWidth - 8) / 3;
   const x = Math.max(0, Math.min(2 * w, e.clientX - r.left - 4 - w / 2));
-  if (reducedMotion){ segX.x = x; segS.x = 1.38; drawSeg(); }
+  if (reducedMotion){ segX.x = segX.target = x; segS.x = 1.38; drawSeg(); }
   else { springTo(segX, x, 340, 34, drawSeg); springTo(segS, 1.38, 260, 20, drawSeg); }
-  seg.querySelectorAll("button").forEach((b,j)=>b.classList.toggle("hot", j===Math.round(x/w)));
-  e.preventDefault();
+  seg.querySelectorAll("button").forEach(b =>
+    b.classList.toggle("hot", APPEARANCES.indexOf(b.dataset.appearance) === (isRTL() ? 2 - Math.round(x/w) : Math.round(x/w))));
+  e.preventDefault(); e.stopPropagation();
 });
 seg.addEventListener("pointermove", e => {
   if (!segDrag || e.pointerId !== segDrag.id) return;
   const r = seg.getBoundingClientRect(), w = (seg.clientWidth - 8) / 3;
   const x = Math.max(0, Math.min(2 * w, e.clientX - r.left - 4 - w / 2));
-  if (reducedMotion){ segX.x = x; drawSeg(); }
+  if (reducedMotion){ segX.x = segX.target = x; drawSeg(); }
   else springTo(segX, x, 340, 34, drawSeg);
-  seg.querySelectorAll("button").forEach((b,j)=>b.classList.toggle("hot", j===Math.round(x/w)));
+  seg.querySelectorAll("button").forEach(b =>
+    b.classList.toggle("hot", APPEARANCES.indexOf(b.dataset.appearance) === (isRTL() ? 2 - Math.round(x/w) : Math.round(x/w))));
 });
 function segRelease(e){
   if (!segDrag || e.pointerId !== segDrag.id) return;
   segDrag = null; segHeld = false;
   seg.classList.remove("held");
-  seg.querySelectorAll("button").forEach(b=>b.classList.remove("hot"));
+  seg.querySelectorAll("button").forEach(b => b.classList.remove("hot"));
   const w = (seg.clientWidth - 8) / 3;
-  const i = Math.max(0, Math.min(2, Math.round(segX.target / w)));
-  applyAppearance(APPEARANCES[i]);
+  const p = Math.max(0, Math.min(2, Math.round(segX.target / w)));
+  applyAppearance(APPEARANCES[isRTL() ? 2 - p : p]);
 }
 seg.addEventListener("pointerup", segRelease);
 seg.addEventListener("pointercancel", segRelease);
@@ -982,44 +1326,154 @@ schemeQuery.addEventListener("change", () => {
   if (document.documentElement.dataset.appearance === "system")
     applyAppearance("system", false);
 });
-applyAppearance(document.documentElement.dataset.appearance || "system", false);
 
-/* Activation sheet */
+/* ---------- iOS-style select sheet ---------- */
+const menuWrap = $("menu-wrap"), menuScrim = $("menu-scrim");
+let menuPick = null;
+function openSelect(title, options, current, onPick){
+  $("menu-title").textContent = title;
+  const box = $("menu-options");
+  box.innerHTML = "";
+  options.forEach(o => {
+    const b = document.createElement("button");
+    b.className = "menu-opt" + (o.value === current ? " on" : "");
+    b.innerHTML = '<span class="tick"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 12.5 5 5 10-11"/></svg></span><span></span>';
+    b.lastChild.textContent = o.label;
+    b.addEventListener("click", () => { closeSelect(); onPick(o.value); });
+    box.appendChild(b);
+  });
+  menuPick = onPick;
+  menuWrap.classList.add("open"); menuScrim.classList.add("open");
+}
+function closeSelect(){ menuWrap.classList.remove("open"); menuScrim.classList.remove("open"); }
+menuScrim.addEventListener("click", closeSelect);
+$("menu-cancel").addEventListener("click", closeSelect);
+
+const PROTOCOLS = ["Auto","Tor","Psiphon","WireGuard","Masque","Masque H2","Masque H3","Warp in Warp"];
+function refreshSettingValues(){
+  $("val-language").textContent = lang === "fa" ? "فارسی" : "English";
+  $("val-protocol").textContent = prefs.protocol === "Auto" ? t("auto") : prefs.protocol;
+  $("val-dns").textContent = prefs.dns;
+  $("val-ip").textContent = prefs.ip;
+  $("val-update").textContent = t("everyH")(prefs.update);
+}
+$("row-language").addEventListener("click", () =>
+  openSelect(t("language"),
+    [{value:"fa",label:"فارسی"},{value:"en",label:"English"}],
+    lang, v => setLanguage(v, true)));
+$("row-protocol").addEventListener("click", () =>
+  openSelect(t("protocol"),
+    PROTOCOLS.map(p => ({value:p, label:p === "Auto" ? t("auto") : p})),
+    prefs.protocol, v => { prefs.protocol = v; savePrefs(); refreshSettingValues(); }));
+$("row-ip").addEventListener("click", () =>
+  openSelect(t("ipVersion"),
+    ["IPv4 + IPv6","IPv4","IPv6"].map(p => ({value:p,label:p})),
+    prefs.ip, v => { prefs.ip = v; savePrefs(); refreshSettingValues(); }));
+$("row-update").addEventListener("click", () =>
+  openSelect(t("update"),
+    [6,12,24].map(h => ({value:h, label:t("everyH")(h)})),
+    prefs.update, v => { prefs.update = v; savePrefs(); refreshSettingValues(); }));
+
+/* ---------- DNS dialog ---------- */
+const dnsDialog = $("dns-dialog"), dnsScrim = $("dialog-scrim"), dnsInput = $("dns-input");
+function openDns(){
+  dnsInput.value = prefs.dns;
+  $("dns-msg").textContent = "";
+  dnsDialog.classList.add("open"); dnsScrim.classList.add("open");
+  setTimeout(() => { dnsInput.focus({preventScroll:true}); dnsInput.select(); }, 80);
+}
+function closeDns(){ dnsDialog.classList.remove("open"); dnsScrim.classList.remove("open"); }
+$("row-dns").addEventListener("click", openDns);
+dnsScrim.addEventListener("click", closeDns);
+$("dns-cancel").addEventListener("click", closeDns);
+$("dns-save").addEventListener("click", () => {
+  const v = dnsInput.value.trim();
+  const ok = /^(\d{1,3}\.){3}\d{1,3}$/.test(v) ||
+             /^[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)+$/.test(v) ||
+             /^[0-9a-fA-F:]+$/.test(v) && v.includes(":");
+  if (!ok){ $("dns-msg").textContent = t("dnsInvalid"); dnsInput.focus(); return; }
+  prefs.dns = v; savePrefs(); refreshSettingValues(); closeDns();
+});
+dnsInput.addEventListener("keydown", e => { if (e.key === "Enter") $("dns-save").click(); });
+
+/* ---------- Activation sheet ---------- */
 const sheet = $("sheet"), scrim = $("scrim");
-function openSheet(){ sheet.classList.add("open"); scrim.classList.add("open"); }
+function openSheet(){
+  sheet.classList.add("open"); scrim.classList.add("open");
+  setTimeout(() => $("code").focus({preventScroll:true}), 350);
+}
 function closeSheet(){ sheet.classList.remove("open"); scrim.classList.remove("open"); }
 $("activate-2").addEventListener("click", openSheet);
 scrim.addEventListener("click", closeSheet);
 $("code-go").addEventListener("click", () => {
-  const v = $("code").value.trim();
-  $("code-msg").textContent = v
-    ? "Preview only: code checking arrives with the app."
-    : "Enter your code first.";
+  $("code-msg").textContent = $("code").value.trim() ? t("codePreview") : t("codeEmpty");
+});
+addEventListener("keydown", e => {
+  if (e.key === "Escape"){ closeSheet(); closeSelect(); closeDns(); }
 });
 
-showTab("home");
-renderHome();
-renderServers();
+/* ---------- Language apply ---------- */
+function setLanguage(next, save){
+  lang = next === "en" ? "en" : "fa";
+  const root = document.documentElement;
+  root.lang = lang;
+  root.dir = lang === "fa" ? "rtl" : "ltr";
+  root.dataset.lang = lang;
+  document.title = "ProNet";
+  document.querySelectorAll("[data-i18n]").forEach(el =>
+    el.textContent = t(el.dataset.i18n));
+  document.querySelectorAll("[data-i18n-ph]").forEach(el =>
+    el.placeholder = t(el.dataset.i18nPh));
+  document.querySelectorAll("[data-i18n-aria]").forEach(el =>
+    el.setAttribute("aria-label", t(el.dataset.i18nAria)));
+  $("about").innerHTML = t("about");
+  $("import-btn").textContent = t("importBtn");
+  setState(document.body.dataset.state || "disconnected");
+  renderHome();
+  renderServers($("search").value);
+  refreshSettingValues();
+  /* physical order mirrors with direction: re-place pager, lens, seg, knobs */
+  setTrack(physOf(currentTab), 0, false);
+  moveLensToPhys(physOf(currentTab), false, true);
+  moveSegLens(APPEARANCES.indexOf(root.dataset.appearance || "system"), false, true);
+  Object.values(toggleCtl).forEach(c => c.draw());
+  if (save){ try { localStorage.setItem("pronet-language", lang); } catch(e){} }
+}
+
+/* ---------- Init ---------- */
+applyAppearance(document.documentElement.dataset.appearance || "system", false);
+setLanguage(lang, false);
 const startTab = location.hash.replace("#","");
-if (["servers","home","settings"].includes(startTab)) showTab(startTab);
-moveLensTo(TAB_ORDER.indexOf(currentTab), false);
-/* Screenshot hooks: ?demo=nav-hold | switch-hold | seg-hold freezes the
-   expanded-lens state so it can be captured without a real finger. */
+showTab(["servers","home","settings"].includes(startTab) ? startTab : "home", {instant:true});
+moveLensToPhys(physOf(currentTab), false, true);
+moveSegLens(APPEARANCES.indexOf(document.documentElement.dataset.appearance || "system"), false, true);
+
+/* Screenshot hooks: ?demo=nav-hold | switch-hold | seg-hold | protocol | dns */
 const demo = new URLSearchParams(location.search).get("demo");
 if (demo === "nav-hold"){
   tabbar.classList.add("held");
   const {w} = lensGeom();
   lensX.x = lensX.target = w * .55; lensS.x = lensS.target = 1.42;
-  markHot(1); drawLens();
+  markHotPhys(1); drawLens();
 } else if (demo === "switch-hold"){
-  const t = document.querySelector(".toggle");
-  t.classList.add("held");
-  t._kx.x = t._kx.target = 11; t._ks.x = t._ks.target = 1.5; t._draw();
+  const c = toggleCtl.auto;
+  c.el.classList.add("held");
+  c.kx.x = c.kx.target = 11; c.ks.x = c.ks.target = 1.5; c.draw();
 } else if (demo === "seg-hold"){
   seg.classList.add("held");
   const w = (seg.clientWidth - 8) / 3;
-  segX.x = segX.target = w * .6; segS.x = segS.target = 1.38; drawSeg();
+  segX.x = segX.target = w * .55; segS.x = segS.target = 1.38; drawSeg();
+} else if (demo === "protocol"){
+  showTab("settings", {instant:true});
+  $("row-protocol").click();
+} else if (demo === "dns"){
+  showTab("settings", {instant:true});
+  openDns();
+} else if (demo === "language"){
+  showTab("settings", {instant:true});
+  $("row-language").click();
 }
+
 </script>
 </body>
 </html>
