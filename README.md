@@ -8,6 +8,7 @@ professional settings that stay out of the way until you need them.
 انتخاب خودکار بهترین کانفیگ و تنظیمات حرفه‌ای در پس‌زمینه.
 
 **Design preview:** https://mrtinmlr.github.io/pronet/
+**Admin panel preview:** https://mrtinmlr.github.io/pronet-server/
 
 Version stays **1.0.0** while the product is in testing.
 
@@ -62,15 +63,21 @@ Honest limits of the preview:
 - Protocol options beyond the MVP's share-link protocols are preview
   choices, not implemented engines.
 
-### 3. Not built yet anywhere
+### 3. Built, but not deployed or integrated yet
 
 - Backend: implemented in
   [MrtinMlr/pronet-server](https://github.com/MrtinMlr/pronet-server)
   (Rust API: devices, subscriptions, configs, nodes, counter-based usage
   accounting, revocation propagation, audit log), with its integration
-  tests passing — but **not deployed** yet. VPS deployment is pending,
-  the admin panel is planned on the same API, and the VPN nodes are
-  separate infrastructure that is not connected to the backend yet.
+  tests passing — but **not deployed** yet. VPS deployment is pending
+  and the VPN nodes are separate infrastructure that is not connected to
+  the backend yet. Test status is local-only until CI is enabled (see the
+  server README); no CI run has verified these tests yet.
+- Admin panel: built on the same API (dashboard, users/devices, configs,
+  nodes, usage, audit log, settings; Persian/English, light/dark) and
+  live as a preview at https://mrtinmlr.github.io/pronet-server/ — in
+  demo mode with labeled sample data until the backend is deployed, then
+  it talks to the real API.
 - Real leak protection tests, a real kill switch and split tunneling at the
   system level, encrypted config storage, and an iOS version.
 - Payment or paid plans are out of scope. ProNet is free and open source.
