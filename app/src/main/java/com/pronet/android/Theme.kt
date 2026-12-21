@@ -1,0 +1,379 @@
+package com.pronet.android
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.isSpecified
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import com.kyant.backdrop.drawBackdrop
+import com.kyant.backdrop.effects.blur
+import com.kyant.backdrop.effects.lens
+import com.kyant.backdrop.effects.vibrancy
+
+/**
+ * Design tokens extracted from the approved design page (docs/index.html).
+ * Same colors, radii and spacing so the app matches the page Martin signed off.
+ */
+data class Tokens(
+    val dark: Boolean,
+    val label: Color,
+    val label2: Color,
+    val label3: Color,
+    val accent: Color,
+    val green: Color,
+    val amber: Color,
+    val red: Color,
+    val glassSurface: Color,
+    val glassSurfaceSoft: Color,
+    val hairline: Color,
+    val powerFace: Color,
+    val powerHalo: Color,
+    val powerInk: Color,
+    val toggleOff: Color,
+    val toggleOn: Color,
+    val section: Color,
+    val segBg: Color,
+    val lensBg: Color,
+    val tabbarBg: Color,
+    val sheetBg: Color,
+    val fieldBg: Color,
+    val rowActive: Color,
+    val rowSelected: Color,
+    val chipDownBg: Color,
+    val chipDownInk: Color,
+    val chipUpBg: Color,
+    val chipUpInk: Color,
+    val usageTrack: Color,
+)
+
+fun tokens(dark: Boolean): Tokens = if (!dark) Tokens(
+    dark = false,
+    label = Color(0xFF14161C),
+    label2 = Color(0xFF14161C).copy(alpha = 0.58f),
+    label3 = Color(0xFF14161C).copy(alpha = 0.38f),
+    accent = Color(0xFF0A63D8),
+    green = Color(0xFF2F9E44),
+    amber = Color(0xFFE8890C),
+    red = Color(0xFFE03131),
+    glassSurface = Color.White.copy(alpha = 0.42f),
+    glassSurfaceSoft = Color.White.copy(alpha = 0.28f),
+    hairline = Color(0xFF14161C).copy(alpha = 0.09f),
+    powerFace = Color(0xFFC4D8FA).copy(alpha = 0.62f),
+    powerHalo = Color(0xFFCDE0FC).copy(alpha = 0.50f),
+    powerInk = Color(0xFF16294D),
+    toggleOff = Color(0xFF788296).copy(alpha = 0.32f),
+    toggleOn = Color(0xFF3291FF),
+    section = Color(0xFF4A5A78),
+    segBg = Color(0xFF788CB4).copy(alpha = 0.16f),
+    lensBg = Color.White.copy(alpha = 0.88f),
+    tabbarBg = Color.White.copy(alpha = 0.52f),
+    sheetBg = Color(0xFFFCFDFF).copy(alpha = 0.92f),
+    fieldBg = Color(0xFF788CB4).copy(alpha = 0.14f),
+    rowActive = Color.White.copy(alpha = 0.35f),
+    rowSelected = Color(0xFFC4D8FA).copy(alpha = 0.50f),
+    chipDownBg = Color(0xFFAAC4EE).copy(alpha = 0.55f),
+    chipDownInk = Color(0xFF2C4A7C),
+    chipUpBg = Color(0xFFBCE4C8).copy(alpha = 0.60f),
+    chipUpInk = Color(0xFF1E6B3A),
+    usageTrack = Color(0xFF788CB4).copy(alpha = 0.20f),
+) else Tokens(
+    dark = true,
+    label = Color(0xFFF2F5FB),
+    label2 = Color(0xFFE8EEFA).copy(alpha = 0.62f),
+    label3 = Color(0xFFE8EEFA).copy(alpha = 0.40f),
+    accent = Color(0xFF4DA3FF),
+    green = Color(0xFF4CC96F),
+    amber = Color(0xFFF5A83D),
+    red = Color(0xFFFF6B6B),
+    glassSurface = Color(0xFF344262).copy(alpha = 0.46f),
+    glassSurfaceSoft = Color(0xFF344262).copy(alpha = 0.34f),
+    hairline = Color.White.copy(alpha = 0.10f),
+    powerFace = Color(0xFF466EBE).copy(alpha = 0.50f),
+    powerHalo = Color(0xFF3C64B4).copy(alpha = 0.34f),
+    powerInk = Color(0xFFDBE9FF),
+    toggleOff = Color(0xFF96A5C3).copy(alpha = 0.30f),
+    toggleOn = Color(0xFF3291FF),
+    section = Color(0xFF9DB1D4),
+    segBg = Color(0xFF8CA0C8).copy(alpha = 0.16f),
+    lensBg = Color(0xFF698AC6).copy(alpha = 0.55f),
+    tabbarBg = Color(0xFF1E2840).copy(alpha = 0.55f),
+    sheetBg = Color(0xFF1A2236).copy(alpha = 0.95f),
+    fieldBg = Color(0xFF8CA0C8).copy(alpha = 0.16f),
+    rowActive = Color.White.copy(alpha = 0.08f),
+    rowSelected = Color(0xFF5082DC).copy(alpha = 0.34f),
+    chipDownBg = Color(0xFF5082DC).copy(alpha = 0.34f),
+    chipDownInk = Color(0xFFBCD6FF),
+    chipUpBg = Color(0xFF3CAA69).copy(alpha = 0.30f),
+    chipUpInk = Color(0xFFA9E8C0),
+    usageTrack = Color(0xFF96AAD2).copy(alpha = 0.22f),
+)
+
+val LocalTokens = staticCompositionLocalOf<Tokens> { tokens(false) }
+val LocalBackdrop = staticCompositionLocalOf<Backdrop> { error("No backdrop provided") }
+
+/**
+ * Real liquid glass via Kyant0/AndroidLiquidGlass (Apache-2.0):
+ * refraction (lens) + blur + vibrancy over the recorded background layer,
+ * the same material family as the page, rendered natively.
+ */
+@Composable
+fun Modifier.liquidGlass(
+    shape: Shape = RoundedCornerShape(26.dp),
+    surface: Color? = null,
+    lensHeight: Dp = 16.dp,
+    lensAmount: Dp = 32.dp,
+): Modifier {
+    val tk = LocalTokens.current
+    val backdrop = LocalBackdrop.current
+    val surf = surface ?: tk.glassSurface
+    return this
+        .drawBackdrop(
+            backdrop = backdrop,
+            shape = { shape },
+            effects = {
+                vibrancy()
+                blur(7f.dp.toPx())
+                if (size.isSpecified) lens(lensHeight.toPx(), lensAmount.toPx())
+            },
+            onDrawSurface = { drawRect(surf) },
+        )
+        .border(
+            0.5.dp,
+            Brush.verticalGradient(
+                listOf(
+                    Color.White.copy(alpha = if (tk.dark) 0.30f else 0.85f),
+                    Color.White.copy(alpha = if (tk.dark) 0.08f else 0.35f),
+                )
+            ),
+            shape,
+        )
+}
+
+/** Page ground: soft color fields over a near-white / deep blue-black base. */
+@Composable
+fun ProNetBackground(content: @Composable () -> Unit) {
+    val tk = LocalTokens.current
+    val backdrop = rememberLayerBackdrop()
+    Box(Modifier.fillMaxSize()) {
+        Box(
+            Modifier.fillMaxSize().layerBackdrop(backdrop).background(
+                Brush.verticalGradient(
+                    if (tk.dark) listOf(Color(0xFF0A0F1E), Color(0xFF0D1326), Color(0xFF090E1C))
+                    else listOf(Color(0xFFF4F7FD), Color(0xFFFBFCFE), Color(0xFFF6F8FC))
+                )
+            )
+        ) {
+            Blob(Color(0xFFB0CDF8), if (tk.dark) 0.22f else 0.50f, (-90).dp, (-70).dp, 340.dp)
+            Blob(Color(0xFFFAEEC4), if (tk.dark) 0.10f else 0.52f, 240.dp, (-60).dp, 320.dp)
+            Blob(Color(0xFFFAD6DE), if (tk.dark) 0.12f else 0.48f, (-100).dp, 620.dp, 340.dp)
+            Blob(Color(0xFFBED8F8), if (tk.dark) 0.17f else 0.45f, 250.dp, 640.dp, 320.dp)
+        }
+        CompositionLocalProvider(LocalBackdrop provides backdrop) { content() }
+    }
+}
+
+@Composable
+private fun Blob(color: Color, alpha: Float, x: Dp, y: Dp, size: Dp) {
+    Box(
+        Modifier.offset(x = x, y = y).size(size).clip(CircleShape)
+            .background(color.copy(alpha = alpha)).blur(70.dp)
+    )
+}
+
+/** Small stroke icons matching the page's inline SVGs (24 viewBox paths). */
+@Composable
+fun StrokeIcon(
+    paths: List<String>,
+    color: Color,
+    size: Dp = 22.dp,
+    strokeWidth: Float = 2.1f,
+    filled: Boolean = false,
+    modifierFlip: Boolean = false,
+) {
+    Canvas(
+        Modifier.size(size).then(
+            if (modifierFlip) Modifier.graphicsLayer(scaleX = -1f) else Modifier
+        )
+    ) {
+        val s = this.size.minDimension / 24f
+        paths.forEach { d ->
+            val p = parseSvgPath(d, s)
+            if (filled) drawPath(p, color)
+            else drawPath(p, color, style = Stroke(strokeWidth * s, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        }
+    }
+}
+
+/** Minimal SVG path parser: M L H V C A Z, absolute and relative, arcs approximated. */
+fun parseSvgPath(d: String, scale: Float): Path {
+    val path = Path()
+    val tokens = Regex("[MLHVCQAZmlhvcqaz]|-?\\d*\\.?\\d+(?:e-?\\d+)?").findAll(d).map { it.value }.toList()
+    var i = 0
+    var cmd = 'M'
+    var cx = 0f; var cy = 0f; var sx = 0f; var sy = 0f
+    fun num(): Float = if (i < tokens.size && tokens[i][0].let { it.isDigit() || it == '-' || it == '.' }) tokens[i++].toFloat() else 0f
+    fun hasNum(): Boolean = i < tokens.size && tokens[i][0].let { it.isDigit() || it == '-' || it == '.' }
+    while (i < tokens.size) {
+        if (tokens[i][0].isLetter()) { cmd = tokens[i][0]; i++ }
+        when (cmd) {
+            'M', 'm' -> {
+                val rel = cmd == 'm'
+                var first = true
+                while (hasNum()) {
+                    var x = num(); var y = num()
+                    if (rel) { x += cx; y += cy }
+                    if (first) { path.moveTo(x * scale, y * scale); sx = x; sy = y; first = false }
+                    else path.lineTo(x * scale, y * scale)
+                    cx = x; cy = y
+                }
+                cmd = if (rel) 'l' else 'L'
+            }
+            'L', 'l' -> while (hasNum()) {
+                var x = num(); var y = num()
+                if (cmd == 'l') { x += cx; y += cy }
+                path.lineTo(x * scale, y * scale); cx = x; cy = y
+            }
+            'H', 'h' -> while (hasNum()) {
+                var x = num(); if (cmd == 'h') x += cx
+                path.lineTo(x * scale, cy * scale); cx = x
+            }
+            'V', 'v' -> while (hasNum()) {
+                var y = num(); if (cmd == 'v') y += cy
+                path.lineTo(cx * scale, y * scale); cy = y
+            }
+            'C', 'c' -> while (hasNum()) {
+                var x1 = num(); var y1 = num(); var x2 = num(); var y2 = num(); var x = num(); var y = num()
+                if (cmd == 'c') { x1 += cx; y1 += cy; x2 += cx; y2 += cy; x += cx; y += cy }
+                path.cubicTo(x1 * scale, y1 * scale, x2 * scale, y2 * scale, x * scale, y * scale)
+                cx = x; cy = y
+            }
+            'A', 'a' -> while (hasNum()) {
+                val rx = num(); val ry = num(); num(); val large = num(); val sweep = num()
+                var x = num(); var y = num()
+                if (cmd == 'a') { x += cx; y += cy }
+                arcTo(path, cx, cy, x, y, rx, ry, large > 0.5f, sweep > 0.5f, scale)
+                cx = x; cy = y
+            }
+            'Q', 'q' -> while (hasNum()) {
+                var x1 = num(); var y1 = num(); var x = num(); var y = num()
+                if (cmd == 'q') { x1 += cx; y1 += cy; x += cx; y += cy }
+                path.quadraticBezierTo(x1 * scale, y1 * scale, x * scale, y * scale)
+                cx = x; cy = y
+            }
+            'Z', 'z' -> { path.close(); cx = sx; cy = sy }
+            else -> i++
+        }
+    }
+    return path
+}
+
+private fun arcTo(
+    path: Path, x1: Float, y1: Float, x2: Float, y2: Float,
+    rxIn: Float, ryIn: Float, largeArc: Boolean, sweep: Boolean, scale: Float,
+) {
+    var rx = kotlin.math.abs(rxIn); var ry = kotlin.math.abs(ryIn)
+    if (rx == 0f || ry == 0f) { path.lineTo(x2 * scale, y2 * scale); return }
+    val dx = (x1 - x2) / 2; val dy = (y1 - y2) / 2
+    val lambda = dx * dx / (rx * rx) + dy * dy / (ry * ry)
+    if (lambda > 1) { val f = kotlin.math.sqrt(lambda); rx *= f; ry *= f }
+    val sign = if (largeArc != sweep) 1f else -1f
+    val num = rx * rx * ry * ry - rx * rx * dy * dy - ry * ry * dx * dx
+    val den = rx * rx * dy * dy + ry * ry * dx * dx
+    val co = sign * kotlin.math.sqrt(maxOf(0f, num / den))
+    val cxp = co * rx * dy / ry; val cyp = -co * ry * dx / rx
+    val cx = cxp + (x1 + x2) / 2; val cy = cyp + (y1 + y2) / 2
+    fun angle(ux: Float, uy: Float, vx: Float, vy: Float): Float {
+        val dot = (ux * vx + uy * vy) / (kotlin.math.hypot(ux, uy) * kotlin.math.hypot(vx, vy))
+        var a = kotlin.math.acos(dot.coerceIn(-1f, 1f))
+        if (ux * vy - uy * vx < 0) a = -a
+        return a
+    }
+    val ux = (dx - cxp) / rx; val uy = (dy - cyp) / ry
+    val vx = (-dx - cxp) / rx; val vy = (-dy - cyp) / ry
+    val start = angle(1f, 0f, ux, uy)
+    var delta = angle(ux, uy, vx, vy)
+    if (!sweep && delta > 0) delta -= (2 * Math.PI).toFloat()
+    if (sweep && delta < 0) delta += (2 * Math.PI).toFloat()
+    path.arcTo(
+        androidx.compose.ui.geometry.Rect(
+            (cx - rx) * scale, (cy - ry) * scale, (cx + rx) * scale, (cy + ry) * scale
+        ),
+        Math.toDegrees(start.toDouble()).toFloat(),
+        Math.toDegrees(delta.toDouble()).toFloat(),
+        false,
+    )
+}
+
+object Icons {
+    val power = listOf("M12 3.2v7.6", "M6.3 6.1a8.2 8.2 0 1 0 11.4 0")
+    val servers = listOf("M4 6.5h16M4 12h16M4 17.5h16", "M7 6.5h.01M7 12h.01M7 17.5h.01")
+    val home = listOf("M4 11.2 12 4l8 7.2", "M6.5 9.8V20h11V9.8")
+    val settings = listOf(
+        "M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4Z",
+        "M19 12a7 7 0 0 0-.1-1.2l2-1.6-2-3.4-2.4 1a7 7 0 0 0-2-1.2L14 3h-4l-.5 2.6a7 7 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.6 2 3.4 2.4-1a7 7 0 0 0 2 1.2L10 21h4l.5-2.6a7 7 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6c.07-.4.1-.8.1-1.2Z"
+    )
+    val plus = listOf("M12 5v14M5 12h14")
+    val dots = listOf("M12 5h.01M12 12h.01M12 19h.01")
+    val chevR = listOf("m9 5 7 7-7 7")
+    val check = listOf("m5 12.5 4.5 4.5L19 7.5")
+    val globe = listOf(
+        "M12 20.6a8.6 8.6 0 1 0 0-17.2 8.6 8.6 0 0 0 0 17.2Z",
+        "M3.4 12h17.2M12 3.4c2.4 2.3 3.6 5.2 3.6 8.6s-1.2 6.3-3.6 8.6c-2.4-2.3-3.6-5.2-3.6-8.6s1.2-6.3 3.6-8.6Z"
+    )
+    val down = listOf("M12 3.5v11", "m7 10 5 5 5-5", "M4.5 19.5h15")
+    val up = listOf("M12 14.5v-11", "m7 8.5 5-5 5 5", "M4.5 19.5h15")
+    val qr = listOf(
+        "M4 4h6v6H4Z", "M14 4h6v6h-6Z", "M4 14h6v6H4Z",
+        "M14 14h3v3h-3Z", "M20 14v.01M14 20v.01M20 20v.01"
+    )
+    val clip = listOf("M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2", "M9 3h6v4H9Z")
+    val link = listOf("M10 14a4 4 0 0 0 6 0l3-3a4 4 0 1 0-6-6l-1.5 1.5", "M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 1 0 6 6L12.5 17.5")
+    val file = listOf("M7 3h7l4 4v14H7Z", "M14 3v4h4")
+    val bolt = listOf("M13 2 4.5 13.5H11L9.5 22 19 10h-6.5L13 2Z")
+    val shield = listOf("M12 3 5 5.8v5.4c0 4.6 3 7.7 7 9.3 4-1.6 7-4.7 7-9.3V5.8L12 3Z")
+    val shieldCheck = shield + "m9 11.5 2.2 2.2L15.5 9.4"
+    val split = listOf("M4 7h13M4 17h13", "M19 4.8a2.2 2.2 0 1 0 0 4.4 2.2 2.2 0 0 0 0-4.4Z", "M5 14.8a2.2 2.2 0 1 0 0 4.4 2.2 2.2 0 0 0 0-4.4Z")
+    val bars = listOf("M4 18V9M10 18V5M16 18v-7M21 18H3")
+    val refresh = listOf("M20 12a8 8 0 1 1-2.3-5.6", "M20 3v4h-4")
+    val lock = listOf("M5 10.5h14V20H5Z", "M8 10.5V8a4 4 0 0 1 8 0v2.5")
+    val chat = listOf("M21 11.5a8.5 8.5 0 0 1-12.4 7.5L3 21l2-5.6A8.5 8.5 0 1 1 21 11.5Z")
+    val pulse = listOf("M4 13h4l2.5-6 4 11L17 13h3")
+    val exportIcon = listOf("M12 15V4M12 4 8 8M12 4l4 4", "M5 13v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5")
+    val importIcon = listOf("M12 4v11M12 15l-4-4M12 15l4-4", "M5 17v2a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2")
+    val trash = listOf("M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13")
+    val edit = listOf("M4 20h4L19.5 8.5a2.1 2.1 0 0 0-3-3L5 17Z", "m13.5 6.5 3 3")
+    val copy = listOf("M9 9h11v11H9Z", "M5 15V4h11")
+    val star = listOf("m12 3.5 2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8L3.5 9.7l5.9-.9Z")
+    val sort = listOf("M7 4v13M7 17l-3.5-3.5M7 17l3.5-3.5", "M17 20V7M17 7l-3.5 3.5M17 7l3.5 3.5")
+    val gauge = listOf("M4 14a8 8 0 1 1 16 0", "M12 14l4-4", "M4 18h16")
+    val listIcon = listOf("M6 4h12M6 9h12M6 14h8M6 19h6")
+    val haptic = listOf("M9 5v14M15 5v14M5.5 8.5v7M18.5 8.5v7")
+    val proto = listOf("M12 3v3M12 18v3M3 12h3M18 12h3", "M12 15.4a3.4 3.4 0 1 0 0-6.8 3.4 3.4 0 0 0 0 6.8Z")
+    val info = listOf("M12 20.6a8.6 8.6 0 1 0 0-17.2 8.6 8.6 0 0 0 0 17.2Z", "M12 11v5M12 7.8h.01")
+    val share = listOf("M12 15V4M12 4 8 8M12 4l4 4", "M5 13v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5")
+}

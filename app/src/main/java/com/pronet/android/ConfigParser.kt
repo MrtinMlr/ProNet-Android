@@ -16,6 +16,7 @@ object ConfigParser {
         link.startsWith("vmess://") -> "VMess"
         link.startsWith("trojan://") -> "Trojan"
         link.startsWith("ss://") -> "Shadowsocks"
+        link.startsWith("wireguard://") -> "WireGuard"
         else -> "Unknown"
     }
 
@@ -39,6 +40,7 @@ object ConfigParser {
             link.startsWith("trojan://") -> vlessLike(link, "trojan")
             link.startsWith("vmess://") -> vmess(link)
             link.startsWith("ss://") -> shadowsocks(link)
+            link.startsWith("wireguard://") -> wireguard(link)
             else -> null
         }
     }.getOrNull()
@@ -182,6 +184,49 @@ object ConfigParser {
         }
     }
 
+    /** Server host of a share link, for display. Empty when unknown. */
+    fun hostOf(link: String): String = runCatching {
+        when {
+            link.startsWith("vmess://") ->
+                JSONObject(String(Base64.decode(link.removePrefix("vmess://"), Base64.DEFAULT)))
+                    .optString("add")
+            link.startsWith("ss://") && !link.substringAfter("ss://").contains('@') -> ""
+            else -> {
+                val body = link.substringAfter("://").substringBefore('#').substringBefore('?')
+                val hostPort = body.substringAfterLast('@')
+                hostPort.substringBeforeLast(':').trim('[', ']')
+            }
+        }
+    }.getOrDefault("")
+
+    private fun wireguard(link: String): JSONObject {
+        val body = link.substringAfter("://").substringBefore('#')
+        val secret = URLDecoder.decode(body.substringBefore('@'), "UTF-8")
+        val hostPort = body.substringAfter('@').substringBefore('?')
+        val host = hostPort.substringBeforeLast(':').trim('[', ']')
+        val port = hostPort.substringAfterLast(':').toInt()
+        val p = queryParams(body.substringAfter('?', ""))
+        val peer = JSONObject().apply {
+            put("publicKey", p["publickey"] ?: p["publicKey"] ?: "")
+            p["presharedkey"]?.let { put("preSharedKey", it) }
+            put("endpoint", if (host.contains(':')) "[$host]:$port" else "$host:$port")
+            put("allowedIPs", JSONArray(listOf("0.0.0.0/0", "::/0")))
+            put("keepAlive", 25)
+        }
+        return JSONObject().apply {
+            put("tag", "proxy"); put("protocol", "wireguard")
+            put("settings", JSONObject().apply {
+                put("secretKey", secret)
+                put("address", JSONArray((p["address"] ?: "172.16.0.2/32").split(',').map { it.trim() }))
+                put("peers", JSONArray().put(peer))
+                p["mtu"]?.toIntOrNull()?.let { put("mtu", it) }
+                p["reserved"]?.let { r ->
+                    put("reserved", JSONArray(r.split(',').mapNotNull { it.trim().toIntOrNull() }))
+                }
+            })
+        }
+    }
+
     /** Decodes a subscription body (base64 or plain lines) into share links. */
     fun parseSubscription(body: String): List<String> {
         val text = runCatching {
@@ -190,13 +235,32 @@ object ConfigParser {
         }.getOrDefault(body)
         return text.lines().map { it.trim() }
             .filter { it.startsWith("vless://") || it.startsWith("vmess://") ||
-                it.startsWith("trojan://") || it.startsWith("ss://") }
+                it.startsWith("trojan://") || it.startsWith("ss://") ||
+                it.startsWith("wireguard://") }
     }
 }
 
 /** Builds the full Xray JSON config: TUN inbound -> selected outbound, DNS through tunnel. */
 object XrayConfig {
-    fun build(outbound: JSONObject, dnsServer: String, ipv6: Boolean): String {
+    fun build(
+        outbound: JSONObject,
+        dnsServer: String,
+        ipv6: Boolean,
+        sniffing: Boolean = true,
+        mux: Boolean = false,
+        fragment: Boolean = false,
+        bypassLan: Boolean = false,
+    ): String {
+        if (mux && outbound.optString("protocol") != "wireguard") {
+            outbound.put("mux", JSONObject().put("enabled", true).put("concurrency", 8))
+        }
+        if (fragment && outbound.optString("protocol") != "wireguard") {
+            val stream = outbound.optJSONObject("streamSettings") ?: JSONObject()
+            val sockopt = stream.optJSONObject("sockopt") ?: JSONObject()
+            sockopt.put("dialerProxy", "fragment")
+            stream.put("sockopt", sockopt)
+            outbound.put("streamSettings", stream)
+        }
         val dns = dnsServer.ifBlank { "1.1.1.1" }
         val config = JSONObject().apply {
             put("log", JSONObject().put("loglevel", "warning"))
@@ -213,7 +277,7 @@ object XrayConfig {
                         put("mtu", 1500)
                     })
                     put("sniffing", JSONObject().apply {
-                        put("enabled", true)
+                        put("enabled", sniffing)
                         put("destOverride", JSONArray(listOf("http", "tls", "quic")))
                     })
                 })
@@ -228,6 +292,14 @@ object XrayConfig {
             put("outbounds", JSONArray().apply {
                 put(outbound)
                 put(JSONObject().apply { put("tag", "direct"); put("protocol", "freedom") })
+                if (fragment) put(JSONObject().apply {
+                    put("tag", "fragment"); put("protocol", "freedom")
+                    put("settings", JSONObject().put("fragment", JSONObject().apply {
+                        put("packets", "tlshello"); put("length", "100-200"); put("interval", "10-20")
+                    }))
+                    put("streamSettings", JSONObject().put("sockopt",
+                        JSONObject().put("tcpNoDelay", true)))
+                })
                 put(JSONObject().apply { put("tag", "block"); put("protocol", "blackhole") })
                 put(JSONObject().apply { put("tag", "dns-out"); put("protocol", "dns") })
             })
@@ -244,7 +316,7 @@ object XrayConfig {
                             "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
                             "127.0.0.0/8", "169.254.0.0/16", "::1/128", "fc00::/7", "fe80::/10",
                         )))
-                        put("outboundTag", "direct")
+                        put("outboundTag", if (bypassLan) "direct" else "proxy")
                     })
                 })
             })

@@ -21,52 +21,80 @@ import libv2ray.CoreCallbackHandler
 import libv2ray.CoreController
 import libv2ray.Libv2ray
 
-enum class ConnState { DISCONNECTED, CONNECTING, CONNECTED, ERROR }
+enum class ConnState { DISCONNECTED, CONNECTING, CONNECTED, DISCONNECTING, ERROR }
 
 object VpnState {
     val state = MutableStateFlow(ConnState.DISCONNECTED)
     val activeConfigName = MutableStateFlow<String?>(null)
+    val activeConfigId = MutableStateFlow<String?>(null)
     val errorMessage = MutableStateFlow<String?>(null)
+    val connectedSince = MutableStateFlow(0L)
+    val sessionRx = MutableStateFlow(0L)
+    val sessionTx = MutableStateFlow(0L)
+    val speedDown = MutableStateFlow(0L) // bytes/sec, real from TrafficStats
+    val speedUp = MutableStateFlow(0L)
 }
 
 class ProNetVpnService : VpnService() {
 
     private var tunFd: ParcelFileDescriptor? = null
     private var controller: CoreController? = null
-    private var usageJob: Job? = null
+    private var statsJob: Job? = null
     private val scope = CoroutineScope(Dispatchers.IO)
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_STOP -> stopTunnel()
+            ACTION_STOP -> {
+                VpnState.state.value = ConnState.DISCONNECTING
+                stopTunnel()
+            }
             else -> {
                 val configJson = intent?.getStringExtra(EXTRA_CONFIG) ?: return START_NOT_STICKY
                 val name = intent.getStringExtra(EXTRA_NAME) ?: "ProNet"
+                val id = intent.getStringExtra(EXTRA_ID)
                 startForeground(NOTIF_ID, buildNotification(name))
-                scope.launch { startTunnel(configJson, name) }
+                scope.launch { startTunnel(configJson, name, id) }
             }
         }
         return START_STICKY
     }
 
-    private fun startTunnel(configJson: String, name: String) {
+    private fun startTunnel(configJson: String, name: String, id: String?) {
         VpnState.state.value = ConnState.CONNECTING
         VpnState.errorMessage.value = null
         try {
+            runCatching { controller?.stopLoop() }
+            runCatching { tunFd?.close() }
             val settings = Store.loadSettings(this)
             val builder = Builder()
                 .setSession("ProNet")
                 .setMtu(1500)
-                .addAddress("172.19.0.1", 30)
-                .addRoute("0.0.0.0", 0)
                 .addDnsServer(settings.customDns.ifBlank { "1.1.1.1" })
-            if (settings.ipv6) {
-                builder.addAddress("fdfe:dcba:9876::1", 126)
-                builder.addRoute("::", 0)
+            when (settings.ipVersion) {
+                "ipv6" -> {
+                    builder.addAddress("fdfe:dcba:9876::1", 126)
+                    builder.addRoute("::", 0)
+                }
+                "ipv4" -> {
+                    builder.addAddress("172.19.0.1", 30)
+                    builder.addRoute("0.0.0.0", 0)
+                }
+                else -> { // dual stack: IPv6 endpoints work on IPv6-only networks
+                    builder.addAddress("172.19.0.1", 30)
+                    builder.addRoute("0.0.0.0", 0)
+                    builder.addAddress("fdfe:dcba:9876::1", 126)
+                    builder.addRoute("::", 0)
+                }
             }
-            // Keep ProNet's own traffic (the Xray outbound) outside the tunnel,
-            // otherwise the core would route its uplink back into itself.
-            runCatching { builder.addDisallowedApplication(packageName) }
+            if (settings.splitTunneling && settings.splitApps.isNotEmpty()) {
+                // Only chosen apps enter the tunnel; ProNet itself stays out.
+                settings.splitApps.filter { it != packageName }.forEach { pkg ->
+                    runCatching { builder.addAllowedApplication(pkg) }
+                }
+            } else {
+                // Keep ProNet's own traffic (the Xray outbound) outside the tunnel.
+                runCatching { builder.addDisallowedApplication(packageName) }
+            }
             val fd = builder.establish()
                 ?: throw IllegalStateException("VPN permission was not granted")
             tunFd = fd
@@ -82,8 +110,14 @@ class ProNetVpnService : VpnService() {
             if (!ctrl.isRunning) throw IllegalStateException("Core did not start")
 
             VpnState.activeConfigName.value = name
+            VpnState.activeConfigId.value = id
+            VpnState.connectedSince.value = System.currentTimeMillis()
+            VpnState.sessionRx.value = 0
+            VpnState.sessionTx.value = 0
             VpnState.state.value = ConnState.CONNECTED
-            startUsageCounting()
+            Store.setLastConnectedAt(this, System.currentTimeMillis())
+            Store.addSession(this, name, System.currentTimeMillis())
+            startStats()
         } catch (e: Exception) {
             VpnState.errorMessage.value = e.message ?: "Connection failed"
             VpnState.state.value = ConnState.ERROR
@@ -91,31 +125,48 @@ class ProNetVpnService : VpnService() {
         }
     }
 
-    /** Local daily usage counting (free-limit display). Server-side accounting comes later. */
-    private fun startUsageCounting() {
-        usageJob?.cancel()
-        usageJob = scope.launch {
+    /** Real per-second speed + session/today usage from this app's UID counters. */
+    private fun startStats() {
+        statsJob?.cancel()
+        statsJob = scope.launch {
             var lastRx = TrafficStats.getUidRxBytes(Process.myUid())
             var lastTx = TrafficStats.getUidTxBytes(Process.myUid())
+            var tick = 0
             while (true) {
-                delay(5_000)
+                delay(1_000)
                 val rx = TrafficStats.getUidRxBytes(Process.myUid())
                 val tx = TrafficStats.getUidTxBytes(Process.myUid())
                 if (rx >= 0 && tx >= 0 && lastRx >= 0 && lastTx >= 0) {
-                    Store.addUsageBytes(this@ProNetVpnService, (rx - lastRx) + (tx - lastTx))
+                    val dRx = (rx - lastRx).coerceAtLeast(0)
+                    val dTx = (tx - lastTx).coerceAtLeast(0)
+                    VpnState.speedDown.value = dRx
+                    VpnState.speedUp.value = dTx
+                    VpnState.sessionRx.value += dRx
+                    VpnState.sessionTx.value += dTx
+                    pendingUsage += dRx + dTx
+                    if (++tick % 5 == 0) {
+                        Store.addUsageBytes(this@ProNetVpnService, pendingUsage); pendingUsage = 0
+                    }
                 }
                 lastRx = rx; lastTx = tx
             }
         }
     }
 
+    private var pendingUsage = 0L
+
     private fun stopTunnel(keepError: Boolean = false) {
-        usageJob?.cancel()
+        statsJob?.cancel()
+        if (pendingUsage > 0) { Store.addUsageBytes(this, pendingUsage); pendingUsage = 0 }
         runCatching { controller?.stopLoop() }
         controller = null
         runCatching { tunFd?.close() }
         tunFd = null
         VpnState.activeConfigName.value = null
+        VpnState.activeConfigId.value = null
+        VpnState.connectedSince.value = 0
+        VpnState.speedDown.value = 0
+        VpnState.speedUp.value = 0
         if (!keepError) VpnState.state.value = ConnState.DISCONNECTED
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -144,11 +195,17 @@ class ProNetVpnService : VpnService() {
             this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+        val stopIntent = PendingIntent.getService(
+            this, 1,
+            Intent(this, ProNetVpnService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
         return NotificationCompat.Builder(this, channelId)
-            .setContentTitle("ProNet وصل است")
+            .setContentTitle("ProNet")
             .setContentText(name)
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
             .setContentIntent(openIntent)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Disconnect", stopIntent)
             .setOngoing(true)
             .build()
     }
@@ -158,6 +215,7 @@ class ProNetVpnService : VpnService() {
         const val ACTION_STOP = "com.pronet.android.STOP"
         const val EXTRA_CONFIG = "config"
         const val EXTRA_NAME = "name"
+        const val EXTRA_ID = "id"
         private const val NOTIF_ID = 1001
     }
 }

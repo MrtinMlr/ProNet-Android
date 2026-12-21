@@ -2,6 +2,7 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
+    id("app.cash.paparazzi")
 }
 
 android {
@@ -48,7 +49,17 @@ dependencies {
     // Real liquid glass (refraction + blur) for Compose, Apache-2.0.
     // https://github.com/Kyant0/AndroidLiquidGlass
     implementation("io.github.kyant0:backdrop:1.0.6")
+    implementation("io.github.kyant0:shapes:1.2.0")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.4")
     // Xray-core Android wrapper (LGPL-3.0), pinned release v26.11.9.
     // Fetched by scripts/fetch-core.sh; not committed to the repository.
     implementation(files("libs/libv2ray.aar"))
+    // Real camera QR scanning + QR generation.
+    val cameraX = "1.4.1"
+    implementation("androidx.camera:camera-core:$cameraX")
+    implementation("androidx.camera:camera-camera2:$cameraX")
+    implementation("androidx.camera:camera-lifecycle:$cameraX")
+    implementation("androidx.camera:camera-view:$cameraX")
+    implementation("com.google.zxing:core:3.5.3")
+    testImplementation("junit:junit:4.13.2")
 }

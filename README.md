@@ -17,27 +17,42 @@ Version stays **1.0.0** while the product is in testing.
 ProNet currently has two separate pieces. They are not the same thing, and
 this README keeps them apart on purpose.
 
-### 1. Android MVP (real tunnel, early)
+### 1. Android app (real tunnel, own configs)
 
-- One-tap connect/disconnect with a real Android `VpnService` tunnel.
-- Xray-core (via AndroidLibXrayLite) with its native TUN inbound.
-- Share-link configs: VLESS (including REALITY), VMess, Trojan, Shadowsocks.
-- Subscription import (URL or clipboard) with base64 decoding.
-- Latency test for all configs and automatic fastest selection.
-- Daily usage counter with a 1 GB/day free-limit display, counted locally.
-- Tools: public IP check, download speed test, ping.
-- Persian RTL interface, light/dark themes, liquid-glass material
-  (refraction + blur) on the tab bar, cards, connect button and sheets.
+The Kotlin/Jetpack Compose app now matches the design page: Home, Servers
+and Settings in Persian (RTL) and English, light/dark/system themes, real
+liquid glass (Kyant0/AndroidLiquidGlass refraction, blur and vibrancy),
+hold-drag tab lens and switches.
 
-Honest limits of the Android MVP:
+- One-tap connect/disconnect with a real Android `VpnService` tunnel and
+  Xray-core (via AndroidLibXrayLite). Dual-stack TUN (IPv4 + IPv6), so
+  configs reached over IPv6 still carry IPv4 traffic.
+- Import your own configs every way: camera QR scan, clipboard,
+  subscription URL (groups, auto-update), file, and manual links.
+  VLESS (including REALITY), VMess, Trojan, Shadowsocks and WireGuard.
+- Per-config edit, rename, favorite, share/export (link and QR), groups,
+  latency test one/all, sort by ping, smart fastest selection and
+  failover to the next config when a connection drops.
+- Real connection state, duration, session usage and live speed from the
+  tunnel; daily usage counter with a 1 GB/day local free-limit display.
+- Tools: exit-IP check, DNS/IPv6 leak check, speed test, ping test and
+  connection log.
+- Settings that actually apply: custom DNS, IP version, sniffing, mux,
+  fragment, routing mode, per-app split tunneling, auto-connect, and a
+  kill-switch shortcut to the Android system setting (Android owns it).
+- Backup/restore of configs, subscriptions and settings as a file.
+- Feature set follows the v2rayNG reference (GPL-3.0, like this repo),
+  reimplemented on ProNet's own shell with a simpler one-button flow.
 
-- Sample configs shown on first run are placeholders and cannot connect;
-  import a real subscription or config link first.
+Honest limits of the Android app:
+
+- No built-in servers yet: import your own configs or subscription first.
+  The backend exists in the separate pronet-server repo but is not
+  deployed or wired to the app yet.
 - The 1 GB/day limit is counted locally on the device and can be bypassed
-  by reinstalling. Per-user enforcement needs the backend's server-side
-  accounting, which exists but is not deployed or wired to the app yet.
-- Real DNS/IPv6 leak tests, camera QR import and settings backup are not
-  implemented in the Android MVP yet.
+  by reinstalling. Per-user enforcement needs server-side accounting.
+- Tor, Psiphon, Masque and Warp in Warp appear in the protocol list as
+  "coming soon" and are not implemented; Auto and WireGuard are real.
 - There is no activation or payment system. ProNet is free and open source.
 
 ### 2. Web design preview (interface prototype)
