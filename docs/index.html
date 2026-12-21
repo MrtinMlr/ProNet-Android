@@ -64,7 +64,7 @@
   --import-ink:#16294d;
   --chip-down-bg:rgba(170,196,238,.55); --chip-down-ink:#2c4a7c;
   --chip-up-bg:rgba(188,228,200,.6); --chip-up-ink:#1e6b3a;
-  --usage-track:rgba(120,140,180,.2);
+  --usage-track:rgba(120,140,180,.2); --sticky-bg:rgba(244,247,253,.94);
   --spring:cubic-bezier(.32,1.35,.45,1);
   --ease:cubic-bezier(.32,.72,.24,1);
   color-scheme:light;
@@ -94,7 +94,7 @@ html[data-theme="dark"]{
   --import-ink:#dbe9ff;
   --chip-down-bg:rgba(80,130,220,.34); --chip-down-ink:#bcd6ff;
   --chip-up-bg:rgba(60,170,105,.3); --chip-up-ink:#a9e8c0;
-  --usage-track:rgba(150,170,210,.22);
+  --usage-track:rgba(150,170,210,.22); --sticky-bg:rgba(10,15,30,.94);
   color-scheme:dark;
 }
 *{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -680,12 +680,35 @@ html[data-theme="dark"] .srow .ping.dead{color:#ff7aa8}
 #screen-home .power-wrap{flex:none;margin:0;padding:8px 0 14px}
 #screen-home .server-card,#screen-home .speeds,#screen-home .usage{flex:none}
 @media (max-height:760px){#screen-home .status{min-height:40px}#screen-home .power-wrap{padding:4px 0 10px}}
+
+/* ===== v8: Martin fixes ===== */
+/* Header sits directly on the page ground: no glass panel behind it. */
+.app-header{background:none;box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none;border-radius:0;padding-inline:2px}
+.app-header::after{display:none}
+/* Status back down just above the connect button, centered in that space;
+   the free space goes above the status instead of around it. */
+#screen-home .status{flex:none;min-height:0;margin-top:auto;display:block;text-align:center}
+#screen-home .power-wrap{flex:none;margin:0;padding:12px 0 14px}
+@media (max-height:760px){#screen-home .power-wrap{padding:8px 0 10px}}
+/* Speed chips must not inherit the group-chip pill styles. */
+.speed .chip{padding:0;gap:0;font-size:inherit;white-space:normal}
+.speed .chip svg{display:block;flex:none}
+/* Servers toolbar (+ and three-dots) sticks under the header while scrolling. */
+.servers-head{position:sticky;top:-6px;z-index:5;padding:10px 8px 10px;margin:2px -4px 0;
+  background:var(--sticky-bg);
+  -webkit-backdrop-filter:blur(14px) saturate(170%);backdrop-filter:blur(14px) saturate(170%);
+  border-radius:0 0 22px 22px}
+.chips{background:none;box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none}
+.chip{background:var(--field-bg);box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none}
+.chip::after{display:none}
+.qr-art{width:190px;height:190px;margin:4px auto 6px;border-radius:22px;background:#fff;padding:14px;display:grid;grid-template-columns:repeat(21,1fr);grid-template-rows:repeat(21,1fr)}
+.qr-art i{background:transparent}.qr-art i.on{background:#14161c;border-radius:1px}
 </style>
 </head>
 <body data-state="disconnected" data-tab="home">
 <main class="phone">
 
-  <header class="app-header glass">
+  <header class="app-header">
     <span class="logo" aria-hidden="true">
       <svg width="27" height="27" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
         <path d="M7 20V5.2C7 4.5 7.5 4 8.2 4h4.1a4.6 4.6 0 0 1 0 9.2H7"/>
@@ -753,12 +776,12 @@ html[data-theme="dark"] .srow .ping.dead{color:#ff7aa8}
 
     <div class="speeds">
       <div class="speed glass">
-        <div class="chip down"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v13"/><path d="m6 12 6 6 6-6"/></svg></div>
+        <div class="chip down"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5v11"/><path d="m7 10 5 5 5-5"/><path d="M4.5 19.5h15"/></svg></div>
         <div class="value num"><span id="dl">0</span> <span class="unit">MB/s</span></div>
         <div class="cap" data-i18n="download">Download</div>
       </div>
       <div class="speed glass">
-        <div class="chip up"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V7"/><path d="m6 12 6-6 6 6"/></svg></div>
+        <div class="chip up"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 14.5v-11"/><path d="m7 8.5 5-5 5 5"/><path d="M4.5 19.5h15"/></svg></div>
         <div class="value num"><span id="ul">0</span> <span class="unit">MB/s</span></div>
         <div class="cap" data-i18n="upload">Upload</div>
       </div>
@@ -773,7 +796,6 @@ html[data-theme="dark"] .srow .ping.dead{color:#ff7aa8}
   <!-- Settings -->
   <section class="screen" id="screen-settings" data-i18n-aria="settings" aria-label="Settings">
     <h1 class="page-title" data-i18n="settings">Settings</h1>
-    <p class="page-sub" data-i18n="settingsSub">Simple on the surface, professional underneath.</p>
 
     <p class="section-label" data-i18n="general">General</p>
     <div class="sgroup glass">
@@ -844,7 +866,6 @@ html[data-theme="dark"] .srow .ping.dead{color:#ff7aa8}
       </div>
     </div>
 
-    <p class="about" id="about"></p>
   </section>
 
   </div>
@@ -941,7 +962,7 @@ en:{servers:"Servers",home:"Home",settings:"Settings",mainNav:"Main",
  delAllTitle:"Delete all my configs?",
  delAllText:"Your configs and subscription groups will be removed from this device. ProNet servers stay.",
  delete:"Delete",deletedAll:"All your configs deleted",
- rename:"Rename",copyLink:"Copy link",copied:"Link copied",
+ rename:"Rename",copyLink:"Copy link",copied:"Link copied",qrCode:"QR code",exportOne:"Export to clipboard",exportFull:"Export full config to clipboard",edit:"Edit",viewCfg:"View",testPing:"Test ping",pingDone:p=>"Ping: "+p+" ms (sample)",fullCopied:"Full config copied",editText:"Edit the name and link. It stays on this device.",viewText:"Built-in ProNet server. View only.",qrViewText:"Preview QR for this config. Real QR generation arrives with the app.",delOneTitle:"Delete this config?",delOneText:"It will be removed from this device.",edited:"Config saved",
  noLinkSample:"Sample config: there is no real link to copy.",
  renamed:"Renamed",deletedOne:"Config deleted",
  emptyMine:"No configs yet. Tap + to add your first one.",
@@ -967,7 +988,7 @@ en:{servers:"Servers",home:"Home",settings:"Settings",mainNav:"Main",
  everyH:h=>"Every "+h+" h",
  appearance:"Appearance",theme:"Theme",themeSub:"System follows your phone",
  system:"System",light:"Light",dark:"Dark",cancel:"Cancel",save:"Save",
- about:"ProNet · Design preview, version 7<br>This page is a visual prototype. Servers, numbers and protocol options shown are samples for the design. Tab lens and switch interactions follow the iOS liquid-glass behavior shown in Kyant0/AndroidLiquidGlass (Apache-2.0), recreated natively for the web."},
+ about:"ProNet · Design preview, version 8<br>This page is a visual prototype. Servers, numbers and protocol options shown are samples for the design. Tab lens and switch interactions follow the iOS liquid-glass behavior shown in Kyant0/AndroidLiquidGlass (Apache-2.0), recreated natively for the web."},
 fa:{servers:"سرورها",home:"خانه",settings:"تنظیمات",mainNav:"ناوبری اصلی",
  telegram:"تلگرام",github:"گیت‌هاب",chooseServer:"انتخاب سرور",
  serversSub:"سرورهای نمونه ProNet و کانفیگ‌های خودت.",
@@ -1004,7 +1025,7 @@ fa:{servers:"سرورها",home:"خانه",settings:"تنظیمات",mainNav:"ن
  delAllTitle:"همه کانفیگ‌های من حذف شود؟",
  delAllText:"کانفیگ‌ها و گروه‌های اشتراکت از این دستگاه حذف می‌شوند. سرورهای ProNet می‌مانند.",
  delete:"حذف",deletedAll:"همه کانفیگ‌هایت حذف شد",
- rename:"تغییر نام",copyLink:"کپی لینک",copied:"لینک کپی شد",
+ rename:"تغییر نام",copyLink:"کپی لینک",copied:"لینک کپی شد",qrCode:"کد QR",exportOne:"خروجی در کلیپ‌بورد",exportFull:"خروجی کانفیگ کامل در کلیپ‌بورد",edit:"ویرایش",viewCfg:"مشاهده",testPing:"تست پینگ",pingDone:p=>"پینگ: "+faNum(p)+" میلی‌ثانیه (نمونه)",fullCopied:"کانفیگ کامل کپی شد",editText:"نام و لینک را ویرایش کن. روی همین دستگاه می‌ماند.",viewText:"سرور داخلی ProNet است؛ فقط مشاهده.",qrViewText:"QR پیش‌نمایش این کانفیگ است؛ ساخت QR واقعی همراه برنامه می‌آید.",delOneTitle:"این کانفیگ حذف شود؟",delOneText:"از این دستگاه حذف می‌شود.",edited:"کانفیگ ذخیره شد",
  noLinkSample:"کانفیگ نمونه است؛ لینک واقعی برای کپی نیست.",
  renamed:"نام عوض شد",deletedOne:"کانفیگ حذف شد",
  emptyMine:"هنوز کانفیگی نیست. با + اولی را اضافه کن.",
@@ -1030,7 +1051,7 @@ fa:{servers:"سرورها",home:"خانه",settings:"تنظیمات",mainNav:"ن
  everyH:h=>"هر "+faNum(h)+" ساعت",
  appearance:"ظاهر",theme:"تم",themeSub:"سیستم از گوشی پیروی می‌کند",
  system:"سیستم",light:"روشن",dark:"تیره",cancel:"لغو",save:"ذخیره",
- about:"ProNet · پیش‌نمایش طراحی، نسخه ۷<br>این صفحه یک نمونه تصویری است. سرورها، عددها و گزینه‌های پروتکل نمونه‌اند. رفتار لنز تب‌ها و سوییچ‌ها از لیکویید گلس iOS در Kyant0/AndroidLiquidGlass (Apache-2.0) الهام گرفته و برای وب بازسازی شده است."}
+ about:"ProNet · پیش‌نمایش طراحی، نسخه ۸<br>این صفحه یک نمونه تصویری است. سرورها، عددها و گزینه‌های پروتکل نمونه‌اند. رفتار لنز تب‌ها و سوییچ‌ها از لیکویید گلس iOS در Kyant0/AndroidLiquidGlass (Apache-2.0) الهام گرفته و برای وب بازسازی شده است."}
 };
 function faNum(n){return String(n).replace(/\d/g,d=>"۰۱۲۳۴۵۶۷۸۹"[d]);}
 let lang = document.documentElement.dataset.lang || "fa";
@@ -1316,7 +1337,7 @@ function renderChips(){
   ].concat(subGroups.map(g => ({id:g.id, label:g.name})));
   if (!chips.some(c => c.id === activeFilter)) activeFilter = "all";
   $("chips").innerHTML = chips.map(c =>
-    '<button class="chip glass' + (c.id === activeFilter ? " on" : "") +
+    '<button class="chip' + (c.id === activeFilter ? " on" : "") +
     '" role="tab" aria-selected="' + (c.id === activeFilter) + '" data-filter="' + esc(c.id) + '">' +
     esc(c.label) + '<span class="cnt num">' +
     (lang === "fa" ? faNum(countFor(c.id)) : countFor(c.id)) + '</span></button>').join("");
@@ -1337,8 +1358,7 @@ function rowHTML(item){
     + '<span class="ping num ' + pingClass(item.ping) + '">' +
       (testingAll ? "···" : pingText(item.ping)) + '</span>'
     + '<span class="check"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 12.5 5 5 10-11"/></svg></span>';
-  if (item.source !== "pronet")
-    h += '<button class="row-menu" data-menu="' + esc(item.id) + '" aria-label="' + esc(t("configActions")) +
+  h += '<button class="row-menu" data-menu="' + esc(item.id) + '" aria-label="' + esc(t("configActions")) +
       '"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="12" cy="19" r="1.9"/></svg></button>';
   return h + '</div>';
 }
@@ -1725,6 +1745,7 @@ function openCfgDialog(opts){
     input.placeholder = f.placeholder || "";
     input.value = f.value || "";
     input.autocomplete = "off"; input.spellcheck = false;
+    if (f.readonly) input.readOnly = true;
     wrap.appendChild(input);
     box.appendChild(wrap);
   });
@@ -2049,39 +2070,100 @@ $("srv-more").addEventListener("click", () =>
     }
   }));
 
-/* ---- per-row menu (user configs only) ---- */
+/* ---- per-row menu: every config, built-ins view-only, never deletable ---- */
+function qrArtHTML(seedText){
+  let h = 2166136261;
+  const seed = String(seedText || "pronet");
+  let cells = "";
+  for (let y = 0; y < 21; y++) for (let x = 0; x < 21; x++){
+    h ^= seed.charCodeAt((x * 21 + y) % seed.length) + x * 31 + y * 17;
+    h = Math.imul(h, 16777619);
+    const corner = (x < 7 && y < 7) || (x > 13 && y < 7) || (x < 7 && y > 13);
+    let on;
+    if (corner){
+      const cx = x > 13 ? x - 14 : x, cy = y > 13 ? y - 14 : y;
+      on = cx === 0 || cx === 6 || cy === 0 || cy === 6 || (cx >= 2 && cx <= 4 && cy >= 2 && cy <= 4);
+    } else on = ((h >>> 13) & 1) === 1;
+    cells += '<i class="' + (on ? "on" : "") + '"></i>';
+  }
+  return '<div class="qr-art" aria-hidden="true">' + cells + '</div>';
+}
 function openRowMenu(id){
-  const item = userConfigs.find(c => c.id === id);
+  const item = allItems().find(c => c.id === id);
   if (!item) return;
-  openSelect(serverName(item), [
-    {value:"rename", label:t("rename"), icon:IC.rename},
+  const builtin = item.source === "pronet";
+  const opts = [
+    {value:"qr", label:t("qrCode"), icon:IC.qr},
+    {value:"export", label:t("exportOne"), icon:IC.export},
+    {value:"exportFull", label:t("exportFull"), icon:IC.clip},
+    {value:"edit", label:builtin ? t("viewCfg") : t("edit"), icon:IC.rename},
     {value:"copy", label:t("copyLink"), icon:IC.copy},
-    {value:"delete", label:t("delete"), icon:IC.trash, danger:true}
-  ], null, async v => {
-    if (v === "rename"){
-      openCfgDialog({
-        title:t("rename"), text:"",
-        fields:[{id:"name", label:t("nameLabel"), value:item.name,
-          rtl:lang === "fa"}],
-        confirmLabel:t("save"), focus:"name",
-        onConfirm:vals => {
-          const name = (vals.name || "").trim();
-          if (!name) return t("invalidLink");
-          item.name = name; item.nameFa = name;
-          item.code = flagCodeFromName(name) || item.code;
-          saveConfigs(); renderServers(); renderHome();
-          toast(t("renamed"));
-          return null;
-        }
-      });
-    } else if (v === "copy"){
+    {value:"ping", label:t("testPing"), icon:IC.test}
+  ];
+  if (!builtin) opts.push({value:"delete", label:t("delete"), icon:IC.trash, danger:true});
+  openSelect(serverName(item), opts, null, async v => {
+    if (v === "qr"){
+      openCfgDialog({title:t("qrCode"), text:t("qrViewText"),
+        extraHTML:qrArtHTML(item.link || item.id + item.name),
+        confirmLabel:t("copyLink"),
+        onConfirm:() => { if (item.link) copyText(item.link).then(ok => toast(ok ? t("copied") : t("copyFailed"))); else toast(t("noLinkSample")); return null; }});
+    } else if (v === "export" || v === "copy"){
       if (!item.link){ toast(t("noLinkSample")); return; }
       toast(await copyText(item.link) ? t("copied") : t("copyFailed"));
-    } else if (v === "delete"){
-      userConfigs = userConfigs.filter(c => c.id !== id);
-      if (selectedId === id) selectedId = "b-DE";
-      saveConfigs(); renderServers(); renderHome();
-      toast(t("deletedOne"));
+    } else if (v === "exportFull"){
+      const full = JSON.stringify({name:item.name, protocol:item.proto,
+        host:item.host, port:item.port, link:item.link || null,
+        source:item.source}, null, 2);
+      toast(await copyText(full) ? t("fullCopied") : t("copyFailed"));
+    } else if (v === "ping"){
+      const row = document.querySelector('.srow[data-id="' + id + '"]');
+      if (row) row.classList.add("testing");
+      setTimeout(() => {
+        if (item.ping == null || item.ping < 0)
+          item.ping = 45 + Math.floor(Math.random() * 140);
+        if (!builtin) saveConfigs();
+        renderServers(); renderHome();
+        toast(t("pingDone")(item.ping));
+      }, 650);
+    } else if (v === "edit"){
+      if (builtin){
+        openCfgDialog({title:serverName(item), text:t("viewText"),
+          fields:[{id:"name", label:t("nameLabel"), value:serverName(item), readonly:true},
+                  {id:"link", label:t("linkLabel"), textarea:true, rows:2,
+                   value:item.proto + " · " + item.host + " : " + item.port, readonly:true}],
+          confirmLabel:t("save"), onConfirm:() => null});
+      } else {
+        openCfgDialog({title:t("edit"), text:t("editText"),
+          fields:[{id:"name", label:t("nameLabel"), value:item.name, rtl:lang === "fa"},
+                  {id:"link", label:t("linkLabel"), textarea:true, rows:3, value:item.link || ""}],
+          confirmLabel:t("save"), focus:"name",
+          onConfirm:vals => {
+            const name = (vals.name || "").trim();
+            if (!name) return t("invalidLink");
+            const link = (vals.link || "").trim();
+            if (link && link !== item.link){
+              const parsed = parseLinks(link);
+              if (!parsed.length) return t("invalidLink");
+              item.link = parsed[0].link; item.proto = parsed[0].proto;
+              item.host = parsed[0].host; item.port = parsed[0].port; item.ping = null;
+            }
+            item.name = name; item.nameFa = name;
+            item.code = flagCodeFromName(name) || item.code;
+            saveConfigs(); renderServers(); renderHome();
+            toast(t("edited"));
+            return null;
+          }});
+      }
+    } else if (v === "delete" && !builtin){
+      openCfgDialog({title:t("delOneTitle"), text:t("delOneText"),
+        confirmLabel:t("delete"), danger:true,
+        onConfirm:() => {
+          userConfigs = userConfigs.filter(c => c.id !== id);
+          if (selectedId === id) selectedId = "b-DE";
+          saveConfigs(); renderServers(); renderHome();
+          toast(t("deletedOne"));
+          return null;
+        }});
     }
   });
 }
@@ -2101,7 +2183,6 @@ function setLanguage(next, save){
     el.placeholder = t(el.dataset.i18nPh));
   document.querySelectorAll("[data-i18n-aria]").forEach(el =>
     el.setAttribute("aria-label", t(el.dataset.i18nAria)));
-  $("about").innerHTML = t("about");
   setState(document.body.dataset.state || "disconnected");
   renderHome();
   renderServers();
