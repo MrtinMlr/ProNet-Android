@@ -861,6 +861,91 @@ html[data-theme="dark"] .skel{background:linear-gradient(100deg,var(--field-bg) 
 .log-list{text-align:start;display:grid;gap:10px;margin-top:4px}
 .log-item{display:flex;justify-content:space-between;gap:12px;padding:12px 14px;border-radius:18px;background:var(--field-bg)}
 .log-item b{font-size:14.5px}.log-item span{font-size:13px;color:var(--label2);font-weight:600;text-align:end}
+
+/* ===== v12: valid items from the second audit ===== */
+.status-sub{font-size:13.5px;color:var(--label2);font-weight:600;margin-top:6px;min-height:17px}
+body[data-state="failed"] #status-title{color:var(--red)}
+body[data-state="reconnecting"] #status-title,body[data-state="disconnecting"] #status-title{color:var(--amber)}
+body[data-state="reconnecting"] .power-ring,body[data-state="disconnecting"] .power-ring{opacity:1;animation:ringSpin 1.15s linear infinite}
+body[data-state="reconnecting"] .ring-arc,body[data-state="disconnecting"] .ring-arc{stroke:var(--amber);animation:ringDash 1.15s var(--ease) infinite}
+body[data-state="failed"] .power-ring{opacity:1}
+body[data-state="failed"] .ring-arc{stroke:var(--red);stroke-dashoffset:60}
+.retry-btn{margin-top:10px;padding:11px 26px;border-radius:999px;font-size:15.5px;font-weight:700;color:#fff;
+  background:linear-gradient(140deg,#f0564f,#d92d20);box-shadow:0 10px 24px rgba(217,45,32,.32),inset 0 1.5px 0 rgba(255,255,255,.5);
+  transition:transform .35s var(--spring)}
+.retry-btn:active{transform:scale(.96)}
+#screen-home .spark{order:5;flex:none;margin:11px 2px 0;border-radius:22px;padding:8px 14px 6px;position:relative}
+#screen-home .usage{order:6}
+.spark svg{width:100%;height:34px;display:block}
+.spark-cap{position:absolute;top:7px;inset-inline-end:14px;font-size:11.5px;font-weight:700;color:var(--label3)}
+.usage-main .session{display:block;font-size:13px;margin-top:2px}
+.flag-wrap{position:relative;flex:none;display:block}
+.st-dot{position:absolute;bottom:1px;inset-inline-end:1px;width:12px;height:12px;border-radius:50%;
+  border:2.5px solid var(--sheet-bg);z-index:2}
+.st-dot.online{background:var(--green)} .st-dot.offline{background:var(--red)} .st-dot.maintenance{background:var(--amber)}
+.fav-btn{width:38px;height:44px;flex:none;display:grid;place-items:center;border-radius:14px;color:var(--label3);
+  transition:transform .3s var(--spring),color .25s var(--ease)}
+.fav-btn.on{color:#f5a83d}
+.fav-btn:active{transform:scale(1.18)}
+@media (min-width:700px){
+  .phone{max-width:430px}
+  .tabbar{width:min(398px,calc(100vw - 32px))}
+}
+@media (max-width:374px){
+  .phone{padding-left:calc(10px + env(safe-area-inset-left));padding-right:calc(10px + env(safe-area-inset-right))}
+  .power{width:138px;height:138px}.power svg{width:58px;height:58px}
+  .status h1{font-size:26px}
+  .speed .value{font-size:18px}
+  .srow{gap:8px;padding-inline:11px}
+  .srow .flag{width:40px;height:40px}
+}
+@media (max-height:760px){
+  #screen-home .spark{margin-top:8px;padding:5px 12px 4px}
+  .spark svg{height:26px}
+  .status-sub{margin-top:3px}
+}
+
+/* v12 compact Home: sparkline + status subline must keep no-scroll */
+.power{width:138px;height:138px}.power svg{width:60px;height:60px}
+#screen-home .power-wrap{margin-top:8px}
+#screen-home .status{margin-top:10px}
+.server-card{padding:9px 12px}
+.speeds{margin-top:8px}.speed{padding:8px 8px 7px}
+.speed .chip{width:28px;height:28px;margin-bottom:4px}
+.speed .value{font-size:19px}
+#screen-home .spark{margin-top:8px;padding:5px 12px 4px}
+.spark svg{height:24px}
+.usage{margin-top:8px;padding:9px 14px}
+.usage-ring{width:58px;height:58px}.usage-ring svg{width:58px;height:58px}
+.usage-ring .ur-pct{font-size:14px}
+@media (max-height:760px){
+  .power{width:118px;height:118px}.power svg{width:50px;height:50px}
+  #screen-home .power-wrap{margin-top:2px}
+  .spark svg{height:20px}
+  .usage-ring{width:50px;height:50px}.usage-ring svg{width:50px;height:50px}
+}
+
+@media (max-height:760px){
+  .app-header{padding:6px 10px}.logo{width:38px;height:38px}.head-btn{width:37px;height:37px}
+  .status h1{font-size:24px}
+  #screen-home .status{margin-top:6px}
+  .server-card{margin-top:8px;padding:7px 11px}
+  .speeds{margin-top:6px}.speed{padding:6px 6px 5px}
+  .speed .chip{width:24px;height:24px}
+  #screen-home .spark{margin-top:6px}
+  .usage{margin-top:6px;padding:7px 12px}
+  .usage-ring{width:44px;height:44px}.usage-ring svg{width:44px;height:44px}
+  .usage-ring .ur-pct{font-size:12px}
+}
+
+.flag-wrap .flag{display:block;width:44px;height:44px}
+.server-card .flag-wrap .flag{width:40px;height:40px}
+@media (max-width:374px){.srow .flag-wrap .flag{width:40px;height:40px}}
+
+.srow{gap:6px}.fav-btn{width:32px}.row-menu{width:32px}
+.srow .ping{font-size:14px}.srow .name{font-size:15.5px}
+body[data-state="failed"] .power{width:120px;height:120px}
+body[data-state="failed"] .retry-btn{margin-top:6px;padding:8px 22px}
 </style>
 </head>
 <body data-state="disconnected" data-tab="home">
@@ -918,6 +1003,8 @@ html[data-theme="dark"] .skel{background:linear-gradient(100deg,var(--field-bg) 
   <section class="screen active" id="screen-home" data-i18n-aria="home" aria-label="Home">
     <div class="status">
       <h1 id="status-title">Not connected</h1>
+      <p class="status-sub num" id="status-sub"></p>
+      <button class="retry-btn" id="retry-btn" hidden></button>
     </div>
     <div class="power-wrap">
       <button class="power" id="power" aria-label="Connect">
@@ -952,6 +1039,14 @@ html[data-theme="dark"] .skel{background:linear-gradient(100deg,var(--field-bg) 
       </div>
     </div>
 
+    <div class="spark glass" aria-hidden="true">
+      <svg id="spark-svg" viewBox="0 0 320 40" preserveAspectRatio="none">
+        <polyline id="spark-dl" fill="none" stroke="#2f7fe0" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" points=""/>
+        <polyline id="spark-ul" fill="none" stroke="#2f9e44" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" points=""/>
+      </svg>
+      <span class="spark-cap" id="spark-cap"></span>
+    </div>
+
     <div class="usage glass">
       <div class="usage-ring" aria-hidden="true">
         <svg viewBox="0 0 74 74"><defs><linearGradient id="usageGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5aa2f0"/><stop offset="1" stop-color="#2f7fe0"/></linearGradient></defs>
@@ -961,6 +1056,7 @@ html[data-theme="dark"] .skel{background:linear-gradient(100deg,var(--field-bg) 
       <div class="usage-main">
         <span class="t" data-i18n="usage">Today's usage</span>
         <span class="v" id="usage-v"></span>
+        <span class="v session num" id="session-v"></span>
         <div class="bar"><div class="fill" id="usage-fill"></div></div>
       </div>
     </div>
@@ -977,6 +1073,14 @@ html[data-theme="dark"] .skel{background:linear-gradient(100deg,var(--field-bg) 
         <span class="meta"><span class="name" data-i18n="language">Language</span><span class="sub" style="display:block" data-i18n="languageSub">App language</span></span>
         <span class="val"><span id="val-language"></span><span class="chev"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m9 5 7 7-7 7"/></svg></span></span>
       </button>
+    </div>
+
+    <div class="sgroup glass" style="margin-top:12px">
+      <div class="set-row">
+        <span class="ic" style="background:#e8890c"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M9 5v14M15 5v14M5.5 8.5v7M18.5 8.5v7"/></svg></span>
+        <span class="meta"><span class="name" data-i18n="haptic">Haptic feedback</span><span class="sub" style="display:block" data-i18n="hapticSub">Vibrate on connect, disconnect and errors</span></span>
+        <button class="toggle" id="tgl-haptic" role="switch" aria-checked="true" data-i18n-aria="haptic" aria-label="Haptic feedback"><span class="knob"></span></button>
+      </div>
     </div>
 
     <p class="section-label" data-i18n="connection">Connection</p>
@@ -1065,6 +1169,26 @@ html[data-theme="dark"] .skel{background:linear-gradient(100deg,var(--field-bg) 
         <span class="meta"><span class="name" data-i18n="feedback">Feedback & support</span><span class="sub" style="display:block" data-i18n="feedbackSub">Telegram channel</span></span>
         <span class="val"><span class="chev"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m9 5 7 7-7 7"/></svg></span></span>
       </a>
+      <button class="set-row" id="row-diag">
+        <span class="ic" style="background:#30b0c7"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M4 13h4l2.5-6 4 11L17 13h3"/></svg></span>
+        <span class="meta"><span class="name" data-i18n="diagnostics">Diagnostics</span><span class="sub" style="display:block" data-i18n="diagnosticsSub">Service, DNS, route and network status</span></span>
+        <span class="val"><span class="chev"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m9 5 7 7-7 7"/></svg></span></span>
+      </button>
+      <button class="set-row" id="row-export">
+        <span class="ic" style="background:#0a63d8"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V4M12 4 8 8M12 4l4 4"/><path d="M5 13v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"/></svg></span>
+        <span class="meta"><span class="name" data-i18n="exportSettings">Export settings</span><span class="sub" style="display:block" data-i18n="exportSettingsSub">JSON file, no configs or secrets</span></span>
+        <span class="val"><span class="chev"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m9 5 7 7-7 7"/></svg></span></span>
+      </button>
+      <button class="set-row" id="row-import">
+        <span class="ic" style="background:#34c759"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M12 15l-4-4M12 15l4-4"/><path d="M5 17v2a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2"/></svg></span>
+        <span class="meta"><span class="name" data-i18n="importSettings">Import settings</span><span class="sub" style="display:block" data-i18n="importSettingsSub">Restore from a ProNet JSON file</span></span>
+        <span class="val"><span class="chev"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m9 5 7 7-7 7"/></svg></span></span>
+      </button>
+      <button class="set-row" id="row-reset">
+        <span class="ic" style="background:#e8890c"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 3v4h-4"/></svg></span>
+        <span class="meta"><span class="name" data-i18n="resetSettings">Reset settings</span><span class="sub" style="display:block" data-i18n="resetSettingsSub">Back to defaults, configs stay</span></span>
+        <span class="val"><span class="chev"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m9 5 7 7-7 7"/></svg></span></span>
+      </button>
       <button class="set-row danger" id="row-clear">
         <span class="ic" style="background:#ff383c"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6h15M9.5 6V4h5v2M6.5 6l1 13a2 2 0 0 0 2 1.8h5a2 2 0 0 0 2-1.8l1-13"/></svg></span>
         <span class="meta"><span class="name" data-i18n="clearData">Clear all data</span><span class="sub" style="display:block" data-i18n="clearDataSub">Configs, groups and settings on this device</span></span>
@@ -1140,6 +1264,7 @@ html[data-theme="dark"] .skel{background:linear-gradient(100deg,var(--field-bg) 
   </div>
 </div>
 <div class="toast" id="toast" role="status"></div>
+<input type="file" id="import-file" accept="application/json,.json" hidden>
 
 <script>
 "use strict";
@@ -1225,7 +1350,27 @@ en:{servers:"Servers",home:"Home",settings:"Settings",mainNav:"Main",
  ok:"OK",
  appearance:"Appearance",theme:"Theme",themeSub:"System follows your phone",
  system:"System",light:"Light",dark:"Dark",cancel:"Cancel",save:"Save",
- about:"ProNet · Design preview, version 11<br>This page is a visual prototype. Servers, numbers and protocol options shown are samples for the design. Tab lens and switch interactions follow the iOS liquid-glass behavior shown in Kyant0/AndroidLiquidGlass (Apache-2.0), recreated natively for the web."},
+ reconnecting:"Reconnecting…",disconnecting:"Disconnecting…",failed:"Connection failed",retry:"Retry",
+ sessionUsage:"Session",lastOk:tm=>"Last connected "+tm,neverOk:"No successful connection yet",
+ pingJitter:(p,j)=>"Ping "+p+" · Jitter "+j+" ms (sample)",
+ favorites:"Favorites",recent:"Recent",favorite:"Favorite",unfavorite:"Remove favorite",
+ online:"Online",offline:"Offline",maintenance:"Maintenance",
+ emptyFavTitle:"No favorites yet",emptyFavSub:"Tap the star on a server to keep it here.",
+ emptyRecentTitle:"No recent servers",emptyRecentSub:"Servers you pick will show up here.",
+ dupSkipped:n=>n+" duplicate(s) skipped",
+ subCounts:(ok,bad)=>ok+" healthy · "+bad+" failed (sample)",
+ haptic:"Haptic feedback",hapticSub:"Vibrate on connect, disconnect and errors",
+ diagnostics:"Diagnostics",diagnosticsSub:"Service, DNS, route and network status",
+ diagTitle:"Diagnostics",diagSample:"Preview status. Real checks arrive with the app.",
+ diagApp:"App version",diagCore:"Core",diagService:"VPN service",diagDns:"DNS",diagRoute:"Route",diagNet:"Network",
+ diagReady:"Ready (preview)",diagTunnel:"Inside tunnel (preview)",diagDirect:"Direct",
+ exportSettings:"Export settings",exportSettingsSub:"JSON file, no configs or secrets",
+ importSettings:"Import settings",importSettingsSub:"Restore from a ProNet JSON file",
+ resetSettings:"Reset settings",resetSettingsSub:"Back to defaults, configs stay",
+ exportedSettings:"Settings exported",importedSettings:"Settings imported",importInvalid:"That file is not a valid ProNet settings file.",
+ resetTitle:"Reset settings?",resetText:"Protocol, DNS, toggles, theme and language return to defaults. Your configs stay.",
+ resetDone:"Settings reset",
+ about:"ProNet · Design preview, version 12<br>This page is a visual prototype. Servers, numbers and protocol options shown are samples for the design. Tab lens and switch interactions follow the iOS liquid-glass behavior shown in Kyant0/AndroidLiquidGlass (Apache-2.0), recreated natively for the web."},
 fa:{servers:"سرورها",home:"خانه",settings:"تنظیمات",mainNav:"ناوبری اصلی",
  telegram:"تلگرام",github:"گیت‌هاب",chooseServer:"انتخاب سرور",
  addConfig:"افزودن کانفیگ",moreActions:"کارهای بیشتر",all:"همه",pronetSrc:"ProNet",myConfigs:"کانفیگ‌های من",
@@ -1306,7 +1451,27 @@ fa:{servers:"سرورها",home:"خانه",settings:"تنظیمات",mainNav:"ن
  ok:"باشه",
  appearance:"ظاهر",theme:"تم",themeSub:"سیستم از گوشی پیروی می‌کند",
  system:"سیستم",light:"روشن",dark:"تیره",cancel:"لغو",save:"ذخیره",
- about:"ProNet · پیش‌نمایش طراحی، نسخه ۱۱<br>این صفحه یک نمونه تصویری است. سرورها، عددها و گزینه‌های پروتکل نمونه‌اند. رفتار لنز تب‌ها و سوییچ‌ها از لیکویید گلس iOS در Kyant0/AndroidLiquidGlass (Apache-2.0) الهام گرفته و برای وب بازسازی شده است."}
+ reconnecting:"در حال اتصال دوباره…",disconnecting:"در حال قطع اتصال…",failed:"اتصال ناموفق بود",retry:"تلاش دوباره",
+ sessionUsage:"این نشست",lastOk:tm=>"آخرین اتصال موفق "+tm,neverOk:"هنوز اتصال موفقی نبوده",
+ pingJitter:(p,j)=>"پینگ "+faNum(p)+" · جیتر "+faNum(j)+" ms (نمونه)",
+ favorites:"محبوب‌ها",recent:"اخیر",favorite:"محبوب",unfavorite:"حذف از محبوب‌ها",
+ online:"آنلاین",offline:"آفلاین",maintenance:"در حال تعمیر",
+ emptyFavTitle:"هنوز محبوبی نیست",emptyFavSub:"روی ستاره یک سرور بزن تا اینجا بماند.",
+ emptyRecentTitle:"سرور اخیری نیست",emptyRecentSub:"سرورهایی که انتخاب می‌کنی اینجا می‌آیند.",
+ dupSkipped:n=>faNum(n)+" تکراری رد شد",
+ subCounts:(ok,bad)=>faNum(ok)+" سالم · "+faNum(bad)+" خراب (نمونه)",
+ haptic:"بازخورد لمسی",hapticSub:"هنگام اتصال، قطع و خطا بلرزد",
+ diagnostics:"عیب‌یابی",diagnosticsSub:"وضعیت سرویس، DNS، مسیر و شبکه",
+ diagTitle:"عیب‌یابی",diagSample:"وضعیت پیش‌نمایش است؛ بررسی واقعی همراه برنامه می‌آید.",
+ diagApp:"نسخه برنامه",diagCore:"هسته",diagService:"سرویس VPN",diagDns:"DNS",diagRoute:"مسیر",diagNet:"شبکه",
+ diagReady:"آماده (پیش‌نمایش)",diagTunnel:"داخل تونل (پیش‌نمایش)",diagDirect:"مستقیم",
+ exportSettings:"خروجی تنظیمات",exportSettingsSub:"فایل JSON، بدون کانفیگ و رمز",
+ importSettings:"وارد کردن تنظیمات",importSettingsSub:"بازیابی از فایل JSON پرونت",
+ resetSettings:"بازنشانی تنظیمات",resetSettingsSub:"برگشت به پیش‌فرض، کانفیگ‌ها می‌مانند",
+ exportedSettings:"تنظیمات خروجی گرفته شد",importedSettings:"تنظیمات وارد شد",importInvalid:"این فایل تنظیمات معتبر پرونت نیست.",
+ resetTitle:"تنظیمات بازنشانی شود؟",resetText:"پروتکل، DNS، سوییچ‌ها، تم و زبان به پیش‌فرض برمی‌گردند. کانفیگ‌هایت می‌مانند.",
+ resetDone:"تنظیمات بازنشانی شد",
+ about:"ProNet · پیش‌نمایش طراحی، نسخه ۱۲<br>این صفحه یک نمونه تصویری است. سرورها، عددها و گزینه‌های پروتکل نمونه‌اند. رفتار لنز تب‌ها و سوییچ‌ها از لیکویید گلس iOS در Kyant0/AndroidLiquidGlass (Apache-2.0) الهام گرفته و برای وب بازسازی شده است."}
 };
 function faNum(n){return String(n).replace(/\d/g,d=>"۰۱۲۳۴۵۶۷۸۹"[d]);}
 let lang = document.documentElement.dataset.lang || "fa";
@@ -1320,7 +1485,7 @@ const store = {
   set(k,v){ try{ localStorage.setItem(k,JSON.stringify(v)); }catch(e){} }
 };
 const prefs = Object.assign(
-  {protocol:"Auto",ip:"IPv4 + IPv6",update:6,dns:"1.1.1.1",auto:true,kill:true,split:false,smart:true,failover:true},
+  {protocol:"Auto",ip:"IPv4 + IPv6",update:6,dns:"1.1.1.1",auto:true,kill:true,split:false,smart:true,failover:true,haptic:true},
   store.get("pronet-prefs",{}));
 const savePrefs = () => store.set("pronet-prefs",prefs);
 
@@ -1348,13 +1513,13 @@ const SERVERS = [
   {id:"b-TR",name:"Türkiye · Istanbul",code:"TR",nameFa:"ترکیه · استانبول",proto:"VMess · WS · TLS",host:"tr1.***",port:8443,ping:71,suggested:true,source:"pronet"},
   {id:"b-AE",code:"AE",name:"UAE · Dubai",nameFa:"امارات · دبی",proto:"Trojan · TLS",host:"ae1.***",port:443,ping:96,suggested:true,source:"pronet"},
   {id:"b-FI",code:"FI",name:"Finland · Helsinki",nameFa:"فنلاند · هلسینکی",proto:"VLESS · Reality · TCP",host:"fi1.***",port:443,ping:63,source:"pronet"},
-  {id:"b-JP",code:"JP",name:"Japan · Tokyo",nameFa:"ژاپن · توکیو",proto:"Hysteria2 · UDP",host:"jp1.***",port:443,ping:188,source:"pronet"},
+  {id:"b-JP",status:"maintenance",code:"JP",name:"Japan · Tokyo",nameFa:"ژاپن · توکیو",proto:"Hysteria2 · UDP",host:"jp1.***",port:443,ping:188,source:"pronet"},
   {id:"b-US",code:"US",name:"USA · New York",nameFa:"آمریکا · نیویورک",proto:"VLESS · XHTTP",host:"us1.***",port:443,ping:164,source:"pronet"},
   {id:"b-FR",code:"FR",name:"France · Paris",nameFa:"فرانسه · پاریس",proto:"VMess · WS · TLS",host:"fr1.***",port:8443,ping:69,source:"pronet"},
   {id:"b-GB",code:"GB",name:"UK · London",nameFa:"بریتانیا · لندن",proto:"Trojan · TLS",host:"gb1.***",port:443,ping:81,source:"pronet"},
   {id:"b-SE",code:"SE",name:"Sweden · Stockholm",nameFa:"سوئد · استکهلم",proto:"VLESS · Reality · TCP",host:"se1.***",port:443,ping:77,source:"pronet"},
   {id:"b-CA",code:"CA",name:"Canada · Montréal",nameFa:"کانادا · مونترال",proto:"Shadowsocks",host:"ca1.***",port:8388,ping:110,source:"pronet"},
-  {id:"b-SG",code:"SG",name:"Singapore",nameFa:"سنگاپور",proto:"VLESS · Reality · TCP",host:"sg1.***",port:443,ping:132,source:"pronet"}
+  {id:"b-SG",status:"offline",code:"SG",name:"Singapore",nameFa:"سنگاپور",proto:"VLESS · Reality · TCP",host:"sg1.***",port:443,ping:132,source:"pronet"}
 ];
 /* User configs + subscription groups persist on this device only. */
 let userConfigs = store.get("pronet-user-configs", []);
@@ -1363,6 +1528,11 @@ if (!Array.isArray(userConfigs)) userConfigs = [];
 if (!Array.isArray(subGroups)) subGroups = [];
 const saveConfigs = () => { store.set("pronet-user-configs", userConfigs); store.set("pronet-sub-groups", subGroups); };
 let selectedId = store.get("pronet-selected", "b-DE");
+let favorites = store.get("pronet-favorites", []);
+let recentIds = store.get("pronet-recent", []);
+if (!Array.isArray(favorites)) favorites = [];
+if (!Array.isArray(recentIds)) recentIds = [];
+const saveFavRecent = () => { store.set("pronet-favorites", favorites); store.set("pronet-recent", recentIds); };
 let activeFilter = "all";       /* all | pronet | mine | <groupId> */
 let sortedByPing = false;
 let testingAll = false;
@@ -1392,10 +1562,19 @@ function shortSource(item){
   }
   return lang === "fa" ? "کانفیگ من" : "My config";
 }
+function itemStatus(item){
+  if (item.status) return item.status;
+  if (item.ping != null && item.ping < 0) return "offline";
+  if (item.ping != null) return "online";
+  return null;
+}
 function flagHTML(item){
-  if (item.code && FLAGS[item.code])
-    return '<span class="flag">' + flagSVG(item.code) + '</span>';
-  return '<span class="flag globe">' + GLOBE_SVG + '</span>';
+  const st = itemStatus(item);
+  const dot = st ? '<span class="st-dot ' + st + '" title="' + esc(t(st)) + '"></span>' : "";
+  const inner = (item.code && FLAGS[item.code])
+    ? '<span class="flag">' + flagSVG(item.code) + '</span>'
+    : '<span class="flag globe">' + GLOBE_SVG + '</span>';
+  return '<span class="flag-wrap">' + inner + dot + '</span>';
 }
 
 /* Spring physics for lens interactions (from v5). */
@@ -1512,7 +1691,7 @@ const anySheetOpen = () => !!document.querySelector(
   ".menu-wrap.open,.dialog.open");
 pager.addEventListener("pointerdown", e => {
   if (anySheetOpen()) return;
-  if (e.target.closest("input,textarea,.toggle,.seg,.chips,.row-menu,.srv-btn")) return;
+  if (e.target.closest("input,textarea,.toggle,.seg,.chips,.row-menu,.fav-btn,.srv-btn")) return;
   swipe = {id:e.pointerId, x0:e.clientX, y0:e.clientY, dx:0, mode:null,
            t0:performance.now(), lastX:e.clientX, lastT:performance.now(), vx:0};
 });
@@ -1581,8 +1760,11 @@ function renderHome(){
   if (arc) arc.style.strokeDashoffset = String(201 * (1 - pct / 100));
   const up = $("usage-pct");
   if (up) up.textContent = (lang === "fa" ? faNum(pct) : pct) + "%";
+  renderStatusSub();
 }
 function countFor(filter){
+  if (filter === "favorites") return allItems().filter(x => favorites.includes(x.id)).length;
+  if (filter === "recent") return recentIds.filter(id => allItems().some(x => x.id === id)).length;
   if (filter === "all") return allItems().length;
   if (filter === "pronet") return SERVERS.length;
   if (filter === "mine") return userConfigs.filter(c => c.source === "mine").length;
@@ -1591,6 +1773,8 @@ function countFor(filter){
 function renderChips(){
   const chips = [
     {id:"all", label:t("all")},
+    {id:"favorites", label:t("favorites")},
+    {id:"recent", label:t("recent")},
     {id:"pronet", label:t("pronetSrc")},
     {id:"mine", label:t("myConfigs")}
   ].concat(subGroups.map(g => ({id:g.id, label:g.name})));
@@ -1617,6 +1801,11 @@ function rowHTML(item){
     + '<span class="ping num ' + pingClass(item.ping) + '">' +
       (testingAll ? "···" : pingText(item.ping)) + '</span>'
     + '<span class="check"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 12.5 5 5 10-11"/></svg></span>';
+  const fav = favorites.includes(item.id);
+  h += '<button class="fav-btn' + (fav ? " on" : "") + '" data-fav="' + esc(item.id) +
+      '" aria-label="' + esc(t(fav ? "unfavorite" : "favorite")) + '" aria-pressed="' + fav + '">' +
+      '<svg width="21" height="21" viewBox="0 0 24 24" fill="' + (fav ? "currentColor" : "none") +
+      '" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><path d="m12 3.6 2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8L3.6 9.7l5.8-.8z"/></svg></button>';
   h += '<button class="row-menu" data-menu="' + esc(item.id) + '" aria-label="' + esc(t("configActions")) +
       '"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="12" cy="19" r="1.9"/></svg></button>';
   return h + '</div>';
@@ -1632,16 +1821,30 @@ const byPing = (a, b) => {
   const pb = b.ping == null || b.ping < 0 ? 1e9 : b.ping;
   return pa - pb;
 };
+function subNote(g){
+  const items = userConfigs.filter(c => c.groupId === g.id);
+  const ok = items.filter(c => c.ping != null && c.ping > 0).length;
+  const bad = items.filter(c => c.ping != null && c.ping < 0).length;
+  return t("updatedAt")(new Date(g.updatedAt).toLocaleTimeString(
+    lang === "fa" ? "fa-IR" : "en-GB", {hour:"2-digit", minute:"2-digit"})) +
+    " · " + t("subCounts")(ok, bad);
+}
 function renderServers(){
   renderChips();
   const mine = userConfigs.filter(c => c.source === "mine");
   let html = "";
   if (sortedByPing){
     let list = allItems();
-    if (activeFilter === "pronet") list = SERVERS.slice();
+    if (activeFilter === "favorites") list = allItems().filter(x => favorites.includes(x.id));
+    else if (activeFilter === "recent") list = recentIds.map(id => allItems().find(x => x.id === id)).filter(Boolean);
+    else if (activeFilter === "pronet") list = SERVERS.slice();
     else if (activeFilter === "mine") list = mine.slice();
     else if (activeFilter !== "all") list = userConfigs.filter(c => c.groupId === activeFilter);
     html = groupHTML(t("sortedByPing"), list.slice().sort(byPing));
+  } else if (activeFilter === "favorites"){
+    html = groupHTML(t("favorites"), allItems().filter(x => favorites.includes(x.id)));
+  } else if (activeFilter === "recent"){
+    html = groupHTML(t("recent"), recentIds.map(id => allItems().find(x => x.id === id)).filter(Boolean));
   } else if (activeFilter === "pronet"){
     html = groupHTML(t("suggested"), SERVERS.filter(x => x.suggested)) +
            groupHTML(t("allServers"), SERVERS.filter(x => !x.suggested));
@@ -1650,34 +1853,40 @@ function renderServers(){
   } else if (activeFilter !== "all"){
     const g = subGroups.find(x => x.id === activeFilter);
     if (g) html = groupHTML(g.name, userConfigs.filter(c => c.groupId === g.id),
-      t("updatedAt")(new Date(g.updatedAt).toLocaleTimeString(
-        lang === "fa" ? "fa-IR" : "en-GB", {hour:"2-digit", minute:"2-digit"})));
+subNote(g));
   } else {
     html = groupHTML(t("suggested"), SERVERS.filter(x => x.suggested)) +
            groupHTML(t("myConfigs"), mine);
     for (const g of subGroups)
       html += groupHTML(g.name, userConfigs.filter(c => c.groupId === g.id),
-        t("updatedAt")(new Date(g.updatedAt).toLocaleTimeString(
-          lang === "fa" ? "fa-IR" : "en-GB", {hour:"2-digit", minute:"2-digit"})));
+subNote(g));
     html += groupHTML(t("allServers"), SERVERS.filter(x => !x.suggested));
   }
   $("server-lists").innerHTML = html;
   const emptyEl = $("empty");
   emptyEl.style.display = html ? "none" : "block";
   const ek = activeFilter === "mine" ? "emptyMine"
+    : activeFilter === "favorites" ? "emptyFav"
+    : activeFilter === "recent" ? "emptyRecent"
     : activeFilter !== "all" && activeFilter !== "pronet" ? "emptyGroup" : "emptyAll";
   $("empty-title").textContent = t(ek + "Title");
   $("empty-sub").textContent = t(ek + "Sub");
   $("empty-add-label").textContent = t("addConfig");
   document.querySelectorAll(".srow").forEach(r => {
     const pick = () => {
+      const wasConnected = document.body.dataset.state === "connected";
       selectedId = r.dataset.id;
       store.set("pronet-selected", selectedId);
+      recentIds = [selectedId].concat(recentIds.filter(id => id !== selectedId)).slice(0, 8);
+      saveFavRecent();
       renderHome(); renderServers();
-      setTimeout(() => showTab("home"), 260);
+      setTimeout(() => {
+        showTab("home");
+        if (wasConnected) reconnectFlow();
+      }, 260);
     };
     r.addEventListener("click", e => {
-      if (e.target.closest(".row-menu")) return;
+      if (e.target.closest(".row-menu,.fav-btn")) return;
       pick();
     });
     r.addEventListener("keydown", e => {
@@ -1686,13 +1895,20 @@ function renderServers(){
   });
   document.querySelectorAll(".row-menu").forEach(b =>
     b.addEventListener("click", e => { e.stopPropagation(); openRowMenu(b.dataset.menu); }));
+  document.querySelectorAll(".fav-btn").forEach(b =>
+    b.addEventListener("click", e => {
+      e.stopPropagation();
+      const id = b.dataset.fav;
+      favorites = favorites.includes(id) ? favorites.filter(x => x !== id) : favorites.concat(id);
+      saveFavRecent(); renderServers();
+    }));
   /* Swipe-to-delete for user configs; built-ins are protected. */
   document.querySelectorAll(".srow").forEach(r => {
     const item = allItems().find(x => x.id === r.dataset.id);
     if (!item || item.source === "pronet") return;
     let drag = null;
     r.addEventListener("pointerdown", e => {
-      if (e.target.closest(".row-menu")) return;
+      if (e.target.closest(".row-menu,.fav-btn")) return;
       drag = {id:e.pointerId, x0:e.clientX, y0:e.clientY, dx:0, mode:null};
       e.stopPropagation();
     });
@@ -1755,37 +1971,130 @@ function animateSpeed(el, to){
   };
   el._raf = requestAnimationFrame(step);
 }
-/* Connect flow (preview states) */
-let timer = null, speedTimer = null;
-function setState(state){
-  document.body.dataset.state = state;
-  clearInterval(speedTimer);
-  const title = $("status-title");
-  if (state === "disconnected"){
-    title.textContent = t("notConnected");
-    $("power").setAttribute("aria-label", t("connect"));
-    animateSpeed($("dl"), 0); animateSpeed($("ul"), 0);
-  } else if (state === "connecting"){
-    title.textContent = t("connecting");
-    $("power").setAttribute("aria-label", t("cancelConnecting"));
+/* Connect flow (preview states): disconnected, connecting, connected,
+   reconnecting, disconnecting, failed with one-tap retry. Simulated
+   numbers are labeled sample; nothing here is a real tunnel. */
+let timer = null, speedTimer = null, clockTimer = null;
+let connectedSince = null, sessionMB = 0, curDl = 0, curUl = 0;
+let sparkDl = [], sparkUl = [];
+const haptic = pattern => {
+  if (prefs.haptic && navigator.vibrate) { try { navigator.vibrate(pattern); } catch(e){} }
+};
+const fmtDur = ms => {
+  const sec = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), x = sec % 60;
+  const pad = n => String(n).padStart(2, "0");
+  const out = h ? h + ":" + pad(m) + ":" + pad(x) : pad(m) + ":" + pad(x);
+  return lang === "fa" ? faNum(out) : out;
+};
+const fmtMB = mb => {
+  const v = mb >= 1024 ? (mb / 1024).toFixed(2) + " GB" : mb.toFixed(1) + " MB";
+  return lang === "fa" ? faNum(v) : v;
+};
+function drawSpark(){
+  const line = (arr, max) => arr.map((v, i) =>
+    (arr.length < 2 ? 0 : i * 320 / (arr.length - 1)).toFixed(1) + "," +
+    (36 - Math.min(1, v / max) * 32).toFixed(1)).join(" ");
+  const dl = $("spark-dl"), ul = $("spark-ul");
+  if (dl) dl.setAttribute("points", sparkDl.length ? line(sparkDl, 14) : "0,36 320,36");
+  if (ul) ul.setAttribute("points", sparkUl.length ? line(sparkUl, 14) : "0,36 320,36");
+  const cap = $("spark-cap");
+  if (cap) cap.textContent = t("sample");
+}
+function renderStatusSub(){
+  const state = document.body.dataset.state || "disconnected";
+  const sub = $("status-sub"), ses = $("session-v");
+  if (!sub) return;
+  const sel = selectedItem();
+  if (state === "connected" || state === "reconnecting"){
+    const dur = connectedSince ? fmtDur(Date.now() - connectedSince) : fmtDur(0);
+    const ping = sel.ping != null && sel.ping > 0 ? sel.ping : 42;
+    const jitter = 2 + (ping % 5);
+    sub.textContent = serverName(sel) + " · " + dur + " · " + t("pingJitter")(ping, jitter);
+  } else if (state === "failed"){
+    sub.textContent = serverName(sel) + " · " + t(itemStatus(sel) || "offline");
+  } else if (state === "connecting" || state === "disconnecting"){
+    sub.textContent = serverName(sel);
   } else {
-    title.textContent = t("connected");
-    $("power").setAttribute("aria-label", t("disconnect"));
+    const last = store.get("pronet-last-ok", null);
+    sub.textContent = last
+      ? t("lastOk")(new Date(last).toLocaleTimeString(lang === "fa" ? "fa-IR" : "en-GB", {hour:"2-digit", minute:"2-digit"}))
+      : t("neverOk");
+  }
+  if (ses) ses.textContent = t("sessionUsage") + ": " + fmtMB(sessionMB) + " (" + t("sample") + ")";
+  const retry = $("retry-btn");
+  if (retry){ retry.hidden = state !== "failed"; retry.textContent = t("retry"); }
+}
+function setState(state){
+  const prev = document.body.dataset.state;
+  document.body.dataset.state = state;
+  const title = $("status-title");
+  const titles = {disconnected:"notConnected", connecting:"connecting",
+    connected:"connected", reconnecting:"reconnecting",
+    disconnecting:"disconnecting", failed:"failed"};
+  title.textContent = t(titles[state] || "notConnected");
+  $("power").setAttribute("aria-label",
+    state === "connected" || state === "reconnecting" ? t("disconnect")
+    : state === "connecting" ? t("cancelConnecting") : t("connect"));
+  if (state === "connected" && prev !== "connected" && prev !== "reconnecting"){
+    connectedSince = Date.now(); sessionMB = 0; sparkDl = []; sparkUl = [];
+    store.set("pronet-last-ok", Date.now());
+    haptic(35);
+  }
+  if (state === "failed" && prev !== "failed") haptic([40, 60, 40]);
+  if (state === "disconnected" && prev !== "disconnected" && prev){
+    connectedSince = null; haptic(20);
+  }
+  clearInterval(speedTimer); clearInterval(clockTimer);
+  if (state === "connected"){
     const tick = () => {
-      animateSpeed($("dl"), 6 + Math.random() * 7);
-      animateSpeed($("ul"), 1.5 + Math.random() * 3);
+      curDl = 6 + Math.random() * 7; curUl = 1.5 + Math.random() * 3;
+      animateSpeed($("dl"), curDl); animateSpeed($("ul"), curUl);
+      sessionMB += (curDl + curUl) * 1.4;
+      sparkDl.push(curDl); sparkUl.push(curUl);
+      if (sparkDl.length > 28){ sparkDl.shift(); sparkUl.shift(); }
+      if (!reducedMotion) drawSpark();
+      renderStatusSub();
     };
     tick(); speedTimer = setInterval(tick, 1400);
+    clockTimer = setInterval(renderStatusSub, 1000);
+  } else {
+    curDl = 0; curUl = 0;
+    animateSpeed($("dl"), 0); animateSpeed($("ul"), 0);
+    if (state === "disconnected" || state === "failed"){ sparkDl = []; sparkUl = []; drawSpark(); }
+    renderStatusSub();
   }
+}
+function connectFlow(){
+  clearTimeout(timer);
+  setState("connecting");
+  timer = setTimeout(() => {
+    const sel = selectedItem();
+    const st = itemStatus(sel);
+    if (st === "offline" || st === "maintenance") setState("failed");
+    else setState("connected");
+  }, 1600);
+}
+function reconnectFlow(){
+  clearTimeout(timer);
+  setState("reconnecting");
+  timer = setTimeout(() => {
+    const sel = selectedItem();
+    const st = itemStatus(sel);
+    if (st === "offline" || st === "maintenance") setState("failed");
+    else { connectedSince = Date.now(); store.set("pronet-last-ok", Date.now()); setState("connected"); }
+  }, 1300);
 }
 $("power").addEventListener("click", () => {
   const state = document.body.dataset.state;
   clearTimeout(timer);
-  if (state === "disconnected"){
-    setState("connecting");
-    timer = setTimeout(() => setState("connected"), 1600);
+  if (state === "disconnected" || state === "failed") connectFlow();
+  else if (state === "connected" || state === "reconnecting"){
+    setState("disconnecting");
+    timer = setTimeout(() => setState("disconnected"), 700);
   } else setState("disconnected");
 });
+$("retry-btn").addEventListener("click", connectFlow);
 
 /* ---------- Switches: iOS hold-drag lens, mirrored in RTL ---------- */
 const toggleCtl = {};
@@ -2239,8 +2548,18 @@ function parseLinks(text){
   }
   return raw.split(/\s+/).map(parseOneLink).filter(Boolean);
 }
+let lastDupSkipped = 0;
 function addParsedConfigs(parsed, source, groupId){
-  const added = parsed.map(p => {
+  const seen = new Set(userConfigs.map(c => (c.link || "").trim().toLowerCase()).filter(Boolean));
+  const fresh = [];
+  lastDupSkipped = 0;
+  for (const p of parsed){
+    const key = (p.link || "").trim().toLowerCase();
+    if (key && seen.has(key)){ lastDupSkipped++; continue; }
+    if (key) seen.add(key);
+    fresh.push(p);
+  }
+  const added = fresh.map(p => {
     const item = {id:uid(), code:flagCodeFromName(p.name), name:p.name,
       proto:p.proto, host:p.host, port:p.port, ping:null, link:p.link,
       source:source || "mine"};
@@ -2255,7 +2574,9 @@ function afterAdd(added, filter){
   if (filter) activeFilter = filter;
   sortedByPing = false;
   renderServers(); renderHome();
-  toast(added.length === 1 ? t("addedOne") : t("addedMany")(added.length));
+  let msg = added.length === 1 ? t("addedOne") : t("addedMany")(added.length);
+  if (lastDupSkipped) msg += " · " + t("dupSkipped")(lastDupSkipped);
+  toast(msg);
 }
 
 /* ---- add flows ---- */
@@ -2387,6 +2708,7 @@ function testAll(){
     userConfigs.forEach(c => {
       c.ping = Math.random() < 0.15 ? -1 : Math.round(45 + Math.random() * 215);
     });
+    subGroups.forEach(g => g.updatedAt = Date.now());
     saveConfigs();
     renderServers(); renderHome();
     toast(t("testDone"));
@@ -2555,6 +2877,78 @@ function openRowMenu(id){
 
 
 
+
+/* ---------- v12 settings: diagnostics, export/import/reset ---------- */
+$("row-diag").addEventListener("click", () => {
+  const connected = document.body.dataset.state === "connected";
+  const rows = [
+    [t("diagApp"), "ProNet v1.0.0"],
+    [t("diagCore"), "Xray-core (" + t("sample") + ")"],
+    [t("diagService"), t("diagReady")],
+    [t("diagDns"), prefs.dns + " · " + (connected ? t("diagTunnel") : t("diagDirect"))],
+    [t("diagRoute"), prefs.ip + " · " + prefs.protocol],
+    [t("diagNet"), navigator.onLine ? t("online") : t("offline")]
+  ];
+  openCfgDialog({title:t("diagTitle"), text:t("diagSample"),
+    extraHTML:'<div class="log-list">' + rows.map(r =>
+      '<div class="log-item"><b>' + esc(r[0]) + '</b><span>' + esc(r[1]) + '</span></div>').join("") + '</div>',
+    confirmLabel:t("ok"), onConfirm:() => null});
+});
+$("row-export").addEventListener("click", () => {
+  const data = {app:"ProNet", kind:"settings", version:1, exportedAt:new Date().toISOString(),
+    prefs:Object.assign({}, prefs),
+    appearance:document.documentElement.dataset.appearance || "system",
+    language:lang, favorites:favorites.slice(), recent:recentIds.slice()};
+  const blob = new Blob([JSON.stringify(data, null, 2)], {type:"application/json"});
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "pronet-settings.json";
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  toast(t("exportedSettings"));
+});
+$("row-import").addEventListener("click", () => $("import-file").click());
+$("import-file").addEventListener("change", async e => {
+  const file = e.target.files && e.target.files[0];
+  e.target.value = "";
+  if (!file) return;
+  try {
+    const data = JSON.parse(await file.text());
+    if (!data || data.app !== "ProNet" || data.kind !== "settings" ||
+        !data.prefs || typeof data.prefs !== "object") throw new Error("bad");
+    const allowed = ["protocol","ip","update","dns","auto","kill","split","smart","failover","haptic"];
+    allowed.forEach(k => { if (k in data.prefs) prefs[k] = data.prefs[k]; });
+    if (!PROTOCOLS.includes(prefs.protocol)) prefs.protocol = "Auto";
+    if (![6,12,24].includes(prefs.update)) prefs.update = 6;
+    savePrefs();
+    ["auto","kill","split","smart","failover","haptic"].forEach(k => {
+      if (toggleCtl[k]) toggleCtl[k].settle(!!prefs[k]);
+    });
+    if (Array.isArray(data.favorites)) favorites = data.favorites.filter(x => typeof x === "string");
+    if (Array.isArray(data.recent)) recentIds = data.recent.filter(x => typeof x === "string").slice(0, 8);
+    saveFavRecent();
+    if (APPEARANCES.includes(data.appearance)) applyAppearance(data.appearance);
+    refreshSettingValues(); renderServers(); renderHome();
+    if (data.language === "fa" || data.language === "en") setLanguage(data.language, true);
+    toast(t("importedSettings"));
+  } catch(err){ toast(t("importInvalid")); }
+});
+$("row-reset").addEventListener("click", () =>
+  openCfgDialog({title:t("resetTitle"), text:t("resetText"),
+    confirmLabel:t("resetSettings"), danger:true,
+    onConfirm:() => {
+      Object.assign(prefs, {protocol:"Auto", ip:"IPv4 + IPv6", update:6, dns:"1.1.1.1",
+        auto:true, kill:true, split:false, smart:true, failover:true, haptic:true});
+      savePrefs();
+      ["auto","kill","split","smart","failover","haptic"].forEach(k => {
+        if (toggleCtl[k]) toggleCtl[k].settle(!!prefs[k]);
+      });
+      applyAppearance("system");
+      refreshSettingValues(); renderServers(); renderHome();
+      toast(t("resetDone"));
+      return null;
+    }}));
+
 /* ---------- Tools / privacy (v11, honestly labeled preview) ---------- */
 $("row-exitip").addEventListener("click", () => {
   const connected = document.body.dataset.state === "connected";
@@ -2592,6 +2986,7 @@ $("row-clear").addEventListener("click", () =>
     confirmLabel:t("delete"), danger:true,
     onConfirm:() => {
       userConfigs = []; subGroups = []; selectedId = "b-DE";
+      favorites = []; recentIds = []; sessionMB = 0;
       activeFilter = "all"; sortedByPing = false;
       try {
         Object.keys(localStorage).filter(k => k.startsWith("pronet-"))
@@ -2670,6 +3065,10 @@ if (demo === "nav-hold"){
 } else if (demo === "qr"){
   showTab("servers", {instant:true});
   openQrDialog();
+} else if (demo === "failed"){
+  selectedId = "b-SG"; renderHome(); renderServers(); setState("failed");
+} else if (demo === "connected"){
+  setState("connected");
 } else if (demo === "language"){
   showTab("settings", {instant:true});
   $("row-language").click();
