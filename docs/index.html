@@ -781,6 +781,86 @@ html[data-theme="dark"] .menu-scrim{background:rgba(4,8,20,.55)}
 .seg button{z-index:3}
 .empty>*{position:relative;z-index:1}
 .menu-sheet{max-height:72dvh;max-height:72svh}
+
+/* ===== v11: Martin direct orders + valid audit fixes ===== */
+/* Header bubble floats on a fully transparent ground: no panel, no outer
+   shadow block behind/around it; only the glass capsule itself. */
+.phone{background:none;box-shadow:none;
+  padding-left:calc(14px + env(safe-area-inset-left));
+  padding-right:calc(14px + env(safe-area-inset-right))}
+.app-header{background:linear-gradient(135deg,rgba(255,255,255,.34),rgba(255,255,255,.16) 45%,rgba(255,255,255,.24));
+  box-shadow:inset 0 1.5px 0 rgba(255,255,255,.9),inset 0 -1px 0 rgba(255,255,255,.45),
+    inset 1.5px 0 0 rgba(255,255,255,.4),inset -1.5px 0 0 rgba(255,255,255,.4),
+    0 0 0 .5px var(--glass-edge-lo)}
+.app-header::after{display:none}
+html[data-theme="dark"] .app-header{
+  background:linear-gradient(135deg,rgba(52,66,98,.34),rgba(30,40,66,.2) 45%,rgba(44,58,90,.28));
+  box-shadow:inset 0 1.5px 0 rgba(255,255,255,.28),inset 0 -1px 0 rgba(255,255,255,.08),
+    0 0 0 .5px var(--glass-edge-lo)}
+.head-btn{box-shadow:inset 0 1.5px 0 rgba(255,255,255,.9),0 0 0 .5px var(--glass-edge-lo)}
+html[data-theme="dark"] .head-btn{box-shadow:inset 0 1.5px 0 rgba(255,255,255,.28),0 0 0 .5px var(--glass-edge-lo)}
+/* Connect button higher; free space moves between status and cards */
+#screen-home .power-wrap{margin-top:16px;padding:8px 0 2px}
+#screen-home .status{margin-top:14px}
+#screen-home .server-card{margin-top:auto}
+@media (max-height:760px){#screen-home .power-wrap{margin-top:6px}#screen-home .status{margin-top:8px}}
+/* Sheets: grabber + drag-down dismiss, no cancel buttons */
+.menu-grab{width:44px;height:22px;margin:-2px auto 2px;display:grid;place-items:center;
+  cursor:grab;touch-action:none;-webkit-user-select:none;user-select:none}
+.menu-grab i{width:40px;height:5px;border-radius:99px;background:var(--label3);display:block}
+.menu-wrap.dragging{transition:none}
+.menu-sheet{padding-top:6px}
+.dialog .actions{grid-template-columns:1fr}
+/* Apple-like touch feedback everywhere */
+button,.srow,.chip,.menu-opt,.set-row,.server-card,.empty-add,.head-btn,.srv-btn{
+  -webkit-tap-highlight-color:transparent}
+.menu-opt:active,.set-row:active{transform:scale(.985)}
+.chip:active{transform:scale(.96)}
+.srow:active{transform:scale(.99)}
+.empty-add:active{transform:scale(.96)}
+.dialog .actions button:active{transform:scale(.97)}
+@media (prefers-reduced-motion:reduce){
+  .menu-opt:active,.set-row:active,.chip:active,.srow:active{transform:none}
+}
+/* Usage ring */
+.usage{display:flex;align-items:center;gap:16px}
+.usage-ring{position:relative;width:74px;height:74px;flex:none}
+.usage-ring svg{width:74px;height:74px;transform:rotate(-90deg)}
+.usage-ring .ur-track{fill:none;stroke:var(--usage-track);stroke-width:8}
+.usage-ring .ur-arc{fill:none;stroke:url(#usageGrad);stroke-width:8;stroke-linecap:round;
+  stroke-dasharray:201;stroke-dashoffset:72;transition:stroke-dashoffset .9s var(--ease)}
+.usage-ring .ur-pct{position:absolute;inset:0;display:grid;place-items:center;
+  font-size:17px;font-weight:800;font-variant-numeric:tabular-nums}
+.usage-main{flex:1;min-width:0}
+.usage-main .t{font-size:16px;font-weight:700}
+.usage-main .v{display:block;font-size:14.5px;color:var(--label2);font-weight:600;margin-top:3px}
+.usage-main .bar{height:7px;border-radius:99px;background:var(--usage-track);margin-top:10px;overflow:hidden}
+.usage-main .fill{height:100%;width:64%;border-radius:99px;
+  background:linear-gradient(90deg,#5aa2f0,#2f7fe0)}
+/* Skeleton loading */
+.skel-group{border-radius:32px;padding:18px 16px;margin-top:14px}
+.skel-row{display:flex;align-items:center;gap:12px;padding:9px 0}
+.skel{border-radius:12px;background:linear-gradient(100deg,var(--field-bg) 40%,rgba(255,255,255,.55) 50%,var(--field-bg) 60%);
+  background-size:220% 100%;animation:skelShine 1.15s linear infinite}
+html[data-theme="dark"] .skel{background:linear-gradient(100deg,var(--field-bg) 40%,rgba(150,180,240,.22) 50%,var(--field-bg) 60%);background-size:220% 100%}
+.skel.flag-s{width:44px;height:44px;border-radius:50%;flex:none}
+.skel.lines{flex:1}.skel.l1{height:15px;width:58%;margin-bottom:8px}.skel.l2{height:12px;width:38%}
+.skel.ping-s{width:52px;height:15px;flex:none}
+@keyframes skelShine{from{background-position:180% 0}to{background-position:-60% 0}}
+@media (prefers-reduced-motion:reduce){.skel{animation:none}}
+/* Swipe-to-delete user rows */
+.srow{touch-action:pan-y}
+.srow.swiping{transition:none}
+.srow.swipe-del{background:linear-gradient(90deg,rgba(224,49,49,.16),rgba(224,49,49,.3))}
+/* Toast with undo action */
+.toast{display:flex;align-items:center;gap:14px;pointer-events:none}
+.toast.show{pointer-events:auto}
+.toast .toast-act{font-weight:800;color:var(--accent);padding:4px 2px}
+/* Tools / privacy rows */
+.set-row.danger .name{color:var(--red)}
+.log-list{text-align:start;display:grid;gap:10px;margin-top:4px}
+.log-item{display:flex;justify-content:space-between;gap:12px;padding:12px 14px;border-radius:18px;background:var(--field-bg)}
+.log-item b{font-size:14.5px}.log-item span{font-size:13px;color:var(--label2);font-weight:600;text-align:end}
 </style>
 </head>
 <body data-state="disconnected" data-tab="home">
@@ -873,8 +953,16 @@ html[data-theme="dark"] .menu-scrim{background:rgba(4,8,20,.55)}
     </div>
 
     <div class="usage glass">
-      <div class="row"><span class="t" data-i18n="usage">Today's usage</span><span class="v" id="usage-v"></span></div>
-      <div class="bar"><div class="fill" id="usage-fill"></div></div>
+      <div class="usage-ring" aria-hidden="true">
+        <svg viewBox="0 0 74 74"><defs><linearGradient id="usageGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5aa2f0"/><stop offset="1" stop-color="#2f7fe0"/></linearGradient></defs>
+        <circle class="ur-track" cx="37" cy="37" r="32"/><circle class="ur-arc" id="usage-arc" cx="37" cy="37" r="32"/></svg>
+        <span class="ur-pct num" id="usage-pct">64%</span>
+      </div>
+      <div class="usage-main">
+        <span class="t" data-i18n="usage">Today's usage</span>
+        <span class="v" id="usage-v"></span>
+        <div class="bar"><div class="fill" id="usage-fill"></div></div>
+      </div>
     </div>
   </section>
 
@@ -913,6 +1001,16 @@ html[data-theme="dark"] .menu-scrim{background:rgba(4,8,20,.55)}
         <span class="meta"><span class="name" data-i18n="split">Split tunneling</span><span class="sub" style="display:block" data-i18n="splitSub">Choose which apps use the tunnel</span></span>
         <button class="toggle" id="tgl-split" role="switch" aria-checked="false" data-i18n-aria="split" aria-label="Split tunneling"><span class="knob"></span></button>
       </div>
+      <div class="set-row">
+        <span class="ic" style="background:#e8890c"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M4 18V9M10 18V5M16 18v-7M21 18H3"/></svg></span>
+        <span class="meta"><span class="name" data-i18n="smartFast">Smart fastest server</span><span class="sub" style="display:block" data-i18n="smartFastSub">Pick the fastest live server automatically</span></span>
+        <button class="toggle" id="tgl-smart" role="switch" aria-checked="true" data-i18n-aria="smartFast" aria-label="Smart fastest server"><span class="knob"></span></button>
+      </div>
+      <div class="set-row">
+        <span class="ic" style="background:#30b0c7"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 3v4h-4"/></svg></span>
+        <span class="meta"><span class="name" data-i18n="failover">Auto failover</span><span class="sub" style="display:block" data-i18n="failoverSub">Switch server if the connection drops</span></span>
+        <button class="toggle" id="tgl-failover" role="switch" aria-checked="true" data-i18n-aria="failover" aria-label="Auto failover"><span class="knob"></span></button>
+      </div>
     </div>
 
     <p class="section-label" data-i18n="network">Network</p>
@@ -934,6 +1032,44 @@ html[data-theme="dark"] .menu-scrim{background:rgba(4,8,20,.55)}
       </button>
     </div>
 
+
+
+    <p class="section-label" data-i18n="tools">Tools</p>
+    <div class="sgroup glass">
+      <button class="set-row" id="row-exitip">
+        <span class="ic" style="background:#0a63d8"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="8.6"/><path d="M3.4 12h17.2M12 3.4c2.4 2.3 3.6 5.2 3.6 8.6s-1.2 6.3-3.6 8.6c-2.4-2.3-3.6-5.2-3.6-8.6s1.2-6.3 3.6-8.6Z"/></svg></span>
+        <span class="meta"><span class="name" data-i18n="exitIp">Exit IP check</span><span class="sub" style="display:block" data-i18n="exitIpSub">See the address sites see</span></span>
+        <span class="val"><span class="chev"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m9 5 7 7-7 7"/></svg></span></span>
+      </button>
+      <button class="set-row" id="row-leak">
+        <span class="ic" style="background:#34c759"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 5 5.8v5.4c0 4.6 3 7.7 7 9.3 4-1.6 7-4.7 7-9.3V5.8L12 3Z"/><path d="m9 11.5 2.2 2.2L15.5 9.4"/></svg></span>
+        <span class="meta"><span class="name" data-i18n="leakCheck">DNS / IPv6 leak check</span><span class="sub" style="display:block" data-i18n="leakCheckSub">Make sure nothing escapes the tunnel</span></span>
+        <span class="val"><span class="chev"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m9 5 7 7-7 7"/></svg></span></span>
+      </button>
+      <button class="set-row" id="row-log">
+        <span class="ic" style="background:#7d5ae0"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M6 4h12M6 9h12M6 14h8M6 19h6"/></svg></span>
+        <span class="meta"><span class="name" data-i18n="connLog">Connection log</span><span class="sub" style="display:block" data-i18n="connLogSub">Recent sessions on this device</span></span>
+        <span class="val"><span class="chev"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m9 5 7 7-7 7"/></svg></span></span>
+      </button>
+    </div>
+
+    <p class="section-label" data-i18n="privacySec">Privacy & support</p>
+    <div class="sgroup glass">
+      <button class="set-row" id="row-privacy">
+        <span class="ic" style="background:#5e5ce6"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10.5" width="14" height="9.5" rx="2.5"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/></svg></span>
+        <span class="meta"><span class="name" data-i18n="privacy">Privacy</span><span class="sub" style="display:block" data-i18n="privacySub">No account, configs stay on device</span></span>
+        <span class="val"><span class="chev"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m9 5 7 7-7 7"/></svg></span></span>
+      </button>
+      <a class="set-row" href="https://t.me/ProNety" target="_blank" rel="noopener" style="text-decoration:none;color:inherit;display:flex">
+        <span class="ic" style="background:#0aa5c4"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.5 8.5 0 0 1-12.4 7.5L3 21l2-5.6A8.5 8.5 0 1 1 21 11.5Z"/></svg></span>
+        <span class="meta"><span class="name" data-i18n="feedback">Feedback & support</span><span class="sub" style="display:block" data-i18n="feedbackSub">Telegram channel</span></span>
+        <span class="val"><span class="chev"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m9 5 7 7-7 7"/></svg></span></span>
+      </a>
+      <button class="set-row danger" id="row-clear">
+        <span class="ic" style="background:#ff383c"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6h15M9.5 6V4h5v2M6.5 6l1 13a2 2 0 0 0 2 1.8h5a2 2 0 0 0 2-1.8l1-13"/></svg></span>
+        <span class="meta"><span class="name" data-i18n="clearData">Clear all data</span><span class="sub" style="display:block" data-i18n="clearDataSub">Configs, groups and settings on this device</span></span>
+      </button>
+    </div>
 
     <p class="section-label" data-i18n="appearance">Appearance</p>
     <div class="sgroup glass">
@@ -975,11 +1111,11 @@ html[data-theme="dark"] .menu-scrim{background:rgba(4,8,20,.55)}
 
 <div class="menu-scrim" id="menu-scrim"></div>
 <div class="menu-wrap" id="menu-wrap" role="dialog" aria-modal="true">
-  <div class="menu-sheet">
+  <div class="menu-sheet" id="menu-sheet">
+    <div class="menu-grab" id="menu-grab" aria-hidden="true"><i></i></div>
     <p class="menu-title" id="menu-title"></p>
     <div id="menu-options"></div>
   </div>
-  <button class="menu-cancel" id="menu-cancel" data-i18n="cancel">Cancel</button>
 </div>
 
 <div class="dialog-scrim" id="dialog-scrim"></div>
@@ -989,7 +1125,6 @@ html[data-theme="dark"] .menu-scrim{background:rgba(4,8,20,.55)}
   <input id="dns-input" inputmode="decimal" autocomplete="off" spellcheck="false" value="1.1.1.1">
   <p class="msg" id="dns-msg"></p>
   <div class="actions">
-    <button class="cancel-btn" id="dns-cancel" data-i18n="cancel">Cancel</button>
     <button class="save-btn" id="dns-save" data-i18n="save">Save</button>
   </div>
 </div>
@@ -1001,7 +1136,6 @@ html[data-theme="dark"] .menu-scrim{background:rgba(4,8,20,.55)}
   <div id="cfg-fields"></div>
   <p class="msg" id="cfg-msg"></p>
   <div class="actions">
-    <button class="cancel-btn" id="cfg-cancel" data-i18n="cancel">Cancel</button>
     <button class="save-btn" id="cfg-save">OK</button>
   </div>
 </div>
@@ -1073,9 +1207,25 @@ en:{servers:"Servers",home:"Home",settings:"Settings",mainNav:"Main",
  ipVersion:"IP version",ipVersionSub:"Address family for the tunnel",
  update:"Subscription update",updateSub:"Refresh servers silently",
  everyH:h=>"Every "+h+" h",
+ smartFast:"Smart fastest server",smartFastSub:"Pick the fastest live server automatically",
+ failover:"Auto failover",failoverSub:"Switch server if the connection drops",
+ tools:"Tools",exitIp:"Exit IP check",exitIpSub:"See the address sites see",
+ leakCheck:"DNS / IPv6 leak check",leakCheckSub:"Make sure nothing escapes the tunnel",
+ connLog:"Connection log",connLogSub:"Recent sessions on this device",
+ privacySec:"Privacy & support",privacy:"Privacy",privacySub:"No account, configs stay on device",
+ feedback:"Feedback & support",feedbackSub:"Telegram channel",
+ clearData:"Clear all data",clearDataSub:"Configs, groups and settings on this device",
+ exitIpTitle:"Exit IP",exitIpSample:"Sample result in this preview. The real check arrives with the app.",
+ exitIpOff:"Not connected. Connect first, then check the exit address sites see.",
+ leakTitle:"Leak check",leakSample:"Sample result in this preview: DNS and IPv6 stay inside the tunnel. The real check arrives with the app.",
+ logTitle:"Connection log",logSample:"Sample entries in this preview. Real sessions stay on this device only.",
+ privacyTitle:"Privacy",privacyText:"ProNet needs no account and no email. Your configs and settings are stored on this device only. The project is open source, so anyone can read exactly what it does.",
+ clearTitle:"Clear all data?",clearText:"Your configs, subscription groups and settings will be removed from this device. ProNet servers stay.",
+ cleared:"All local data cleared",undo:"Undo",deletedSwipe:"Config deleted",
+ ok:"OK",
  appearance:"Appearance",theme:"Theme",themeSub:"System follows your phone",
  system:"System",light:"Light",dark:"Dark",cancel:"Cancel",save:"Save",
- about:"ProNet · Design preview, version 10<br>This page is a visual prototype. Servers, numbers and protocol options shown are samples for the design. Tab lens and switch interactions follow the iOS liquid-glass behavior shown in Kyant0/AndroidLiquidGlass (Apache-2.0), recreated natively for the web."},
+ about:"ProNet · Design preview, version 11<br>This page is a visual prototype. Servers, numbers and protocol options shown are samples for the design. Tab lens and switch interactions follow the iOS liquid-glass behavior shown in Kyant0/AndroidLiquidGlass (Apache-2.0), recreated natively for the web."},
 fa:{servers:"سرورها",home:"خانه",settings:"تنظیمات",mainNav:"ناوبری اصلی",
  telegram:"تلگرام",github:"گیت‌هاب",chooseServer:"انتخاب سرور",
  addConfig:"افزودن کانفیگ",moreActions:"کارهای بیشتر",all:"همه",pronetSrc:"ProNet",myConfigs:"کانفیگ‌های من",
@@ -1138,9 +1288,25 @@ fa:{servers:"سرورها",home:"خانه",settings:"تنظیمات",mainNav:"ن
  ipVersion:"نسخه IP",ipVersionSub:"خانواده آدرس تونل",
  update:"به‌روزرسانی اشتراک",updateSub:"سرورها بی‌صدا تازه می‌شوند",
  everyH:h=>"هر "+faNum(h)+" ساعت",
+ smartFast:"انتخاب هوشمند سریع‌ترین سرور",smartFastSub:"سریع‌ترین سرور زنده خودکار انتخاب می‌شود",
+ failover:"جابه‌جایی خودکار",failoverSub:"اگر اتصال افتاد سرور عوض می‌شود",
+ tools:"ابزارها",exitIp:"بررسی IP خروجی",exitIpSub:"ببین سایت‌ها چه آدرسی می‌بینند",
+ leakCheck:"بررسی نشت DNS و IPv6",leakCheckSub:"مطمئن شو چیزی از تونل بیرون نمی‌رود",
+ connLog:"گزارش اتصال",connLogSub:"نشست‌های اخیر روی این دستگاه",
+ privacySec:"حریم خصوصی و پشتیبانی",privacy:"حریم خصوصی",privacySub:"بدون حساب، کانفیگ‌ها روی دستگاه می‌مانند",
+ feedback:"بازخورد و پشتیبانی",feedbackSub:"کانال تلگرام",
+ clearData:"پاک کردن همه داده‌ها",clearDataSub:"کانفیگ‌ها، گروه‌ها و تنظیمات این دستگاه",
+ exitIpTitle:"IP خروجی",exitIpSample:"نتیجه نمونه در این پیش‌نمایش است؛ بررسی واقعی همراه برنامه می‌آید.",
+ exitIpOff:"وصل نیستی. اول وصل شو، بعد آدرس خروجی را بررسی کن.",
+ leakTitle:"بررسی نشت",leakSample:"نتیجه نمونه در این پیش‌نمایش: DNS و IPv6 داخل تونل می‌مانند. بررسی واقعی همراه برنامه می‌آید.",
+ logTitle:"گزارش اتصال",logSample:"ورودی‌های نمونه در این پیش‌نمایش‌اند؛ نشست‌های واقعی فقط روی همین دستگاه می‌مانند.",
+ privacyTitle:"حریم خصوصی",privacyText:"پرونت حساب و ایمیل نمی‌خواهد. کانفیگ‌ها و تنظیماتت فقط روی همین دستگاه ذخیره می‌شوند. پروژه اوپن‌سورس است و هر کسی می‌تواند دقیقاً ببیند چه می‌کند.",
+ clearTitle:"همه داده‌ها پاک شود؟",clearText:"کانفیگ‌ها، گروه‌های اشتراک و تنظیماتت از این دستگاه حذف می‌شوند. سرورهای ProNet می‌مانند.",
+ cleared:"همه داده‌های محلی پاک شد",undo:"برگردان",deletedSwipe:"کانفیگ حذف شد",
+ ok:"باشه",
  appearance:"ظاهر",theme:"تم",themeSub:"سیستم از گوشی پیروی می‌کند",
  system:"سیستم",light:"روشن",dark:"تیره",cancel:"لغو",save:"ذخیره",
- about:"ProNet · پیش‌نمایش طراحی، نسخه ۱۰<br>این صفحه یک نمونه تصویری است. سرورها، عددها و گزینه‌های پروتکل نمونه‌اند. رفتار لنز تب‌ها و سوییچ‌ها از لیکویید گلس iOS در Kyant0/AndroidLiquidGlass (Apache-2.0) الهام گرفته و برای وب بازسازی شده است."}
+ about:"ProNet · پیش‌نمایش طراحی، نسخه ۱۱<br>این صفحه یک نمونه تصویری است. سرورها، عددها و گزینه‌های پروتکل نمونه‌اند. رفتار لنز تب‌ها و سوییچ‌ها از لیکویید گلس iOS در Kyant0/AndroidLiquidGlass (Apache-2.0) الهام گرفته و برای وب بازسازی شده است."}
 };
 function faNum(n){return String(n).replace(/\d/g,d=>"۰۱۲۳۴۵۶۷۸۹"[d]);}
 let lang = document.documentElement.dataset.lang || "fa";
@@ -1154,7 +1320,7 @@ const store = {
   set(k,v){ try{ localStorage.setItem(k,JSON.stringify(v)); }catch(e){} }
 };
 const prefs = Object.assign(
-  {protocol:"Auto",ip:"IPv4 + IPv6",update:6,dns:"1.1.1.1",auto:true,kill:true,split:false},
+  {protocol:"Auto",ip:"IPv4 + IPv6",update:6,dns:"1.1.1.1",auto:true,kill:true,split:false,smart:true,failover:true},
   store.get("pronet-prefs",{}));
 const savePrefs = () => store.set("pronet-prefs",prefs);
 
@@ -1411,6 +1577,10 @@ function renderHome(){
   p.textContent = pingText(sel.ping);
   p.className = "ping num " + pingClass(sel.ping);
   $("usage-v").textContent = t("usageVal");
+  const pct = 64, arc = $("usage-arc");
+  if (arc) arc.style.strokeDashoffset = String(201 * (1 - pct / 100));
+  const up = $("usage-pct");
+  if (up) up.textContent = (lang === "fa" ? faNum(pct) : pct) + "%";
 }
 function countFor(filter){
   if (filter === "all") return allItems().length;
@@ -1516,8 +1686,75 @@ function renderServers(){
   });
   document.querySelectorAll(".row-menu").forEach(b =>
     b.addEventListener("click", e => { e.stopPropagation(); openRowMenu(b.dataset.menu); }));
+  /* Swipe-to-delete for user configs; built-ins are protected. */
+  document.querySelectorAll(".srow").forEach(r => {
+    const item = allItems().find(x => x.id === r.dataset.id);
+    if (!item || item.source === "pronet") return;
+    let drag = null;
+    r.addEventListener("pointerdown", e => {
+      if (e.target.closest(".row-menu")) return;
+      drag = {id:e.pointerId, x0:e.clientX, y0:e.clientY, dx:0, mode:null};
+      e.stopPropagation();
+    });
+    r.addEventListener("pointermove", e => {
+      if (!drag || e.pointerId !== drag.id) return;
+      const dx = e.clientX - drag.x0, dy = e.clientY - drag.y0;
+      if (!drag.mode){
+        if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.3) drag.mode = "h";
+        else if (Math.abs(dy) > 12){ drag.mode = "v"; return; }
+        else return;
+      }
+      if (drag.mode !== "h") return;
+      const sign = isRTL() ? 1 : -1;
+      const prog = Math.max(0, Math.min(130, dx * sign));
+      drag.dx = prog;
+      r.classList.add("swiping");
+      r.classList.toggle("swipe-del", prog > 40);
+      r.style.transform = "translateX(" + (sign * prog) + "px)";
+      e.preventDefault();
+    });
+    const end = e => {
+      if (!drag || e.pointerId !== drag.id) return;
+      const prog = drag.dx, mode = drag.mode;
+      drag = null;
+      r.classList.remove("swiping", "swipe-del");
+      r.style.transform = "";
+      if (mode === "h"){
+        suppressClickUntil = performance.now() + 350;
+        if (prog > 84){
+          const idx = userConfigs.findIndex(c => c.id === item.id);
+          const removed = userConfigs[idx];
+          userConfigs = userConfigs.filter(c => c.id !== item.id);
+          if (selectedId === item.id) selectedId = "b-DE";
+          saveConfigs(); renderServers(); renderHome();
+          toast(t("deletedSwipe"), t("undo"), () => {
+            userConfigs.splice(Math.min(idx, userConfigs.length), 0, removed);
+            saveConfigs(); renderServers(); renderHome();
+          });
+        }
+      }
+    };
+    r.addEventListener("pointerup", end);
+    r.addEventListener("pointercancel", end);
+  });
 }
 
+function animateSpeed(el, to){
+  if (!el) return;
+  const from = parseFloat(el.dataset.v || "0") || 0;
+  el.dataset.v = String(to);
+  if (reducedMotion){ el.textContent = to ? to.toFixed(1) : "0"; return; }
+  const t0 = performance.now(), dur = 850;
+  cancelAnimationFrame(el._raf);
+  const step = now => {
+    const k = Math.min(1, (now - t0) / dur);
+    const e = 1 - Math.pow(1 - k, 3);
+    const v = from + (to - from) * e;
+    el.textContent = v < .05 ? "0" : v.toFixed(1);
+    if (k < 1) el._raf = requestAnimationFrame(step);
+  };
+  el._raf = requestAnimationFrame(step);
+}
 /* Connect flow (preview states) */
 let timer = null, speedTimer = null;
 function setState(state){
@@ -1527,7 +1764,7 @@ function setState(state){
   if (state === "disconnected"){
     title.textContent = t("notConnected");
     $("power").setAttribute("aria-label", t("connect"));
-    $("dl").textContent = "0"; $("ul").textContent = "0";
+    animateSpeed($("dl"), 0); animateSpeed($("ul"), 0);
   } else if (state === "connecting"){
     title.textContent = t("connecting");
     $("power").setAttribute("aria-label", t("cancelConnecting"));
@@ -1535,8 +1772,8 @@ function setState(state){
     title.textContent = t("connected");
     $("power").setAttribute("aria-label", t("disconnect"));
     const tick = () => {
-      $("dl").textContent = (6 + Math.random() * 7).toFixed(1);
-      $("ul").textContent = (1.5 + Math.random() * 3).toFixed(1);
+      animateSpeed($("dl"), 6 + Math.random() * 7);
+      animateSpeed($("ul"), 1.5 + Math.random() * 3);
     };
     tick(); speedTimer = setInterval(tick, 1400);
   }
@@ -1710,7 +1947,46 @@ function openSelect(title, options, current, onPick){
 }
 function closeSelect(){ menuWrap.classList.remove("open"); menuScrim.classList.remove("open"); }
 menuScrim.addEventListener("click", closeSelect);
-$("menu-cancel").addEventListener("click", closeSelect);
+/* Drag the sheet down to dismiss: follows the finger, springs back
+   when not dragged far enough, clean Apple-like motion. */
+(function(){
+  const sheet = $("menu-sheet"), grab = $("menu-grab"), title = $("menu-title");
+  let drag = null;
+  const start = e => {
+    if (!menuWrap.classList.contains("open")) return;
+    drag = {id:e.pointerId, y0:e.clientY, dy:0, t0:performance.now(), lastY:e.clientY, vy:0};
+    menuWrap.classList.add("dragging");
+    try { sheet.setPointerCapture(e.pointerId); } catch(err){}
+  };
+  const move = e => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const now = performance.now();
+    if (now > drag.t0) drag.vy = (e.clientY - drag.lastY) / Math.max(1, now - (drag.lastT || drag.t0));
+    drag.lastY = e.clientY; drag.lastT = now;
+    let dy = e.clientY - drag.y0;
+    if (dy < 0) dy = dy * .25; /* resistance upward */
+    drag.dy = dy;
+    menuWrap.style.transform = "translate(-50%," + dy + "px)";
+    menuScrim.style.opacity = String(Math.max(.15, 1 - Math.max(0, dy) / 420));
+    e.preventDefault();
+  };
+  const end = e => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const dy = drag.dy, vy = drag.vy;
+    drag = null;
+    menuWrap.classList.remove("dragging");
+    menuWrap.style.transform = "";
+    menuScrim.style.opacity = "";
+    if (dy > 90 || (dy > 56 && vy > .55)) closeSelect();
+  };
+  [grab, title].forEach(el => {
+    el.style.touchAction = "none";
+    el.addEventListener("pointerdown", start);
+  });
+  sheet.addEventListener("pointermove", move);
+  sheet.addEventListener("pointerup", end);
+  sheet.addEventListener("pointercancel", end);
+})();
 
 const PROTOCOLS = ["Auto","Tor","Psiphon","WireGuard","Masque","Masque H2","Masque H3","Warp in Warp"];
 function refreshSettingValues(){
@@ -1748,7 +2024,6 @@ function openDns(){
 function closeDns(){ dnsDialog.classList.remove("open"); dnsScrim.classList.remove("open"); }
 $("row-dns").addEventListener("click", openDns);
 dnsScrim.addEventListener("click", () => { closeDns(); closeCfgDialog(); });
-$("dns-cancel").addEventListener("click", closeDns);
 $("dns-save").addEventListener("click", () => {
   const v = dnsInput.value.trim();
   const ok = /^(\d{1,3}\.){3}\d{1,3}$/.test(v) ||
@@ -1787,12 +2062,21 @@ const IC = (() => {
 })();
 
 let toastTimer = null;
-function toast(msg){
+function toast(msg, actionLabel, onAction){
   const el = $("toast");
-  el.textContent = msg;
+  el.innerHTML = "";
+  const span = document.createElement("span");
+  span.textContent = msg;
+  el.appendChild(span);
+  if (actionLabel && onAction){
+    const b = document.createElement("button");
+    b.className = "toast-act"; b.textContent = actionLabel;
+    b.addEventListener("click", () => { el.classList.remove("show"); onAction(); });
+    el.appendChild(b);
+  }
   el.classList.add("show");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove("show"), 2400);
+  toastTimer = setTimeout(() => el.classList.remove("show"), actionLabel ? 4200 : 2400);
 }
 async function copyText(text){
   try { await navigator.clipboard.writeText(text); return true; }
@@ -1858,7 +2142,6 @@ function closeCfgDialog(){
   if (!dnsDialog.classList.contains("open")) dnsScrim.classList.remove("open");
   cfgConfirm = null;
 }
-$("cfg-cancel").addEventListener("click", closeCfgDialog);
 $("cfg-save").addEventListener("click", () => {
   if (!cfgConfirm){ closeCfgDialog(); return; }
   const values = {};
@@ -2086,10 +2369,15 @@ $("srv-add").addEventListener("click", () =>
 $("empty-add").addEventListener("click", () => $("srv-add").click());
 
 /* ---- overflow actions ---- */
+function showSkeleton(){
+  const row = '<div class="skel-row"><span class="skel flag-s"></span><span class="skel lines"><span class="skel l1" style="display:block"></span><span class="skel l2" style="display:block"></span></span><span class="skel ping-s"></span></div>';
+  $("server-lists").innerHTML = '<div class="skel-group glass" aria-hidden="true">' + row.repeat(5) + '</div>';
+  $("empty").style.display = "none";
+}
 function testAll(){
   if (testingAll) return;
   testingAll = true;
-  renderServers();
+  showSkeleton();
   toast(t("testing"));
   setTimeout(() => {
     testingAll = false;
@@ -2119,12 +2407,15 @@ $("srv-more").addEventListener("click", () =>
       sortedByPing = true; renderServers(); toast(t("sortedToast"));
     } else if (v === "update"){
       if (!subGroups.length){ toast(t("noSub")); return; }
-      subGroups.forEach(g => g.updatedAt = Date.now());
-      userConfigs.filter(c => c.source === "sub").forEach(c => {
-        if (c.ping != null && c.ping > 0)
-          c.ping = Math.max(40, Math.round(c.ping * (0.9 + Math.random() * 0.25)));
-      });
-      saveConfigs(); renderServers(); toast(t("subUpdated"));
+      showSkeleton();
+      setTimeout(() => {
+        subGroups.forEach(g => g.updatedAt = Date.now());
+        userConfigs.filter(c => c.source === "sub").forEach(c => {
+          if (c.ping != null && c.ping > 0)
+            c.ping = Math.max(40, Math.round(c.ping * (0.9 + Math.random() * 0.25)));
+        });
+        saveConfigs(); renderServers(); toast(t("subUpdated"));
+      }, 750);
     } else if (v === "dup"){
       const seen = new Set(); let removed = 0;
       userConfigs = userConfigs.filter(c => {
@@ -2262,6 +2553,55 @@ function openRowMenu(id){
   });
 }
 
+
+
+/* ---------- Tools / privacy (v11, honestly labeled preview) ---------- */
+$("row-exitip").addEventListener("click", () => {
+  const connected = document.body.dataset.state === "connected";
+  const sel = selectedItem();
+  openCfgDialog({title:t("exitIpTitle"),
+    text: connected ? t("exitIpSample") : t("exitIpOff"),
+    extraHTML: connected
+      ? '<div class="log-list"><div class="log-item"><b class="num">185.***.***.42</b><span>' +
+        esc(serverName(sel)) + '</span></div></div>' : "",
+    confirmLabel:t("ok"), onConfirm:() => null});
+});
+$("row-leak").addEventListener("click", () =>
+  openCfgDialog({title:t("leakTitle"), text:t("leakSample"),
+    extraHTML:'<div class="log-list">' +
+      '<div class="log-item"><b>DNS</b><span>' + esc(prefs.dns) + ' · ' + esc(t("sample")) + '</span></div>' +
+      '<div class="log-item"><b>IPv6</b><span>' + esc(prefs.ip) + ' · ' + esc(t("sample")) + '</span></div></div>',
+    confirmLabel:t("ok"), onConfirm:() => null}));
+$("row-log").addEventListener("click", () => {
+  const fa = lang === "fa";
+  const rows = [
+    [fa ? "آلمان · فرانکفورت" : "Germany · Frankfurt", fa ? "امروز ۰۹:۱۴ · ۴۲ دقیقه · ۳۱۰ مگابایت" : "Today 09:14 · 42 min · 310 MB"],
+    [fa ? "هلند · آمستردام" : "Netherlands · Amsterdam", fa ? "دیروز ۲۱:۰۳ · ۱۸ دقیقه · ۱۲۴ مگابایت" : "Yesterday 21:03 · 18 min · 124 MB"],
+    [fa ? "ترکیه · استانبول" : "Türkiye · Istanbul", fa ? "دیروز ۱۳:۴۷ · ۹ دقیقه · ۵۸ مگابایت" : "Yesterday 13:47 · 9 min · 58 MB"]
+  ];
+  openCfgDialog({title:t("logTitle"), text:t("logSample"),
+    extraHTML:'<div class="log-list">' + rows.map(r =>
+      '<div class="log-item"><b>' + esc(r[0]) + '</b><span>' + esc(r[1]) + '</span></div>').join("") + '</div>',
+    confirmLabel:t("ok"), onConfirm:() => null});
+});
+$("row-privacy").addEventListener("click", () =>
+  openCfgDialog({title:t("privacyTitle"), text:t("privacyText"),
+    confirmLabel:t("ok"), onConfirm:() => null}));
+$("row-clear").addEventListener("click", () =>
+  openCfgDialog({title:t("clearTitle"), text:t("clearText"),
+    confirmLabel:t("delete"), danger:true,
+    onConfirm:() => {
+      userConfigs = []; subGroups = []; selectedId = "b-DE";
+      activeFilter = "all"; sortedByPing = false;
+      try {
+        Object.keys(localStorage).filter(k => k.startsWith("pronet-"))
+          .forEach(k => localStorage.removeItem(k));
+      } catch(e){}
+      saveConfigs();
+      renderServers(); renderHome(); refreshSettingValues();
+      toast(t("cleared"));
+      return null;
+    }}));
 
 /* ---------- Language apply ---------- */
 function setLanguage(next, save){
