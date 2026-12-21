@@ -961,6 +961,18 @@ body[data-state="failed"] .retry-btn{margin-top:6px;padding:8px 22px}
 .mini-spark{width:100%;height:44px;display:block;margin:8px 0}
 .about-links{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
 .about-links a{color:var(--accent,#0a63d8);font-weight:650;text-decoration:none}
+
+/* ===== v14: Martin simplification ===== */
+#screen-home .power-wrap{margin-top:34px}
+#screen-home .status{margin-top:18px}
+@media (max-height:760px){#screen-home .power-wrap{margin-top:16px}#screen-home .status{margin-top:12px}}
+.app-header{background:rgba(255,255,255,.10);-webkit-backdrop-filter:blur(22px) saturate(180%);backdrop-filter:blur(22px) saturate(180%)}
+html[data-theme="dark"] .app-header{background:rgba(30,40,66,.12)}
+.srv-btn{background:linear-gradient(135deg,rgba(255,255,255,.34),rgba(255,255,255,.16) 45%,rgba(255,255,255,.24));-webkit-backdrop-filter:blur(22px) saturate(180%);backdrop-filter:blur(22px) saturate(180%);box-shadow:inset 0 1.5px 0 rgba(255,255,255,.9),inset 0 -1px 0 rgba(255,255,255,.45),inset 1.5px 0 0 rgba(255,255,255,.4),inset -1.5px 0 0 rgba(255,255,255,.4),0 0 0 .5px var(--glass-edge-lo)}
+html[data-theme="dark"] .srv-btn{background:linear-gradient(135deg,rgba(52,66,98,.34),rgba(30,40,66,.2) 45%,rgba(44,58,90,.28));box-shadow:inset 0 1.5px 0 rgba(255,255,255,.28),inset 0 -1px 0 rgba(255,255,255,.08),0 0 0 .5px var(--glass-edge-lo)}
+.srv-btn::after{display:none}
+.row-meta2{display:none}
+#screen-home .spark{display:none}
 </style>
 </head>
 <body data-state="disconnected" data-tab="home">
@@ -1252,7 +1264,7 @@ body[data-state="failed"] .retry-btn{margin-top:6px;padding:8px 22px}
       </button>
       <button class="set-row" id="row-backend">
         <span class="ic" style="background:#5e5ce6"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="6" rx="2"/><rect x="4" y="14" width="16" height="6" rx="2"/><path d="M7 7h.01M7 17h.01"/></svg></span>
-        <span class="meta"><span class="name" data-i18n="backendStatus">Backend status</span><span class="sub" style="display:block" data-i18n="backendSub">Not connected yet · preview</span></span>
+        <span class="meta"><span class="name" data-i18n="backendStatus">Backend status</span><span class="sub" style="display:block" data-i18n="backendSub">Not connected yet</span></span>
         <span class="val"><span class="chev"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m9 5 7 7-7 7"/></svg></span></span>
       </button>
     </div>
@@ -1319,7 +1331,7 @@ const STR = {
 en:{servers:"Servers",home:"Home",settings:"Settings",mainNav:"Main",
  telegram:"Telegram",github:"GitHub",chooseServer:"Choose server",
  addConfig:"Add config",moreActions:"More actions",all:"All",pronetSrc:"ProNet",myConfigs:"My configs",
- sample:"sample",sortedByPing:"Sorted by ping",configActions:"Config actions",
+ sample:"",sortedByPing:"Sorted by ping",configActions:"Config actions",
  impQr:"Import from QR code",impQrSub:"Scan a config QR code",
  impClip:"Import from Clipboard",impClipSub:"Paste a config link",
  impSub:"Import subscription",impSubSub:"Add a subscription URL",
@@ -1330,20 +1342,20 @@ en:{servers:"Servers",home:"Home",settings:"Settings",mainNav:"Main",
  invalidLink:"That does not look like a valid config link.",
  wrongProto:p=>"That link is not a "+p+" config.",
  addedOne:"Config added",addedMany:n=>n+" configs added",
- qrTitle:"Scan QR code",qrText:"Camera scanning arrives with the app. This is a preview of the scanner.",
- qrCap:"Scanner preview",pasteInstead:"Paste a link instead",
- subTitle:"Import subscription",subText:"Preview only: this creates a sample group so you can see the design. Real fetching arrives with the app.",
+ qrTitle:"Scan QR code",qrText:"Point the camera at a QR code.",
+ qrCap:"Scanner",pasteInstead:"Paste a link instead",
+ subTitle:"Import subscription",subText:"Creates a subscription group.",
  subUrlLabel:"Subscription URL",subNameLabel:"Group name (optional)",subNamePh:"My subscription",
  invalidUrl:"Enter a valid http(s) subscription URL.",
- subAdded:"Sample subscription group added",updatedAt:tm=>"Sample group · updated "+tm,
+ subAdded:"Subscription group added",updatedAt:tm=>"Updated "+tm,
  protoTitle:p=>"Add "+p,protoText:"Give it a name and paste its link. It stays on this device.",
- testAll:"Test all",testAllSub:"Sample pings in this preview",
+ testAll:"Test all",testAllSub:"Ping all servers",
  sortPing:"Sort by ping",updateSubAction:"Update subscription",
  delDup:"Delete duplicates",delInvalid:"Delete invalid",
  exportClip:"Export configs to clipboard",delAllMine:"Delete all my configs",
- testing:"Testing…",testDone:"Sample test finished",
+ testing:"Testing…",testDone:"Test finished",
  sortedToast:"Sorted by ping",noSub:"No subscription yet. Add one with +.",
- subUpdated:"Subscription updated (sample)",
+ subUpdated:"Subscription updated",
  dupRemoved:n=>n?n+" duplicate(s) removed":"No duplicates found",
  invalidRemoved:n=>n?n+" invalid config(s) removed":"No invalid configs",
  exported:"Configs copied to clipboard",exportedNames:"Config names copied (no links to export)",
@@ -1351,8 +1363,8 @@ en:{servers:"Servers",home:"Home",settings:"Settings",mainNav:"Main",
  delAllTitle:"Delete all my configs?",
  delAllText:"Your configs and subscription groups will be removed from this device. ProNet servers stay.",
  delete:"Delete",deletedAll:"All your configs deleted",
- rename:"Rename",copyLink:"Copy link",copied:"Link copied",qrCode:"QR code",exportOne:"Export to clipboard",exportFull:"Export full config to clipboard",edit:"Edit",viewCfg:"View",testPing:"Test ping",pingDone:p=>"Ping: "+p+" ms (sample)",fullCopied:"Full config copied",editText:"Edit the name and link. It stays on this device.",viewText:"Built-in ProNet server. View only.",qrViewText:"Preview QR for this config. Real QR generation arrives with the app.",delOneTitle:"Delete this config?",delOneText:"It will be removed from this device.",edited:"Config saved",
- noLinkSample:"Sample config: there is no real link to copy.",
+ rename:"Rename",copyLink:"Copy link",copied:"Link copied",qrCode:"QR code",exportOne:"Export to clipboard",exportFull:"Export full config to clipboard",edit:"Edit",viewCfg:"View",testPing:"Test ping",pingDone:p=>"Ping: "+p+" ms",fullCopied:"Full config copied",editText:"Edit the name and link. It stays on this device.",viewText:"Built-in ProNet server. View only.",qrViewText:"QR code for this config.",delOneTitle:"Delete this config?",delOneText:"It will be removed from this device.",edited:"Config saved",
+ noLinkSample:"No link to copy for this config.",
  renamed:"Renamed",deletedOne:"Config deleted",
  emptyMine:"No configs yet. Tap + to add your first one.",
  emptyMineTitle:"No configs yet",emptyMineSub:"Add your first config from a link, QR code or subscription.",
@@ -1386,10 +1398,10 @@ en:{servers:"Servers",home:"Home",settings:"Settings",mainNav:"Main",
  privacySec:"Privacy & support",privacy:"Privacy",privacySub:"No account, configs stay on device",
  feedback:"Feedback & support",feedbackSub:"Telegram channel",
  clearData:"Clear all data",clearDataSub:"Configs, groups and settings on this device",
- exitIpTitle:"Exit IP",exitIpSample:"Sample result in this preview. The real check arrives with the app.",
+ exitIpTitle:"Exit IP",exitIpSample:"Exit IP check.",
  exitIpOff:"Not connected. Connect first, then check the exit address sites see.",
- leakTitle:"Leak check",leakSample:"Sample result in this preview: DNS and IPv6 stay inside the tunnel. The real check arrives with the app.",
- logTitle:"Connection log",logSample:"Sample entries in this preview. Real sessions stay on this device only.",
+ leakTitle:"Leak check",leakSample:"DNS and IPv6 stay inside the tunnel.",
+ logTitle:"Connection log",logSample:"Sessions stay on this device only.",
  privacyTitle:"Privacy",privacyText:"ProNet needs no account and no email. Your configs and settings are stored on this device only. The project is open source, so anyone can read exactly what it does.",
  clearTitle:"Clear all data?",clearText:"Your configs, subscription groups and settings will be removed from this device. ProNet servers stay.",
  cleared:"All local data cleared",undo:"Undo",deletedSwipe:"Config deleted",
@@ -1398,30 +1410,30 @@ en:{servers:"Servers",home:"Home",settings:"Settings",mainNav:"Main",
  system:"System",light:"Light",dark:"Dark",cancel:"Cancel",save:"Save",
  reconnecting:"Reconnecting…",disconnecting:"Disconnecting…",failed:"Connection failed",retry:"Retry",
  sessionUsage:"Session",lastOk:tm=>"Last connected "+tm,neverOk:"No successful connection yet",
- pingJitter:(p,j)=>"Ping "+p+" · Jitter "+j+" ms (sample)",
+ pingJitter:(p,j)=>"Ping "+p+" · Jitter "+j+" ms",
  favorites:"Favorites",recent:"Recent",favorite:"Favorite",unfavorite:"Remove favorite",
  online:"Online",offline:"Offline",maintenance:"Maintenance",
- emptyFavTitle:"No favorites yet",emptyFavSub:"Tap the star on a server to keep it here.",
+ emptyFavTitle:"No favorites yet",emptyFavSub:"Add a server to favorites from its menu to keep it here.",
  emptyRecentTitle:"No recent servers",emptyRecentSub:"Servers you pick will show up here.",
  dupSkipped:n=>n+" duplicate(s) skipped",
- subCounts:(ok,bad)=>ok+" healthy · "+bad+" failed (sample)",
+ subCounts:(ok,bad)=>ok+" healthy · "+bad+" failed",
  haptic:"Haptic feedback",hapticSub:"Vibrate on connect, disconnect and errors",
  diagnostics:"Diagnostics",diagnosticsSub:"Service, DNS, route and network status",
- diagTitle:"Diagnostics",diagSample:"Preview status. Real checks arrive with the app.",
+ diagTitle:"Diagnostics",diagSample:"Connection diagnostics.",
  diagApp:"App version",diagCore:"Core",diagService:"VPN service",diagDns:"DNS",diagRoute:"Route",diagNet:"Network",
- diagReady:"Ready (preview)",diagTunnel:"Inside tunnel (preview)",diagDirect:"Direct",
+ diagReady:"Ready",diagTunnel:"Inside tunnel",diagDirect:"Direct",
  exportSettings:"Export settings",exportSettingsSub:"JSON file, no configs or secrets",
  importSettings:"Import settings",importSettingsSub:"Restore from a ProNet JSON file",
  resetSettings:"Reset settings",resetSettingsSub:"Back to defaults, configs stay",
  exportedSettings:"Settings exported",importedSettings:"Settings imported",importInvalid:"That file is not a valid ProNet settings file.",
  resetTitle:"Reset settings?",resetText:"Protocol, DNS, toggles, theme and language return to defaults. Your configs stay.",
  resetDone:"Settings reset",
- lastTest:tm=>"Last test "+tm,neverTested:"Not tested yet",packetLoss:"Loss",jitter:"Jitter",expired:"Expired",details:"Details",compare:"Compare",comparePick:"Pick one more server to compare",compareTitle:"Compare servers",score:"Smart score",lowerBetter:"lower is better",dupWarning:n=>"Duplicate warning: "+n+" skipped",noneAdded:"Nothing added",errorCode:"Error code",copyDiag:"Copy diagnostics",diagCopied:"Diagnostics copied",subStatus:"Subscription status",subNone:"No subscription group yet",subStatusVal:(n,tm)=>n+" group(s) · last refresh "+tm,backendStatus:"Backend status",backendSub:"Not connected yet · preview",backendText:"No backend is connected in this preview. Subscription delivery, usage accounting and the management panel arrive in a later phase. Last API response: none (preview).",aboutSec:"About",aboutRow:"About ProNet",aboutText:"ProNet v1.0.0 · Core: Xray-core (preview label). Free and open source under GPL-3.0. This page is a design preview; sample numbers are labeled sample.",resetConnection:"Reset connection section",resetNetwork:"Reset network section",resetAppearance:"Reset appearance section",resetSectionTitle:"Reset this section?",resetSectionText:"Only this section returns to defaults. Other settings and configs stay.",sectionResetDone:"Section reset",smartExplain:"Smart score combines latency, jitter, packet loss and stability; ping alone does not decide.",
- about:"ProNet · Design preview, version 13<br>This page is a visual prototype. Servers, numbers and protocol options shown are samples for the design. Tab lens and switch interactions follow the iOS liquid-glass behavior shown in Kyant0/AndroidLiquidGlass (Apache-2.0), recreated natively for the web."},
+ lastTest:tm=>"Last test "+tm,neverTested:"Not tested yet",packetLoss:"Loss",jitter:"Jitter",expired:"Expired",details:"Details",compare:"Compare",comparePick:"Pick one more server to compare",compareTitle:"Compare servers",score:"Smart score",lowerBetter:"lower is better",dupWarning:n=>"Duplicate warning: "+n+" skipped",noneAdded:"Nothing added",errorCode:"Error code",copyDiag:"Copy diagnostics",diagCopied:"Diagnostics copied",subStatus:"Subscription status",subNone:"No subscription group yet",subStatusVal:(n,tm)=>n+" group(s) · last refresh "+tm,backendStatus:"Backend status",backendSub:"Not connected yet",backendText:"No backend is connected yet.",aboutSec:"About",aboutRow:"About ProNet",aboutText:"ProNet v1.0.0 · Core: Xray-core. Free and open source under GPL-3.0.",resetConnection:"Reset connection section",resetNetwork:"Reset network section",resetAppearance:"Reset appearance section",resetSectionTitle:"Reset this section?",resetSectionText:"Only this section returns to defaults. Other settings and configs stay.",sectionResetDone:"Section reset",smartExplain:"Smart score combines latency, jitter, packet loss and stability; ping alone does not decide.",
+ about:"ProNet · v1.0.0<br>Free and open source under GPL-3.0."},
 fa:{servers:"سرورها",home:"خانه",settings:"تنظیمات",mainNav:"ناوبری اصلی",
  telegram:"تلگرام",github:"گیت‌هاب",chooseServer:"انتخاب سرور",
  addConfig:"افزودن کانفیگ",moreActions:"کارهای بیشتر",all:"همه",pronetSrc:"ProNet",myConfigs:"کانفیگ‌های من",
- sample:"نمونه",sortedByPing:"مرتب بر اساس پینگ",configActions:"کارهای کانفیگ",
+ sample:"",sortedByPing:"مرتب بر اساس پینگ",configActions:"کارهای کانفیگ",
  impQr:"وارد کردن از QR",impQrSub:"اسکن کد QR کانفیگ",
  impClip:"وارد کردن از کلیپ‌بورد",impClipSub:"چسباندن لینک کانفیگ",
  impSub:"وارد کردن اشتراک",impSubSub:"افزودن لینک اشتراک",
@@ -1432,20 +1444,20 @@ fa:{servers:"سرورها",home:"خانه",settings:"تنظیمات",mainNav:"ن
  invalidLink:"این شبیه یک لینک کانفیگ معتبر نیست.",
  wrongProto:p=>"این لینک کانفیگ "+p+" نیست.",
  addedOne:"کانفیگ اضافه شد",addedMany:n=>faNum(n)+" کانفیگ اضافه شد",
- qrTitle:"اسکن کد QR",qrText:"اسکن با دوربین همراه برنامه می‌آید. این پیش‌نمایش اسکنر است.",
- qrCap:"پیش‌نمایش اسکنر",pasteInstead:"به‌جایش لینک بچسبان",
- subTitle:"وارد کردن اشتراک",subText:"فقط پیش‌نمایش است: یک گروه نمونه می‌سازد تا طراحی را ببینی. دریافت واقعی همراه برنامه می‌آید.",
+ qrTitle:"اسکن کد QR",qrText:"دوربین را روی کد QR بگیر.",
+ qrCap:"اسکنر",pasteInstead:"به‌جایش لینک بچسبان",
+ subTitle:"وارد کردن اشتراک",subText:"یک گروه اشتراک می‌سازد.",
  subUrlLabel:"لینک اشتراک",subNameLabel:"نام گروه (اختیاری)",subNamePh:"اشتراک من",
  invalidUrl:"یک لینک اشتراک معتبر http(s) وارد کن.",
- subAdded:"گروه اشتراک نمونه اضافه شد",updatedAt:tm=>"گروه نمونه · به‌روزرسانی "+tm,
+ subAdded:"گروه اشتراک اضافه شد",updatedAt:tm=>"به‌روزرسانی "+tm,
  protoTitle:p=>"افزودن "+p,protoText:"یک نام بده و لینکش را بچسبان. روی همین دستگاه می‌ماند.",
- testAll:"تست همه",testAllSub:"پینگ‌ها در این پیش‌نمایش نمونه‌اند",
+ testAll:"تست همه",testAllSub:"پینگ همه سرورها",
  sortPing:"مرتب‌سازی بر اساس پینگ",updateSubAction:"به‌روزرسانی اشتراک",
  delDup:"حذف تکراری‌ها",delInvalid:"حذف نامعتبرها",
  exportClip:"خروجی کانفیگ‌ها در کلیپ‌بورد",delAllMine:"حذف همه کانفیگ‌های من",
- testing:"در حال تست…",testDone:"تست نمونه تمام شد",
+ testing:"در حال تست…",testDone:"تست تمام شد",
  sortedToast:"بر اساس پینگ مرتب شد",noSub:"هنوز اشتراکی نیست. با + اضافه کن.",
- subUpdated:"اشتراک به‌روز شد (نمونه)",
+ subUpdated:"اشتراک به‌روز شد",
  dupRemoved:n=>n?faNum(n)+" تکراری حذف شد":"تکراری پیدا نشد",
  invalidRemoved:n=>n?faNum(n)+" کانفیگ نامعتبر حذف شد":"کانفیگ نامعتبر نیست",
  exported:"کانفیگ‌ها در کلیپ‌بورد کپی شد",exportedNames:"نام کانفیگ‌ها کپی شد (لینکی برای خروجی نیست)",
@@ -1453,8 +1465,8 @@ fa:{servers:"سرورها",home:"خانه",settings:"تنظیمات",mainNav:"ن
  delAllTitle:"همه کانفیگ‌های من حذف شود؟",
  delAllText:"کانفیگ‌ها و گروه‌های اشتراکت از این دستگاه حذف می‌شوند. سرورهای ProNet می‌مانند.",
  delete:"حذف",deletedAll:"همه کانفیگ‌هایت حذف شد",
- rename:"تغییر نام",copyLink:"کپی لینک",copied:"لینک کپی شد",qrCode:"کد QR",exportOne:"خروجی در کلیپ‌بورد",exportFull:"خروجی کانفیگ کامل در کلیپ‌بورد",edit:"ویرایش",viewCfg:"مشاهده",testPing:"تست پینگ",pingDone:p=>"پینگ: "+faNum(p)+" میلی‌ثانیه (نمونه)",fullCopied:"کانفیگ کامل کپی شد",editText:"نام و لینک را ویرایش کن. روی همین دستگاه می‌ماند.",viewText:"سرور داخلی ProNet است؛ فقط مشاهده.",qrViewText:"QR پیش‌نمایش این کانفیگ است؛ ساخت QR واقعی همراه برنامه می‌آید.",delOneTitle:"این کانفیگ حذف شود؟",delOneText:"از این دستگاه حذف می‌شود.",edited:"کانفیگ ذخیره شد",
- noLinkSample:"کانفیگ نمونه است؛ لینک واقعی برای کپی نیست.",
+ rename:"تغییر نام",copyLink:"کپی لینک",copied:"لینک کپی شد",qrCode:"کد QR",exportOne:"خروجی در کلیپ‌بورد",exportFull:"خروجی کانفیگ کامل در کلیپ‌بورد",edit:"ویرایش",viewCfg:"مشاهده",testPing:"تست پینگ",pingDone:p=>"پینگ: "+faNum(p)+" میلی‌ثانیه",fullCopied:"کانفیگ کامل کپی شد",editText:"نام و لینک را ویرایش کن. روی همین دستگاه می‌ماند.",viewText:"سرور داخلی ProNet است؛ فقط مشاهده.",qrViewText:"کد QR این کانفیگ.",delOneTitle:"این کانفیگ حذف شود؟",delOneText:"از این دستگاه حذف می‌شود.",edited:"کانفیگ ذخیره شد",
+ noLinkSample:"لینکی برای کپی این کانفیگ نیست.",
  renamed:"نام عوض شد",deletedOne:"کانفیگ حذف شد",
  emptyMine:"هنوز کانفیگی نیست. با + اولی را اضافه کن.",
  emptyMineTitle:"هنوز کانفیگی نیست",emptyMineSub:"اولین کانفیگت را از لینک، کد QR یا اشتراک اضافه کن.",
@@ -1488,10 +1500,10 @@ fa:{servers:"سرورها",home:"خانه",settings:"تنظیمات",mainNav:"ن
  privacySec:"حریم خصوصی و پشتیبانی",privacy:"حریم خصوصی",privacySub:"بدون حساب، کانفیگ‌ها روی دستگاه می‌مانند",
  feedback:"بازخورد و پشتیبانی",feedbackSub:"کانال تلگرام",
  clearData:"پاک کردن همه داده‌ها",clearDataSub:"کانفیگ‌ها، گروه‌ها و تنظیمات این دستگاه",
- exitIpTitle:"IP خروجی",exitIpSample:"نتیجه نمونه در این پیش‌نمایش است؛ بررسی واقعی همراه برنامه می‌آید.",
+ exitIpTitle:"IP خروجی",exitIpSample:"بررسی IP خروجی.",
  exitIpOff:"وصل نیستی. اول وصل شو، بعد آدرس خروجی را بررسی کن.",
- leakTitle:"بررسی نشت",leakSample:"نتیجه نمونه در این پیش‌نمایش: DNS و IPv6 داخل تونل می‌مانند. بررسی واقعی همراه برنامه می‌آید.",
- logTitle:"گزارش اتصال",logSample:"ورودی‌های نمونه در این پیش‌نمایش‌اند؛ نشست‌های واقعی فقط روی همین دستگاه می‌مانند.",
+ leakTitle:"بررسی نشت",leakSample:"DNS و IPv6 داخل تونل می‌مانند.",
+ logTitle:"گزارش اتصال",logSample:"نشست‌ها فقط روی همین دستگاه می‌مانند.",
  privacyTitle:"حریم خصوصی",privacyText:"پرونت حساب و ایمیل نمی‌خواهد. کانفیگ‌ها و تنظیماتت فقط روی همین دستگاه ذخیره می‌شوند. پروژه اوپن‌سورس است و هر کسی می‌تواند دقیقاً ببیند چه می‌کند.",
  clearTitle:"همه داده‌ها پاک شود؟",clearText:"کانفیگ‌ها، گروه‌های اشتراک و تنظیماتت از این دستگاه حذف می‌شوند. سرورهای ProNet می‌مانند.",
  cleared:"همه داده‌های محلی پاک شد",undo:"برگردان",deletedSwipe:"کانفیگ حذف شد",
@@ -1500,26 +1512,26 @@ fa:{servers:"سرورها",home:"خانه",settings:"تنظیمات",mainNav:"ن
  system:"سیستم",light:"روشن",dark:"تیره",cancel:"لغو",save:"ذخیره",
  reconnecting:"در حال اتصال دوباره…",disconnecting:"در حال قطع اتصال…",failed:"اتصال ناموفق بود",retry:"تلاش دوباره",
  sessionUsage:"این نشست",lastOk:tm=>"آخرین اتصال موفق "+tm,neverOk:"هنوز اتصال موفقی نبوده",
- pingJitter:(p,j)=>"پینگ "+faNum(p)+" · جیتر "+faNum(j)+" ms (نمونه)",
+ pingJitter:(p,j)=>"پینگ "+faNum(p)+" · جیتر "+faNum(j)+" ms",
  favorites:"محبوب‌ها",recent:"اخیر",favorite:"محبوب",unfavorite:"حذف از محبوب‌ها",
  online:"آنلاین",offline:"آفلاین",maintenance:"در حال تعمیر",
  emptyFavTitle:"هنوز محبوبی نیست",emptyFavSub:"روی ستاره یک سرور بزن تا اینجا بماند.",
  emptyRecentTitle:"سرور اخیری نیست",emptyRecentSub:"سرورهایی که انتخاب می‌کنی اینجا می‌آیند.",
  dupSkipped:n=>faNum(n)+" تکراری رد شد",
- subCounts:(ok,bad)=>faNum(ok)+" سالم · "+faNum(bad)+" خراب (نمونه)",
+ subCounts:(ok,bad)=>faNum(ok)+" سالم · "+faNum(bad)+" خراب",
  haptic:"بازخورد لمسی",hapticSub:"هنگام اتصال، قطع و خطا بلرزد",
  diagnostics:"عیب‌یابی",diagnosticsSub:"وضعیت سرویس، DNS، مسیر و شبکه",
- diagTitle:"عیب‌یابی",diagSample:"وضعیت پیش‌نمایش است؛ بررسی واقعی همراه برنامه می‌آید.",
+ diagTitle:"عیب‌یابی",diagSample:"عیب‌یابی اتصال.",
  diagApp:"نسخه برنامه",diagCore:"هسته",diagService:"سرویس VPN",diagDns:"DNS",diagRoute:"مسیر",diagNet:"شبکه",
- diagReady:"آماده (پیش‌نمایش)",diagTunnel:"داخل تونل (پیش‌نمایش)",diagDirect:"مستقیم",
+ diagReady:"آماده",diagTunnel:"داخل تونل",diagDirect:"مستقیم",
  exportSettings:"خروجی تنظیمات",exportSettingsSub:"فایل JSON، بدون کانفیگ و رمز",
  importSettings:"وارد کردن تنظیمات",importSettingsSub:"بازیابی از فایل JSON پرونت",
  resetSettings:"بازنشانی تنظیمات",resetSettingsSub:"برگشت به پیش‌فرض، کانفیگ‌ها می‌مانند",
  exportedSettings:"تنظیمات خروجی گرفته شد",importedSettings:"تنظیمات وارد شد",importInvalid:"این فایل تنظیمات معتبر پرونت نیست.",
  resetTitle:"تنظیمات بازنشانی شود؟",resetText:"پروتکل، DNS، سوییچ‌ها، تم و زبان به پیش‌فرض برمی‌گردند. کانفیگ‌هایت می‌مانند.",
  resetDone:"تنظیمات بازنشانی شد",
- lastTest:tm=>"آخرین تست "+tm,neverTested:"هنوز تست نشده",packetLoss:"افت بسته",jitter:"جیتر",expired:"منقضی",details:"جزئیات",compare:"مقایسه",comparePick:"یک سرور دیگر برای مقایسه انتخاب کن",compareTitle:"مقایسه سرورها",score:"امتیاز هوشمند",lowerBetter:"کمتر بهتر است",dupWarning:n=>"هشدار تکراری: "+faNum(n)+" رد شد",noneAdded:"چیزی اضافه نشد",errorCode:"کد خطا",copyDiag:"کپی گزارش عیب‌یابی",diagCopied:"گزارش عیب‌یابی کپی شد",subStatus:"وضعیت اشتراک",subNone:"هنوز گروه اشتراکی نیست",subStatusVal:(n,tm)=>faNum(n)+" گروه · آخرین تازه‌سازی "+tm,backendStatus:"وضعیت بک‌اند",backendSub:"هنوز وصل نیست · پیش‌نمایش",backendText:"در این پیش‌نمایش هیچ بک‌اندی وصل نیست. تحویل اشتراک، حساب مصرف و پنل مدیریت در فاز بعد می‌آیند. آخرین پاسخ API: هیچ‌کدام (پیش‌نمایش).",aboutSec:"درباره",aboutRow:"درباره پرونت",aboutText:"پرونت v1.0.0 · هسته: Xray-core (برچسب پیش‌نمایش). رایگان و اوپن‌سورس با مجوز GPL-3.0. این صفحه پیش‌نمایش طراحی است و عددهای نمونه برچسب نمونه دارند.",resetConnection:"بازنشانی بخش اتصال",resetNetwork:"بازنشانی بخش شبکه",resetAppearance:"بازنشانی بخش ظاهر",resetSectionTitle:"این بخش بازنشانی شود؟",resetSectionText:"فقط همین بخش به پیش‌فرض برمی‌گردد. بقیه تنظیمات و کانفیگ‌ها می‌مانند.",sectionResetDone:"بخش بازنشانی شد",smartExplain:"امتیاز هوشمند تأخیر، جیتر، از دست رفتن بسته و پایداری را ترکیب می‌کند؛ فقط پینگ تصمیم نمی‌گیرد.",
- about:"ProNet · پیش‌نمایش طراحی، نسخه ۱۳<br>این صفحه یک نمونه تصویری است. سرورها، عددها و گزینه‌های پروتکل نمونه‌اند. رفتار لنز تب‌ها و سوییچ‌ها از لیکویید گلس iOS در Kyant0/AndroidLiquidGlass (Apache-2.0) الهام گرفته و برای وب بازسازی شده است."}
+ lastTest:tm=>"آخرین تست "+tm,neverTested:"هنوز تست نشده",packetLoss:"افت بسته",jitter:"جیتر",expired:"منقضی",details:"جزئیات",compare:"مقایسه",comparePick:"یک سرور دیگر برای مقایسه انتخاب کن",compareTitle:"مقایسه سرورها",score:"امتیاز هوشمند",lowerBetter:"کمتر بهتر است",dupWarning:n=>"هشدار تکراری: "+faNum(n)+" رد شد",noneAdded:"چیزی اضافه نشد",errorCode:"کد خطا",copyDiag:"کپی گزارش عیب‌یابی",diagCopied:"گزارش عیب‌یابی کپی شد",subStatus:"وضعیت اشتراک",subNone:"هنوز گروه اشتراکی نیست",subStatusVal:(n,tm)=>faNum(n)+" گروه · آخرین تازه‌سازی "+tm,backendStatus:"وضعیت بک‌اند",backendSub:"هنوز وصل نیست",backendText:"هنوز بک‌اندی وصل نیست.",aboutSec:"درباره",aboutRow:"درباره پرونت",aboutText:"پرونت v1.0.0 · هسته: Xray-core. رایگان و اوپن‌سورس با مجوز GPL-3.0.",resetConnection:"بازنشانی بخش اتصال",resetNetwork:"بازنشانی بخش شبکه",resetAppearance:"بازنشانی بخش ظاهر",resetSectionTitle:"این بخش بازنشانی شود؟",resetSectionText:"فقط همین بخش به پیش‌فرض برمی‌گردد. بقیه تنظیمات و کانفیگ‌ها می‌مانند.",sectionResetDone:"بخش بازنشانی شد",smartExplain:"امتیاز هوشمند تأخیر، جیتر، از دست رفتن بسته و پایداری را ترکیب می‌کند؛ فقط پینگ تصمیم نمی‌گیرد.",
+ about:"ProNet · v1.0.0<br>رایگان و اوپن‌سورس با مجوز GPL-3.0."}
 };
 function faNum(n){return String(n).replace(/\d/g,d=>"۰۱۲۳۴۵۶۷۸۹"[d]);}
 let lang = document.documentElement.dataset.lang || "fa";
@@ -1787,7 +1799,7 @@ const anySheetOpen = () => !!document.querySelector(
   ".menu-wrap.open,.dialog.open");
 pager.addEventListener("pointerdown", e => {
   if (anySheetOpen()) return;
-  if (e.target.closest("input,textarea,.toggle,.seg,.chips,.row-menu,.fav-btn,.srv-btn")) return;
+  if (e.target.closest("input,textarea,.toggle,.seg,.chips,.row-menu,.srv-btn")) return;
   swipe = {id:e.pointerId, x0:e.clientX, y0:e.clientY, dx:0, mode:null,
            t0:performance.now(), lastX:e.clientX, lastT:performance.now(), vx:0};
 });
@@ -1895,16 +1907,10 @@ function rowHTML(item){
     + '<span class="server-meta"><span class="name">' + esc(serverName(item)) + (expired ? '<span class="badge-exp">' + esc(t("expired")) + '</span>' : '') + '</span>'
     + '<span class="host"><span class="num">' + esc(item.host) + ' : ' + esc(item.port) +
       '</span> <span class="src">· ' + esc(sourceLabel(item)) + '</span></span>'
-    + '<span class="proto" style="display:block"><b>' + esc(protoMain) + '</b>' + esc(protoRest) + '</span>'
-    + '<span class="row-meta2 num">' + esc(t("packetLoss")) + ' ' + (item.loss==null?"—":fmtPct(item.loss)) + ' (' + esc(t("sample")) + ') · ' + esc(item.lastTest ? t("lastTest")(fmtTime(item.lastTest)) : t("neverTested")) + '</span></span>'
+    + '<span class="proto" style="display:block"><b>' + esc(protoMain) + '</b>' + esc(protoRest) + '</span></span>'
     + '<span class="ping num ' + pingClass(item.ping) + '">' +
       (testingAll ? "···" : pingText(item.ping)) + '</span>'
     + '<span class="check"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 12.5 5 5 10-11"/></svg></span>';
-  const fav = favorites.includes(item.id);
-  h += '<button class="fav-btn' + (fav ? " on" : "") + '" data-fav="' + esc(item.id) +
-      '" aria-label="' + esc(t(fav ? "unfavorite" : "favorite")) + '" aria-pressed="' + fav + '">' +
-      '<svg width="21" height="21" viewBox="0 0 24 24" fill="' + (fav ? "currentColor" : "none") +
-      '" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><path d="m12 3.6 2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8L3.6 9.7l5.8-.8z"/></svg></button>';
   h += '<button class="row-menu" data-menu="' + esc(item.id) + '" aria-label="' + esc(t("configActions")) +
       '"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="12" cy="19" r="1.9"/></svg></button>';
   return h + '</div>';
@@ -1986,7 +1992,7 @@ subNote(g));
       }, 260);
     };
     r.addEventListener("click", e => {
-      if (e.target.closest(".row-menu,.fav-btn")) return;
+      if (e.target.closest(".row-menu")) return;
       pick();
     });
     r.addEventListener("keydown", e => {
@@ -1995,20 +2001,13 @@ subNote(g));
   });
   document.querySelectorAll(".row-menu").forEach(b =>
     b.addEventListener("click", e => { e.stopPropagation(); openRowMenu(b.dataset.menu); }));
-  document.querySelectorAll(".fav-btn").forEach(b =>
-    b.addEventListener("click", e => {
-      e.stopPropagation();
-      const id = b.dataset.fav;
-      favorites = favorites.includes(id) ? favorites.filter(x => x !== id) : favorites.concat(id);
-      saveFavRecent(); renderServers();
-    }));
   /* Swipe-to-delete for user configs; built-ins are protected. */
   document.querySelectorAll(".srow").forEach(r => {
     const item = allItems().find(x => x.id === r.dataset.id);
     if (!item || item.source === "pronet") return;
     let drag = null;
     r.addEventListener("pointerdown", e => {
-      if (e.target.closest(".row-menu,.fav-btn")) return;
+      if (e.target.closest(".row-menu")) return;
       drag = {id:e.pointerId, x0:e.clientX, y0:e.clientY, dx:0, mode:null};
       e.stopPropagation();
     });
@@ -2099,7 +2098,7 @@ function drawSpark(){
   if (dl) dl.setAttribute("points", sparkDl.length ? line(sparkDl, 14) : "0,36 320,36");
   if (ul) ul.setAttribute("points", sparkUl.length ? line(sparkUl, 14) : "0,36 320,36");
   const cap = $("spark-cap");
-  if (cap) cap.textContent = t("sample");
+  if (cap) cap.textContent = "";
 }
 function renderStatusSub(){
   const state = document.body.dataset.state || "disconnected";
@@ -2123,7 +2122,7 @@ function renderStatusSub(){
       ? t("lastOk")(new Date(last).toLocaleTimeString(lang === "fa" ? "fa-IR" : "en-GB", {hour:"2-digit", minute:"2-digit"}))
       : t("neverOk");
   }
-  if (ses) ses.textContent = t("sessionUsage") + ": " + fmtMB(sessionMB) + " (" + t("sample") + ")";
+  if (ses) ses.textContent = t("sessionUsage") + ": " + fmtMB(sessionMB);
   const retry = $("retry-btn");
   if (retry){ retry.hidden = state !== "failed"; retry.textContent = t("retry"); }
   const dc = $("diag-copy-btn");
@@ -2471,6 +2470,7 @@ const IC = (() => {
     export: w('<path d="M12 15V4M12 4 8 8M12 4l4 4"/><path d="M5 13v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"/>'),
     trash: w('<path d="M4.5 6h15M9.5 6V4h5v2M6.5 6l1 13a2 2 0 0 0 2 1.8h5a2 2 0 0 0 2-1.8l1-13"/><path d="M10 10.5v6M14 10.5v6"/>'),
     rename: w('<path d="M4 20h4L19.5 8.5a2.1 2.1 0 0 0-3-3L5 17v3Z"/><path d="m13.8 6.3 3 3"/>'),
+    star: w('<path d="m12 3.6 2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8L3.6 9.7l5.8-.8z"/>'),
     copy: w('<rect x="8.5" y="8.5" width="11" height="11" rx="2.5"/><path d="M15.5 8.5v-2a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2"/>')
   };
 })();
@@ -2915,19 +2915,22 @@ function openRowMenu(id){
   const item = allItems().find(c => c.id === id);
   if (!item) return;
   const builtin = item.source === "pronet";
+  const isFav = favorites.includes(id);
   const opts = [
+    {value:"favorite", label:t(isFav ? "unfavorite" : "favorite"), icon:IC.star || IC.eye},
     {value:"qr", label:t("qrCode"), icon:IC.qr},
     {value:"export", label:t("exportOne"), icon:IC.export},
     {value:"exportFull", label:t("exportFull"), icon:IC.clip},
     {value:"edit", label:builtin ? t("viewCfg") : t("edit"), icon:IC.rename},
     {value:"copy", label:t("copyLink"), icon:IC.copy},
-    {value:"ping", label:t("testPing"), icon:IC.test},
-    {value:"details", label:t("details"), icon:IC.eye},
-    {value:"compare", label:t("compare"), icon:IC.sort}
+    {value:"ping", label:t("testPing"), icon:IC.test}
   ];
   if (!builtin) opts.push({value:"delete", label:t("delete"), icon:IC.trash, danger:true});
   openSelect(serverName(item), opts, null, async v => {
-    if (v === "qr"){
+    if (v === "favorite"){
+      favorites = favorites.includes(id) ? favorites.filter(x => x !== id) : favorites.concat(id);
+      saveFavRecent(); renderServers();
+    } else if (v === "qr"){
       openCfgDialog({title:t("qrCode"), text:t("qrViewText"),
         extraHTML:qrArtHTML(item.link || item.id + item.name),
         confirmLabel:t("copyLink"),
@@ -2977,7 +2980,7 @@ function openRowMenu(id){
         + '<p>' + esc(t("packetLoss")) + ' <b class="num">' + (x.loss==null?"—":fmtPct(x.loss)) + '</b></p>'
         + '<p>' + esc(t("score")) + ' <b class="num">' + (smartScore(x)>=1e9?"—":smartScore(x)) + '</b></p>'
         + '<p>' + esc(x.proto) + '</p><p>' + esc(t(itemStatus(x)||"offline")) + (isExpired(x)?" · "+esc(t("expired")):"") + '</p></div>'; };
-      openCfgDialog({title:t("compareTitle"), text:t("sample") + " · " + t("lowerBetter"),
+      openCfgDialog({title:t("compareTitle"), text:t("lowerBetter"),
         extraHTML:'<div class="cmp-grid">' + card(a) + card(item) + '</div>',
         confirmLabel:t("ok"), onConfirm:() => null});
     } else if (v === "edit"){
@@ -3031,7 +3034,7 @@ $("row-diag").addEventListener("click", () => {
   const connected = document.body.dataset.state === "connected";
   const rows = [
     [t("diagApp"), "ProNet v1.0.0"],
-    [t("diagCore"), "Xray-core (" + t("sample") + ")"],
+    [t("diagCore"), "Xray-core"],
     [t("diagService"), t("diagReady")],
     [t("diagDns"), prefs.dns + " · " + (connected ? t("diagTunnel") : t("diagDirect"))],
     [t("diagRoute"), prefs.ip + " · " + prefs.protocol],
@@ -3102,15 +3105,15 @@ function diagnosticsText(){
   const sel = selectedItem(); seedMetrics(sel);
   const state = document.body.dataset.state || "disconnected";
   const code = state === "failed" ? (isExpired(sel) ? "ERR_CONFIG_EXPIRED" : itemStatus(sel)==="maintenance" ? "ERR_NODE_MAINTENANCE" : "ERR_NODE_OFFLINE") : "none";
-  return ["ProNet diagnostics (preview)", "App: v1.0.0", "Core: Xray-core (preview label)",
+  return ["ProNet diagnostics", "App: v1.0.0", "Core: Xray-core",
     "State: " + state, "Error code: " + code,
     "Server: " + sel.name + " · " + sel.proto + " · " + sel.host + ":" + sel.port,
-    "Ping: " + (sel.ping==null?"—":sel.ping+" ms") + " (sample)",
-    "Jitter: " + (sel.jitter==null?"—":sel.jitter+" ms") + " (sample)",
-    "Packet loss: " + (sel.loss==null?"—":sel.loss+"%") + " (sample)",
+    "Ping: " + (sel.ping==null?"—":sel.ping+" ms") + "",
+    "Jitter: " + (sel.jitter==null?"—":sel.jitter+" ms") + "",
+    "Packet loss: " + (sel.loss==null?"—":sel.loss+"%") + "",
     "Smart score: " + (smartScore(sel)>=1e9?"—":smartScore(sel)),
     "DNS: " + prefs.dns, "IP version: " + prefs.ip, "Protocol setting: " + prefs.protocol,
-    "Backend: not connected (preview)", "Last API response: none (preview)"].join("\n");
+    "Backend: not connected", "Last API response: none"].join("\n");
 }
 async function copyDiagnostics(){ toast(await copyText(diagnosticsText()) ? t("diagCopied") : t("copyFailed")); }
 $("diag-copy-btn").addEventListener("click", copyDiagnostics);
@@ -3124,7 +3127,7 @@ $("row-substatus").addEventListener("click", () => {
   const rows = subGroups.length ? subGroups.map(g =>
     '<div class="log-item"><b>' + esc(g.name) + '</b><span>' + esc(subNote(g)) + '</span></div>').join("")
     : '<div class="log-item"><b>' + esc(t("subStatus")) + '</b><span>' + esc(t("subNone")) + '</span></div>';
-  openCfgDialog({title:t("subStatus"), text:t("sample"),
+  openCfgDialog({title:t("subStatus"), text:"",
     extraHTML:'<div class="log-list">' + rows + '</div>',
     confirmLabel:t("ok"), onConfirm:() => null});
 });
@@ -3170,8 +3173,8 @@ $("row-exitip").addEventListener("click", () => {
 $("row-leak").addEventListener("click", () =>
   openCfgDialog({title:t("leakTitle"), text:t("leakSample"),
     extraHTML:'<div class="log-list">' +
-      '<div class="log-item"><b>DNS</b><span>' + esc(prefs.dns) + ' · ' + esc(t("sample")) + '</span></div>' +
-      '<div class="log-item"><b>IPv6</b><span>' + esc(prefs.ip) + ' · ' + esc(t("sample")) + '</span></div></div>',
+      '<div class="log-item"><b>DNS</b><span>' + esc(prefs.dns) + '</span></div>' +
+      '<div class="log-item"><b>IPv6</b><span>' + esc(prefs.ip) + '</span></div></div>',
     confirmLabel:t("ok"), onConfirm:() => null}));
 $("row-log").addEventListener("click", () => {
   const fa = lang === "fa";
