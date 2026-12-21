@@ -64,10 +64,13 @@ Honest limits of the preview:
 
 ### 3. Not built yet anywhere
 
-- Backend: a Rust API v1 now exists in
+- Backend: implemented in
   [MrtinMlr/pronet-server](https://github.com/MrtinMlr/pronet-server)
-  (devices, subscriptions, configs, nodes, usage accounting), tested but
-  not deployed yet; the management panel comes later on the same API.
+  (Rust API: devices, subscriptions, configs, nodes, counter-based usage
+  accounting, revocation propagation, audit log), with its integration
+  tests passing — but **not deployed** yet. VPS deployment is pending,
+  the admin panel is planned on the same API, and the VPN nodes are
+  separate infrastructure that is not connected to the backend yet.
 - Real leak protection tests, a real kill switch and split tunneling at the
   system level, encrypted config storage, and an iOS version.
 - Payment or paid plans are out of scope. ProNet is free and open source.
