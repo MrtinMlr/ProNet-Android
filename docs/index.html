@@ -707,6 +707,80 @@ html[data-theme="dark"] .srow .ping.dead{color:#ff7aa8}
 .chip::after{display:none}
 .qr-art{width:190px;height:190px;margin:4px auto 6px;border-radius:22px;background:#fff;padding:14px;display:grid;grid-template-columns:repeat(21,1fr);grid-template-rows:repeat(21,1fr)}
 .qr-art i{background:transparent}.qr-art i.on{background:#14161c;border-radius:1px}
+
+/* ===== v10: Diako review valid fixes ===== */
+/* Secondary text contrast (both themes) */
+:root{--label2:rgba(20,22,28,.72);--label3:rgba(20,22,28,.56)}
+html[data-theme="dark"]{--label2:rgba(232,238,250,.8);--label3:rgba(232,238,250,.62)}
+/* Dark Appearance segment: selected lens + label clearly readable */
+html[data-theme="dark"] .seg .seg-lens{
+  background:linear-gradient(135deg,rgba(96,150,240,.82),rgba(52,102,205,.72));
+  box-shadow:0 8px 22px rgba(20,70,180,.45),inset 0 1.5px 0 rgba(255,255,255,.55),
+    inset 0 -8px 14px rgba(8,30,90,.35),0 0 0 .5px rgba(160,195,255,.35)}
+html[data-theme="dark"] .seg button.on,html[data-theme="dark"] .seg button.hot{
+  color:#fff;font-weight:800;text-shadow:0 1px 6px rgba(0,20,70,.45)}
+/* Designed empty state */
+.empty{display:none;text-align:center;margin-top:20px;padding:36px 24px 30px;border-radius:32px}
+.empty .empty-ic{width:66px;height:66px;margin:0 auto 16px;border-radius:50%;
+  display:grid;place-items:center;color:var(--accent);
+  background:linear-gradient(140deg,rgba(90,162,240,.32),rgba(10,99,216,.18));
+  box-shadow:inset 0 1.5px 0 rgba(255,255,255,.75),inset 0 -10px 16px rgba(10,99,216,.16),
+    0 8px 22px rgba(10,99,216,.16)}
+html[data-theme="dark"] .empty .empty-ic{
+  background:linear-gradient(140deg,rgba(80,140,230,.4),rgba(30,80,170,.3));
+  box-shadow:inset 0 1.5px 0 rgba(255,255,255,.3),inset 0 -10px 16px rgba(0,20,70,.35),
+    0 8px 22px rgba(0,0,0,.35)}
+.empty h2{font-size:19px;font-weight:800;letter-spacing:-.015em}
+.empty p{font-size:14.5px;font-weight:500;color:var(--label2);line-height:1.55;margin:8px auto 20px;max-width:270px}
+.empty .empty-add{display:inline-flex;align-items:center;gap:8px;padding:14px 26px;border-radius:999px;
+  font-size:16px;font-weight:700;color:#fff;
+  background:linear-gradient(140deg,#2f9df0,#0a63d8);
+  box-shadow:0 10px 26px rgba(10,99,216,.34),inset 0 1.5px 0 rgba(255,255,255,.5);
+  transition:transform .35s var(--spring)}
+.empty .empty-add:active{transform:scale(.96)}
+/* Connect progress ring around the power button */
+.power svg.power-ring{position:absolute;inset:-11px;width:calc(100% + 22px);height:calc(100% + 22px);
+  transform:rotate(-90deg);opacity:0;transition:opacity .35s var(--ease);pointer-events:none}
+.power-ring .ring-track{fill:none;stroke:rgba(90,140,220,.22);stroke-width:3.4}
+html[data-theme="dark"] .power-ring .ring-track{stroke:rgba(130,175,255,.25)}
+.power-ring .ring-arc{fill:none;stroke:var(--accent);stroke-width:3.4;stroke-linecap:round;
+  stroke-dasharray:289;stroke-dashoffset:289;transition:stroke .35s var(--ease)}
+body[data-state="connecting"] .power-ring{opacity:1;animation:ringSpin 1.15s linear infinite}
+body[data-state="connecting"] .ring-arc{animation:ringDash 1.15s var(--ease) infinite}
+body[data-state="connecting"] #status-title{color:var(--accent)}
+body[data-state="connected"] .power-ring{opacity:1}
+body[data-state="connected"] .ring-arc{stroke:var(--green);stroke-dashoffset:0;
+  transition:stroke-dashoffset .6s var(--ease),stroke .35s var(--ease)}
+@keyframes ringSpin{to{transform:rotate(270deg)}}
+@keyframes ringDash{0%{stroke-dashoffset:250}55%{stroke-dashoffset:70}100%{stroke-dashoffset:250}}
+@media (prefers-reduced-motion:reduce){
+  body[data-state="connecting"] .power-ring{animation:none}
+  body[data-state="connecting"] .ring-arc{animation:none;stroke-dashoffset:110}
+}
+/* Sheets: safe bottom spacing, nav fully covered by the scrim */
+.menu-scrim{background:rgba(24,34,62,.42);
+  -webkit-backdrop-filter:blur(9px) saturate(140%);backdrop-filter:blur(9px) saturate(140%)}
+html[data-theme="dark"] .menu-scrim{background:rgba(4,8,20,.55)}
+.menu-wrap{bottom:calc(26px + env(safe-area-inset-bottom))}
+.menu-sheet{padding:10px 8px 14px;max-height:68dvh;max-height:68svh}
+.menu-cancel{padding:18px;margin-top:12px}
+.dialog{padding-bottom:calc(18px + env(safe-area-inset-bottom))}
+/* Last row/card fully clears the floating nav */
+.screen{padding-bottom:calc(134px + env(safe-area-inset-bottom))}
+#screen-home{padding-bottom:104px}
+@media (max-height:760px){#screen-home{padding-bottom:96px}}
+
+/* v10 follow-up: status text below the power button (Martin) */
+#screen-home .power-wrap{order:1;margin-top:auto;padding:10px 0 4px}
+#screen-home .status{order:2;margin-top:16px}
+#screen-home .server-card{order:3}
+#screen-home .speeds{order:4}
+#screen-home .usage{order:5}
+@media (max-height:760px){#screen-home .status{margin-top:10px}#screen-home .power-wrap{padding:6px 0 2px}}
+/* Segment labels stay above the lens so selected text stays readable */
+.seg button{z-index:3}
+.empty>*{position:relative;z-index:1}
+.menu-sheet{max-height:72dvh;max-height:72svh}
 </style>
 </head>
 <body data-state="disconnected" data-tab="home">
@@ -752,7 +826,12 @@ html[data-theme="dark"] .srow .ping.dead{color:#ff7aa8}
     </div>
     <div class="chips" id="chips" role="tablist"></div>
     <div id="server-lists"></div>
-    <p class="empty" id="empty" data-i18n="empty">Nothing here yet.</p>
+    <div class="empty glass" id="empty">
+      <span class="empty-ic" aria-hidden="true"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="12" cy="12" r="8.6"/><path d="M3.4 12h17.2M12 3.4c2.4 2.3 3.6 5.2 3.6 8.6s-1.2 6.3-3.6 8.6c-2.4-2.3-3.6-5.2-3.6-8.6s1.2-6.3 3.6-8.6Z"/></svg></span>
+      <h2 id="empty-title"></h2>
+      <p id="empty-sub"></p>
+      <button class="empty-add" id="empty-add"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg><span id="empty-add-label"></span></button>
+    </div>
   </section>
 
   <!-- Home -->
@@ -763,6 +842,7 @@ html[data-theme="dark"] .srow .ping.dead{color:#ff7aa8}
     <div class="power-wrap">
       <button class="power" id="power" aria-label="Connect">
         <span class="face"></span>
+        <svg class="power-ring" viewBox="0 0 100 100" aria-hidden="true"><circle class="ring-track" cx="50" cy="50" r="46"/><circle class="ring-arc" cx="50" cy="50" r="46"/></svg>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round">
           <path d="M12 3.2v7.6"/><path d="M6.3 6.1a8.2 8.2 0 1 0 11.4 0"/>
         </svg>
@@ -970,6 +1050,9 @@ en:{servers:"Servers",home:"Home",settings:"Settings",mainNav:"Main",
  noLinkSample:"Sample config: there is no real link to copy.",
  renamed:"Renamed",deletedOne:"Config deleted",
  emptyMine:"No configs yet. Tap + to add your first one.",
+ emptyMineTitle:"No configs yet",emptyMineSub:"Add your first config from a link, QR code or subscription.",
+ emptyGroupTitle:"This group is empty",emptyGroupSub:"Add a config and it will show up here.",
+ emptyAllTitle:"Nothing here yet",emptyAllSub:"Add a config to get started.",
  emptyGroup:"This group is empty.",
  emptyAll:"Nothing here yet.",
 
@@ -992,7 +1075,7 @@ en:{servers:"Servers",home:"Home",settings:"Settings",mainNav:"Main",
  everyH:h=>"Every "+h+" h",
  appearance:"Appearance",theme:"Theme",themeSub:"System follows your phone",
  system:"System",light:"Light",dark:"Dark",cancel:"Cancel",save:"Save",
- about:"ProNet · Design preview, version 9<br>This page is a visual prototype. Servers, numbers and protocol options shown are samples for the design. Tab lens and switch interactions follow the iOS liquid-glass behavior shown in Kyant0/AndroidLiquidGlass (Apache-2.0), recreated natively for the web."},
+ about:"ProNet · Design preview, version 10<br>This page is a visual prototype. Servers, numbers and protocol options shown are samples for the design. Tab lens and switch interactions follow the iOS liquid-glass behavior shown in Kyant0/AndroidLiquidGlass (Apache-2.0), recreated natively for the web."},
 fa:{servers:"سرورها",home:"خانه",settings:"تنظیمات",mainNav:"ناوبری اصلی",
  telegram:"تلگرام",github:"گیت‌هاب",chooseServer:"انتخاب سرور",
  addConfig:"افزودن کانفیگ",moreActions:"کارهای بیشتر",all:"همه",pronetSrc:"ProNet",myConfigs:"کانفیگ‌های من",
@@ -1032,6 +1115,9 @@ fa:{servers:"سرورها",home:"خانه",settings:"تنظیمات",mainNav:"ن
  noLinkSample:"کانفیگ نمونه است؛ لینک واقعی برای کپی نیست.",
  renamed:"نام عوض شد",deletedOne:"کانفیگ حذف شد",
  emptyMine:"هنوز کانفیگی نیست. با + اولی را اضافه کن.",
+ emptyMineTitle:"هنوز کانفیگی نیست",emptyMineSub:"اولین کانفیگت را از لینک، کد QR یا اشتراک اضافه کن.",
+ emptyGroupTitle:"این گروه خالی است",emptyGroupSub:"یک کانفیگ اضافه کن تا اینجا دیده شود.",
+ emptyAllTitle:"هنوز چیزی اینجا نیست",emptyAllSub:"برای شروع یک کانفیگ اضافه کن.",
  emptyGroup:"این گروه خالی است.",
  emptyAll:"هنوز چیزی اینجا نیست.",
 
@@ -1054,7 +1140,7 @@ fa:{servers:"سرورها",home:"خانه",settings:"تنظیمات",mainNav:"ن
  everyH:h=>"هر "+faNum(h)+" ساعت",
  appearance:"ظاهر",theme:"تم",themeSub:"سیستم از گوشی پیروی می‌کند",
  system:"سیستم",light:"روشن",dark:"تیره",cancel:"لغو",save:"ذخیره",
- about:"ProNet · پیش‌نمایش طراحی، نسخه ۹<br>این صفحه یک نمونه تصویری است. سرورها، عددها و گزینه‌های پروتکل نمونه‌اند. رفتار لنز تب‌ها و سوییچ‌ها از لیکویید گلس iOS در Kyant0/AndroidLiquidGlass (Apache-2.0) الهام گرفته و برای وب بازسازی شده است."}
+ about:"ProNet · پیش‌نمایش طراحی، نسخه ۱۰<br>این صفحه یک نمونه تصویری است. سرورها، عددها و گزینه‌های پروتکل نمونه‌اند. رفتار لنز تب‌ها و سوییچ‌ها از لیکویید گلس iOS در Kyant0/AndroidLiquidGlass (Apache-2.0) الهام گرفته و برای وب بازسازی شده است."}
 };
 function faNum(n){return String(n).replace(/\d/g,d=>"۰۱۲۳۴۵۶۷۸۹"[d]);}
 let lang = document.documentElement.dataset.lang || "fa";
@@ -1408,8 +1494,11 @@ function renderServers(){
   $("server-lists").innerHTML = html;
   const emptyEl = $("empty");
   emptyEl.style.display = html ? "none" : "block";
-  emptyEl.textContent = activeFilter === "mine" ? t("emptyMine")
-    : activeFilter !== "all" && activeFilter !== "pronet" ? t("emptyGroup") : t("emptyAll");
+  const ek = activeFilter === "mine" ? "emptyMine"
+    : activeFilter !== "all" && activeFilter !== "pronet" ? "emptyGroup" : "emptyAll";
+  $("empty-title").textContent = t(ek + "Title");
+  $("empty-sub").textContent = t(ek + "Sub");
+  $("empty-add-label").textContent = t("addConfig");
   document.querySelectorAll(".srow").forEach(r => {
     const pick = () => {
       selectedId = r.dataset.id;
@@ -1993,6 +2082,8 @@ $("srv-add").addEventListener("click", () =>
     else if (v === "sub") openSubscriptionDialog();
     else openProtoDialog(v);
   }));
+
+$("empty-add").addEventListener("click", () => $("srv-add").click());
 
 /* ---- overflow actions ---- */
 function testAll(){
