@@ -973,6 +973,67 @@ html[data-theme="dark"] .srv-btn{background:linear-gradient(135deg,rgba(52,66,98
 .srv-btn::after{display:none}
 .row-meta2{display:none}
 #screen-home .spark{display:none}
+
+/* ===== v15: header bubble clarity, status lower, nav lens fix ===== */
+/* Nothing behind the header bubble: every wrapper fully transparent,
+   the capsule itself is the only glass, clearly defined as a pill. */
+.phone,.pager{background:transparent!important;box-shadow:none!important}
+.app-header{border-radius:999px;
+  background:linear-gradient(135deg,rgba(255,255,255,.46),rgba(255,255,255,.24) 45%,rgba(255,255,255,.36));
+  -webkit-backdrop-filter:blur(18px) saturate(185%);backdrop-filter:blur(18px) saturate(185%);
+  box-shadow:inset 0 1.5px 0 rgba(255,255,255,.95),inset 0 -1px 0 rgba(255,255,255,.5),
+    inset 1.5px 0 0 rgba(255,255,255,.45),inset -1.5px 0 0 rgba(255,255,255,.45),
+    0 0 0 .5px var(--glass-edge-lo)}
+.app-header::before,.app-header::after{display:none!important}
+html[data-theme="dark"] .app-header{
+  background:linear-gradient(135deg,rgba(62,78,116,.5),rgba(36,48,78,.34) 45%,rgba(52,68,104,.44));
+  box-shadow:inset 0 1.5px 0 rgba(255,255,255,.34),inset 0 -1px 0 rgba(255,255,255,.1),
+    inset 1.5px 0 0 rgba(255,255,255,.16),inset -1.5px 0 0 rgba(255,255,255,.16),
+    0 0 0 .5px var(--glass-edge-lo)}
+.head-btn{background:rgba(255,255,255,.38);
+  -webkit-backdrop-filter:none;backdrop-filter:none;
+  box-shadow:inset 0 1.5px 0 rgba(255,255,255,.9),0 0 0 .5px var(--glass-edge-lo)}
+.head-btn::after{display:none!important}
+html[data-theme="dark"] .head-btn{background:rgba(120,150,210,.2);
+  box-shadow:inset 0 1.5px 0 rgba(255,255,255,.3),0 0 0 .5px var(--glass-edge-lo)}
+/* Status text lower still, below the connect button */
+#screen-home .status{margin-top:32px}
+@media (max-height:760px){#screen-home .status{margin-top:20px}}
+.tab{line-height:1.15;min-height:52px;padding:7px 0 6px}
+/* Nav: lens behind icon/label so nothing is blurred or muddy;
+   clean defined pill at rest, gentle lens while held. */
+.tabbar{background:rgba(255,255,255,.52);
+  -webkit-backdrop-filter:blur(22px) saturate(185%);backdrop-filter:blur(22px) saturate(185%);
+  box-shadow:0 14px 36px rgba(70,90,140,.18),inset 0 1px 0 rgba(255,255,255,.9),
+    inset 0 -1px 0 rgba(255,255,255,.4),0 0 0 .5px rgba(20,30,60,.07)}
+html[data-theme="dark"] .tabbar{background:rgba(30,40,64,.55);
+  box-shadow:0 14px 36px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.26),
+    inset 0 -1px 0 rgba(255,255,255,.08),0 0 0 .5px rgba(255,255,255,.09)}
+.tabbar .lens{z-index:0;
+  background:linear-gradient(135deg,rgba(255,255,255,.88),rgba(255,255,255,.58));
+  -webkit-backdrop-filter:none;backdrop-filter:none;
+  box-shadow:0 5px 16px rgba(70,90,140,.16),inset 0 1.5px 0 #fff,
+    inset 0 -7px 14px rgba(140,170,230,.2),0 0 0 .5px rgba(20,30,60,.06)}
+html[data-theme="dark"] .tabbar .lens{
+  background:linear-gradient(135deg,rgba(105,138,198,.62),rgba(70,98,158,.46));
+  box-shadow:0 5px 16px rgba(0,0,0,.35),inset 0 1.5px 0 rgba(255,255,255,.42),
+    inset 0 -7px 14px rgba(10,25,70,.32),0 0 0 .5px rgba(255,255,255,.1)}
+.tab{z-index:2}
+.tabbar.held .lens{
+  background:linear-gradient(135deg,rgba(255,255,255,.62),rgba(255,255,255,.34) 55%,rgba(255,255,255,.5));
+  -webkit-backdrop-filter:none;backdrop-filter:none;
+  box-shadow:0 10px 26px rgba(50,80,150,.24),
+    inset 0 2px 0 rgba(255,255,255,.95),inset 0 -2px 0 rgba(255,255,255,.55),
+    inset 2px 0 0 rgba(140,220,255,.45),inset -2px 0 0 rgba(255,170,215,.35),
+    inset 0 8px 16px rgba(255,255,255,.32),inset 0 -10px 18px rgba(120,165,240,.2),
+    0 0 0 .5px rgba(90,120,190,.16)}
+html[data-theme="dark"] .tabbar.held .lens{
+  background:linear-gradient(135deg,rgba(140,172,232,.55),rgba(90,118,180,.34) 55%,rgba(120,152,218,.48));
+  box-shadow:0 10px 26px rgba(0,0,0,.45),
+    inset 0 2px 0 rgba(255,255,255,.5),inset 0 -2px 0 rgba(255,255,255,.18),
+    inset 2px 0 0 rgba(140,220,255,.38),inset -2px 0 0 rgba(255,170,215,.28),
+    inset 0 8px 16px rgba(170,200,255,.2),inset 0 -10px 18px rgba(10,25,70,.32),
+    0 0 0 .5px rgba(255,255,255,.14)}
 </style>
 </head>
 <body data-state="disconnected" data-tab="home">
@@ -1726,9 +1787,9 @@ function drawLens(){
 }
 function moveLensToPhys(p, held, instant){
   const {xForPhys} = lensGeom();
-  if (instant || reducedMotion){ lensX.x = lensX.target = xForPhys(p); lensS.x = lensS.target = held ? 1.42 : 1; drawLens(); return; }
+  if (instant || reducedMotion){ lensX.x = lensX.target = xForPhys(p); lensS.x = lensS.target = held ? 1.16 : 1; drawLens(); return; }
   springTo(lensX, xForPhys(p), held ? 320 : 190, held ? 34 : 21, drawLens);
-  springTo(lensS, held ? 1.42 : 1, 240, 19, drawLens);
+  springTo(lensS, held ? 1.16 : 1, 240, 19, drawLens);
 }
 function markHotPhys(p){
   const tab = p < 0 ? null : tabAtPhys(p);
@@ -1762,8 +1823,8 @@ tabbar.addEventListener("pointerdown", e => {
   tabbar.classList.add("held");
   const {w} = lensGeom();
   const x = Math.max(0, Math.min(2 * w, e.clientX - r.left - 7 - w / 2));
-  if (reducedMotion){ lensX.x = lensX.target = x; lensS.x = 1.42; drawLens(); }
-  else { springTo(lensX, x, 340, 34, drawLens); springTo(lensS, 1.42, 260, 20, drawLens); }
+  if (reducedMotion){ lensX.x = lensX.target = x; lensS.x = 1.16; drawLens(); }
+  else { springTo(lensX, x, 340, 34, drawLens); springTo(lensS, 1.16, 260, 20, drawLens); }
   markHotPhys(Math.round(x / w));
   e.preventDefault();
 });
@@ -3247,7 +3308,7 @@ const demo = new URLSearchParams(location.search).get("demo");
 if (demo === "nav-hold"){
   tabbar.classList.add("held");
   const {w} = lensGeom();
-  lensX.x = lensX.target = w * .55; lensS.x = lensS.target = 1.42;
+  lensX.x = lensX.target = w * .55; lensS.x = lensS.target = 1.16;
   markHotPhys(1); drawLens();
 } else if (demo === "switch-hold"){
   const c = toggleCtl.auto;
