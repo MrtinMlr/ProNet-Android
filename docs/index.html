@@ -601,7 +601,6 @@ body{height:100dvh;height:100svh}
 .srv-btn{width:43px;height:43px;border-radius:50%;display:grid;place-items:center;
   color:var(--label);transition:transform .35s var(--spring)}
 .srv-btn:active{transform:scale(1.1)}
-#screen-servers .page-sub{margin:5px 2px 14px}
 .chips{display:flex;gap:8px;overflow-x:auto;overflow-y:hidden;padding:3px 2px 9px;
   scrollbar-width:none;touch-action:pan-x;-webkit-overflow-scrolling:touch}
 .chips::-webkit-scrollbar{display:none}
@@ -682,9 +681,9 @@ html[data-theme="dark"] .srow .ping.dead{color:#ff7aa8}
 @media (max-height:760px){#screen-home .status{min-height:40px}#screen-home .power-wrap{padding:4px 0 10px}}
 
 /* ===== v8: Martin fixes ===== */
-/* Header sits directly on the page ground: no glass panel behind it. */
-.app-header{background:none;box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none;border-radius:0;padding-inline:2px}
-.app-header::after{display:none}
+/* Header is a floating liquid-glass bubble directly on the page ground:
+   the capsule itself is the glass; no panel or bar behind/around it. */
+.app-header{border-radius:30px}
 /* Status back down just above the connect button, centered in that space;
    the free space goes above the status instead of around it. */
 #screen-home .status{flex:none;min-height:0;margin-top:auto;display:block;text-align:center}
@@ -693,11 +692,16 @@ html[data-theme="dark"] .srow .ping.dead{color:#ff7aa8}
 /* Speed chips must not inherit the group-chip pill styles. */
 .speed .chip{padding:0;gap:0;font-size:inherit;white-space:normal}
 .speed .chip svg{display:block;flex:none}
-/* Servers toolbar (+ and three-dots) sticks under the header while scrolling. */
-.servers-head{position:sticky;top:-6px;z-index:5;padding:10px 8px 10px;margin:2px -4px 0;
-  background:var(--sticky-bg);
-  -webkit-backdrop-filter:blur(14px) saturate(170%);backdrop-filter:blur(14px) saturate(170%);
-  border-radius:0 0 22px 22px}
+/* Only the + and three-dot buttons stick while scrolling, floating with
+   no background behind them; the Servers heading scrolls away normally. */
+.servers-sticky{position:sticky;top:6px;z-index:6;height:43px;margin-bottom:-43px;
+  display:flex;justify-content:flex-end;pointer-events:none;
+  background:none;box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none}
+.servers-sticky .servers-actions{pointer-events:auto}
+.servers-head{position:static;background:none;box-shadow:none;
+  -webkit-backdrop-filter:none;backdrop-filter:none;border-radius:0;
+  padding:0;margin:11px 2px 12px}
+.servers-head .page-title{padding-inline-end:104px}
 .chips{background:none;box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none}
 .chip{background:var(--field-bg);box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none}
 .chip::after{display:none}
@@ -708,7 +712,7 @@ html[data-theme="dark"] .srow .ping.dead{color:#ff7aa8}
 <body data-state="disconnected" data-tab="home">
 <main class="phone">
 
-  <header class="app-header">
+  <header class="app-header glass">
     <span class="logo" aria-hidden="true">
       <svg width="27" height="27" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
         <path d="M7 20V5.2C7 4.5 7.5 4 8.2 4h4.1a4.6 4.6 0 0 1 0 9.2H7"/>
@@ -733,8 +737,7 @@ html[data-theme="dark"] .srow .ping.dead{color:#ff7aa8}
 
   <!-- Servers -->
   <section class="screen" id="screen-servers" data-i18n-aria="servers" aria-label="Servers">
-    <div class="servers-head">
-      <h1 class="page-title" data-i18n="servers">Servers</h1>
+    <div class="servers-sticky">
       <div class="servers-actions">
         <button class="srv-btn glass" id="srv-add" data-i18n-aria="addConfig" aria-label="Add config">
           <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
@@ -744,7 +747,9 @@ html[data-theme="dark"] .srow .ping.dead{color:#ff7aa8}
         </button>
       </div>
     </div>
-    <p class="page-sub" data-i18n="serversSub">Sample ProNet servers + your own configs.</p>
+    <div class="servers-head">
+      <h1 class="page-title" data-i18n="servers">Servers</h1>
+    </div>
     <div class="chips" id="chips" role="tablist"></div>
     <div id="server-lists"></div>
     <p class="empty" id="empty" data-i18n="empty">Nothing here yet.</p>
@@ -928,7 +933,6 @@ html[data-theme="dark"] .srow .ping.dead{color:#ff7aa8}
 const STR = {
 en:{servers:"Servers",home:"Home",settings:"Settings",mainNav:"Main",
  telegram:"Telegram",github:"GitHub",chooseServer:"Choose server",
- serversSub:"Sample ProNet servers + your own configs.",
  addConfig:"Add config",moreActions:"More actions",all:"All",pronetSrc:"ProNet",myConfigs:"My configs",
  sample:"sample",sortedByPing:"Sorted by ping",configActions:"Config actions",
  impQr:"Import from QR code",impQrSub:"Scan a config QR code",
@@ -988,10 +992,9 @@ en:{servers:"Servers",home:"Home",settings:"Settings",mainNav:"Main",
  everyH:h=>"Every "+h+" h",
  appearance:"Appearance",theme:"Theme",themeSub:"System follows your phone",
  system:"System",light:"Light",dark:"Dark",cancel:"Cancel",save:"Save",
- about:"ProNet · Design preview, version 8<br>This page is a visual prototype. Servers, numbers and protocol options shown are samples for the design. Tab lens and switch interactions follow the iOS liquid-glass behavior shown in Kyant0/AndroidLiquidGlass (Apache-2.0), recreated natively for the web."},
+ about:"ProNet · Design preview, version 9<br>This page is a visual prototype. Servers, numbers and protocol options shown are samples for the design. Tab lens and switch interactions follow the iOS liquid-glass behavior shown in Kyant0/AndroidLiquidGlass (Apache-2.0), recreated natively for the web."},
 fa:{servers:"سرورها",home:"خانه",settings:"تنظیمات",mainNav:"ناوبری اصلی",
  telegram:"تلگرام",github:"گیت‌هاب",chooseServer:"انتخاب سرور",
- serversSub:"سرورهای نمونه ProNet و کانفیگ‌های خودت.",
  addConfig:"افزودن کانفیگ",moreActions:"کارهای بیشتر",all:"همه",pronetSrc:"ProNet",myConfigs:"کانفیگ‌های من",
  sample:"نمونه",sortedByPing:"مرتب بر اساس پینگ",configActions:"کارهای کانفیگ",
  impQr:"وارد کردن از QR",impQrSub:"اسکن کد QR کانفیگ",
@@ -1051,7 +1054,7 @@ fa:{servers:"سرورها",home:"خانه",settings:"تنظیمات",mainNav:"ن
  everyH:h=>"هر "+faNum(h)+" ساعت",
  appearance:"ظاهر",theme:"تم",themeSub:"سیستم از گوشی پیروی می‌کند",
  system:"سیستم",light:"روشن",dark:"تیره",cancel:"لغو",save:"ذخیره",
- about:"ProNet · پیش‌نمایش طراحی، نسخه ۸<br>این صفحه یک نمونه تصویری است. سرورها، عددها و گزینه‌های پروتکل نمونه‌اند. رفتار لنز تب‌ها و سوییچ‌ها از لیکویید گلس iOS در Kyant0/AndroidLiquidGlass (Apache-2.0) الهام گرفته و برای وب بازسازی شده است."}
+ about:"ProNet · پیش‌نمایش طراحی، نسخه ۹<br>این صفحه یک نمونه تصویری است. سرورها، عددها و گزینه‌های پروتکل نمونه‌اند. رفتار لنز تب‌ها و سوییچ‌ها از لیکویید گلس iOS در Kyant0/AndroidLiquidGlass (Apache-2.0) الهام گرفته و برای وب بازسازی شده است."}
 };
 function faNum(n){return String(n).replace(/\d/g,d=>"۰۱۲۳۴۵۶۷۸۹"[d]);}
 let lang = document.documentElement.dataset.lang || "fa";
