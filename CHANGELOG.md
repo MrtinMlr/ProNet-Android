@@ -2,6 +2,16 @@
 
 Version name stays 1.0.0 during testing; internal versionCode increases.
 
+## versionCode 19
+- Fix connect failure "unknown protocol: bittorrent": bittorrent removed
+  from sniffing destOverride (core only accepts http/tls/quic/fakedns;
+  BitTorrent is sniffed separately for the routing protocol rule, which
+  stays). Generated and imported configs now pass a final sanitize gate
+  validating enum fields (destOverride, domainStrategy, queryStrategy,
+  loglevel, rule network/protocol, mux xudpProxyUDP443, stream
+  network/security, TLS fingerprint) against core-accepted values.
+- Signing unchanged: same fixed certificate, build fails on mismatch.
+
 ## versionCode 18
 - Smooth tab/page transitions: pager keeps neighbouring pages composed,
   page content eases with offset (fade/scale), tab lens follows the pager

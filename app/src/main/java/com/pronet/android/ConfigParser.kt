@@ -1405,6 +1405,88 @@ object XrayConfig {
         registeredSettings = settings.snapshot()
     }
 
+    /**
+     * Final gate before any generated/imported config reaches the core:
+     * enum-like fields are checked against the values Xray-core actually
+     * accepts, invalid entries dropped/normalized instead of failing the
+     * whole connect. v18 shipped destOverride=["bittorrent"], which the
+     * core rejects with "unknown protocol: bittorrent" at config parse.
+     * BitTorrent stays valid only as a routing-rule protocol.
+     */
+    fun sanitize(root: JSONObject): JSONObject {
+        val destOverrideAllowed = mapOf(
+            "http" to "http", "tls" to "tls", "https" to "tls", "ssl" to "tls",
+            "quic" to "quic", "fakedns" to "fakedns", "fakedns+others" to "fakedns",
+        )
+        fun cleanStringList(value: Any?, allowed: Map<String, String>): JSONArray? {
+            val items = when (value) {
+                is JSONArray -> (0 until value.length()).map { value.optString(it) }
+                is String -> value.split(',')
+                else -> return null
+            }
+            return JSONArray(items.mapNotNull { allowed[it.trim().lowercase()] }.distinct())
+        }
+        root.optJSONObject("log")?.let { log ->
+            if (log.optString("loglevel").lowercase() !in
+                setOf("debug", "info", "warning", "error", "none")
+            ) log.put("loglevel", "warning")
+        }
+        root.optJSONObject("dns")?.let { dns ->
+            if (dns.optString("queryStrategy") !in setOf("UseIP", "UseIPv4", "UseIPv6")) {
+                dns.put("queryStrategy", "UseIP")
+            }
+        }
+        val inbounds = root.optJSONArray("inbounds")
+        if (inbounds != null) for (i in 0 until inbounds.length()) {
+            val sniffing = inbounds.optJSONObject(i)?.optJSONObject("sniffing") ?: continue
+            cleanStringList(sniffing.opt("destOverride"), destOverrideAllowed)
+                ?.let { sniffing.put("destOverride", it) }
+        }
+        root.optJSONObject("routing")?.let { routing ->
+            if (routing.optString("domainStrategy") !in
+                setOf("AsIs", "IPIfNonMatch", "IPOnDemand")
+            ) routing.put("domainStrategy", "IPIfNonMatch")
+            val rules = routing.optJSONArray("rules")
+            if (rules != null) for (i in 0 until rules.length()) {
+                val rule = rules.optJSONObject(i) ?: continue
+                val network = rule.optString("network").lowercase()
+                if (network.isNotBlank() && network !in setOf("tcp", "udp", "tcp,udp")) {
+                    rule.remove("network")
+                }
+                cleanStringList(
+                    rule.opt("protocol"),
+                    listOf("http", "tls", "quic", "bittorrent").associateWith { it },
+                )?.let { if (it.length() == 0) rule.remove("protocol") else rule.put("protocol", it) }
+            }
+        }
+        val outbounds = root.optJSONArray("outbounds")
+        if (outbounds != null) for (i in 0 until outbounds.length()) {
+            val outbound = outbounds.optJSONObject(i) ?: continue
+            outbound.optJSONObject("mux")?.let { mux ->
+                if (mux.optString("xudpProxyUDP443") !in setOf("reject", "allow", "skip")) {
+                    mux.put("xudpProxyUDP443", "reject")
+                }
+            }
+            val stream = outbound.optJSONObject("streamSettings") ?: continue
+            when (stream.optString("network").lowercase()) {
+                "raw" -> stream.put("network", "tcp")
+                "splithttp" -> stream.put("network", "xhttp")
+                "tcp", "kcp", "ws", "grpc", "httpupgrade", "xhttp", "h2", "http" -> Unit
+                "" -> stream.put("network", "tcp")
+                else -> stream.put("network", "tcp")
+            }
+            if (stream.optString("security").lowercase() !in setOf("none", "tls", "reality")) {
+                stream.put("security", "none")
+            }
+            for (key in listOf("tlsSettings", "realitySettings")) {
+                val tls = stream.optJSONObject(key) ?: continue
+                val fp = tls.optString("fingerprint").lowercase()
+                if (fp.isNotBlank() && fp !in TlsOverrides.FINGERPRINTS) tls.remove("fingerprint")
+            }
+        }
+        return root
+    }
+
     fun build(
         outbound: JSONObject,
         dnsServer: String,
@@ -1560,18 +1642,11 @@ object XrayConfig {
                     })
                     put("sniffing", JSONObject().apply {
                         put("enabled", effSniffing)
-                        // bittorrent override is what lets the protocol
-                        // routing rule below actually match.
-                        put(
-                            "destOverride",
-                            JSONArray(
-                                if (effBittorrent) {
-                                    listOf("http", "tls", "quic", "bittorrent")
-                                } else {
-                                    listOf("http", "tls", "quic")
-                                }
-                            ),
-                        )
+                        // destOverride only accepts http/tls/quic/fakedns.
+                        // BitTorrent is sniffed separately and matched by
+                        // the routing protocol rule below; putting it here
+                        // makes the core refuse the whole config (v18).
+                        put("destOverride", JSONArray(listOf("http", "tls", "quic")))
                     })
                 })
                 put(JSONObject().apply {
@@ -1689,7 +1764,7 @@ object XrayConfig {
                 })
             })
         }
-        return config.toString()
+        return sanitize(config).toString()
     }
 
     /**

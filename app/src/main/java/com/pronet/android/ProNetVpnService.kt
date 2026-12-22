@@ -943,15 +943,14 @@ class ProNetVpnService : VpnService() {
             // domain routing rules still see http/tls/quic destinations.
             socksInbound.put("sniffing", JSONObject().apply {
                 put("enabled", settings.sniffing)
-                put("destOverride", JSONArray(
-                    if (settings.bypassBittorrent)
-                        listOf("http", "tls", "quic", "bittorrent")
-                    else listOf("http", "tls", "quic")))
+                // bittorrent is not a valid destOverride value; it is
+                // sniffed separately for the routing protocol rule.
+                put("destOverride", JSONArray(listOf("http", "tls", "quic")))
             })
         }
 
         return PreparedConfig(
-            json = root.toString(),
+            json = XrayConfig.sanitize(root).toString(),
             socksPort = socksPort,
             socksUser = socksUser,
             socksPass = socksPass,

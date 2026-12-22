@@ -552,4 +552,52 @@ class CoreAuditTest {
             XrayConfig.geoDataAvailable = false
         }
     }
+
+    @Test
+    fun destOverrideNeverContainsBittorrent() {
+        // v18 breakage: destOverride=["http","tls","quic","bittorrent"]
+        // made the core reject the whole config ("unknown protocol:
+        // bittorrent"). BitTorrent is only valid as routing protocol.
+        val link = "vless://$uuid@example.com:443?security=tls#DE"
+        val json = org.json.JSONObject(
+            XrayConfig.buildForLink(link, "1.1.1.1", true, bypassBittorrent = true)!!
+        )
+        val inbounds = json.getJSONArray("inbounds")
+        for (i in 0 until inbounds.length()) {
+            val dest = inbounds.getJSONObject(i).optJSONObject("sniffing")
+                ?.optJSONArray("destOverride") ?: continue
+            val values = (0 until dest.length()).map { dest.getString(it) }
+            assertTrue(values.all { it in setOf("http", "tls", "quic", "fakedns") })
+            assertFalse(values.contains("bittorrent"))
+        }
+        // Routing rule still matches sniffed bittorrent -> direct.
+        assertTrue(json.toString().contains("\"protocol\":[\"bittorrent\"]"))
+        // Sanitizer also repairs an imported config carrying the bad value.
+        val dirty = org.json.JSONObject(
+            """{"log":{"loglevel":"loud"},"dns":{"queryStrategy":"UseEverything"},
+            "inbounds":[{"tag":"tun-in","protocol":"tun","sniffing":{"enabled":true,
+            "destOverride":["http","bittorrent","https","bogus"]}}],
+            "routing":{"domainStrategy":"Whatever","rules":[
+            {"type":"field","network":"sctp","protocol":["bittorrent","bogus"],"outboundTag":"direct"}]},
+            "outbounds":[{"tag":"proxy","protocol":"vless","mux":{"enabled":true,"xudpProxyUDP443":"maybe"},
+            "streamSettings":{"network":"splithttp","security":"bogus",
+            "tlsSettings":{"fingerprint":"netscape"}}}]}"""
+        )
+        val clean = XrayConfig.sanitize(dirty)
+        val dest = clean.getJSONArray("inbounds").getJSONObject(0)
+            .getJSONObject("sniffing").getJSONArray("destOverride")
+        assertEquals(listOf("http", "tls"), (0 until dest.length()).map { dest.getString(it) })
+        assertEquals("warning", clean.getJSONObject("log").getString("loglevel"))
+        assertEquals("UseIP", clean.getJSONObject("dns").getString("queryStrategy"))
+        assertEquals("IPIfNonMatch", clean.getJSONObject("routing").getString("domainStrategy"))
+        val rule = clean.getJSONObject("routing").getJSONArray("rules").getJSONObject(0)
+        assertFalse(rule.has("network"))
+        assertEquals("bittorrent", rule.getJSONArray("protocol").getString(0))
+        val outbound = clean.getJSONArray("outbounds").getJSONObject(0)
+        assertEquals("reject", outbound.getJSONObject("mux").getString("xudpProxyUDP443"))
+        assertEquals("xhttp", outbound.getJSONObject("streamSettings").getString("network"))
+        assertEquals("none", outbound.getJSONObject("streamSettings").getString("security"))
+        assertFalse(outbound.getJSONObject("streamSettings")
+            .getJSONObject("tlsSettings").has("fingerprint"))
+    }
 }
