@@ -348,7 +348,7 @@ object HttpPolicy {
 }
 
 /**
- * In-app update check against GitHub Releases (MrtinMlr/pronet).
+ * In-app update check against GitHub Releases (MrtinMlr/ProNet-Android).
  * A release is newer when its versionCode (from the APK asset name
  * `pronet-1.0.0-<versionCode>.apk` or a `versionCode: N` line in the
  * release body) is greater than the installed one. When no versionCode
@@ -372,7 +372,7 @@ object Updater {
     )
 
     private const val LATEST_URL =
-        "https://api.github.com/repos/MrtinMlr/pronet/releases/latest"
+        "https://api.github.com/repos/MrtinMlr/ProNet-Android/releases/latest"
     private const val MAX_JSON_BYTES = 1_000_000L
     private const val MAX_APK_BYTES = 300_000_000L
 

@@ -1928,7 +1928,7 @@ internal fun HeaderBubble(lang: String) {
             ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/ProNety")))
         }
         HeaderButton("GitHub") {
-            ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/MrtinMlr/pronet")))
+            ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/MrtinMlr/ProNet-Android")))
         }
     }
 }
@@ -3904,7 +3904,7 @@ internal fun SettingsScreen(
             }
             SettingRow(
                 Icons.download, Color(0xFF34C759), t(lang, "checkUpdate"),
-                "GitHub · MrtinMlr/pronet", "",
+                "GitHub · MrtinMlr/ProNet-Android", "",
             ) { actions.onCheckUpdate() }
             SettingToggleRow(
                 Icons.refresh, Color(0xFF30B0C7), t(lang, "autoUpdate"),
