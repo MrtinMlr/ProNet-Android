@@ -157,11 +157,18 @@ run([f'{BT}/d8', '--lib', ANDROID_JAR, '--min-api', '26', '--output', f'{WORK}/d
 
 apk = f'{WORK}/pronet-unsigned.apk'
 shutil.copy(f'{WORK}/resources.apk', apk)
+# One ABI per APK (separate release asset per architecture, like UAC):
+# PRONET_ABI=arm64-v8a (default, modern phones) or armeabi-v7a.
+TARGET_ABI = os.environ.get('PRONET_ABI', 'arm64-v8a')
+if TARGET_ABI not in ('arm64-v8a', 'armeabi-v7a'):
+    sys.exit(f'Unsupported PRONET_ABI: {TARGET_ABI}')
 native = []
 for so in glob.glob(f'{WORK}/aars/*/jni/*/*.so'):
     abi = so.split('/')[-2]
-    if abi in ('arm64-v8a', 'armeabi-v7a'):
+    if abi == TARGET_ABI:
         native.append((abi, so))
+if not native:
+    sys.exit(f'No native libraries found for {TARGET_ABI}')
 with zipfile.ZipFile(apk, 'a', zipfile.ZIP_DEFLATED) as z:
     for dex in sorted(glob.glob(f'{WORK}/dex/*.dex')):
         z.write(dex, os.path.basename(dex))
@@ -181,11 +188,12 @@ if not os.path.exists(keystore):
 ks_pass = os.environ.get('PRONET_STORE_PASSWORD', 'android')
 key_alias = os.environ.get('PRONET_KEY_ALIAS', 'androiddebugkey')
 key_pass = os.environ.get('PRONET_KEY_PASSWORD', 'android')
-out_apk = f'{HOME}/workspace/your_files/pronet-1.0.0-{VERSION_CODE}.apk'
+_abi_suffix = 'arm64' if TARGET_ABI == 'arm64-v8a' else 'armeabi-v7a'
+out_apk = f'{HOME}/workspace/your_files/pronet-1.0.0-{VERSION_CODE}-{_abi_suffix}.apk'
 run([f'{BT}/apksigner', 'sign', '--ks', keystore, '--ks-pass', f'pass:{ks_pass}',
      '--ks-key-alias', key_alias, '--key-pass', f'pass:{key_pass}',
      '--v1-signing-enabled', 'true', '--v2-signing-enabled', 'true',
-     '--v3-signing-enabled', 'true', '--min-sdk-version', '21',
+     '--v3-signing-enabled', 'true', '--v1-signer-name', 'CERT', '--min-sdk-version', '21',
      '--out', out_apk, aligned])
 _verify = run([f'{BT}/apksigner', 'verify', '--verbose', '--print-certs', '--min-sdk-version', '21', out_apk])
 print(_verify.stdout)
