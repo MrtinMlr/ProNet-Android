@@ -27,8 +27,9 @@ class ScreenshotTest {
 
     private fun actions() = Actions(
         onToast = {}, onSheet = {}, onDialog = {},
-        onImportLinks = { _, _ -> 0 to 0 },
-        onFetchSub = {}, onAddSubscription = {}, onPingOne = {}, onPingAll = {},
+        onPreviewImport = { _, _, _ -> }, onConfirmImport = { _, _, _, _ -> },
+        onFetchSub = {}, onAddSubscription = {}, onRestore = { _, _, _ -> },
+        onExportBackup = {}, onCheckUpdate = {}, onPingOne = {}, onPingAll = {},
         onPersist = {}, onSelect = {}, onUpdateSettings = {},
         onFileImport = {}, onFileExport = {}, onGoServers = {},
     )

@@ -17,6 +17,12 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
@@ -68,6 +74,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -89,7 +96,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -101,7 +116,16 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.io.ByteArrayOutputStream
 import java.net.URL
+import java.net.URLEncoder
+import java.security.SecureRandom
+import javax.crypto.Cipher
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.PBEKeySpec
+import javax.crypto.spec.SecretKeySpec
+import android.util.Base64
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -153,9 +177,13 @@ internal class Actions(
     val onToast: (String) -> Unit,
     val onSheet: (Sheet?) -> Unit,
     val onDialog: (Dlg?) -> Unit,
-    val onImportLinks: (List<String>, String) -> Pair<Int, Int>,
+    val onPreviewImport: (String, String, String) -> Unit,
+    val onConfirmImport: (ImportReport, String, String, SubscriptionGroup?) -> Unit,
     val onFetchSub: (SubscriptionGroup) -> Unit,
     val onAddSubscription: (SubscriptionGroup) -> Unit,
+    val onRestore: (String, Boolean, String?) -> Unit,
+    val onExportBackup: (String?) -> Unit,
+    val onCheckUpdate: () -> Unit,
     val onPingOne: (ServerConfig) -> Unit,
     val onPingAll: () -> Unit,
     val onPersist: () -> Unit,
@@ -193,6 +221,13 @@ internal sealed class Dlg {
         val title: String, val body: String, val actionLabel: String,
         val onConfirm: () -> Unit,
     ) : Dlg()
+    data class ImportPreview(
+        val report: ImportReport, val groupId: String, val groupName: String,
+        val pendingSub: SubscriptionGroup? = null,
+    ) : Dlg()
+    data class RestoreChoice(val text: String, val summary: String) : Dlg()
+    data class RestorePassword(val text: String) : Dlg()
+    data object BackupExport : Dlg()
 }
 
 @OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
@@ -215,10 +250,18 @@ private fun MainScreen(settings: Settings, lang: String, onSettings: (Settings) 
     var sheet by remember { mutableStateOf<Sheet?>(null) }
     var dialog by remember { mutableStateOf<Dlg?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var pingProgress by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    var pingJob by remember { mutableStateOf<Job?>(null) }
+    var connectJob by remember { mutableStateOf<Job?>(null) }
+    var updateRelease by remember { mutableStateOf<Updater.Release?>(null) }
+    var updateProgress by remember { mutableStateOf<Float?>(null) }
+    var updateBusy by remember { mutableStateOf(false) }
 
     val connState by VpnState.state.collectAsState()
     val activeId by VpnState.activeConfigId.collectAsState()
     val errorMsg by VpnState.errorMessage.collectAsState()
+    val errorStage by VpnState.errorStage.collectAsState()
+    val trafficSource by VpnState.trafficSource.collectAsState()
     val connectedSince by VpnState.connectedSince.collectAsState()
     val sessionRx by VpnState.sessionRx.collectAsState()
     val sessionTx by VpnState.sessionTx.collectAsState()
@@ -234,55 +277,171 @@ private fun MainScreen(settings: Settings, lang: String, onSettings: (Settings) 
         val copy = settings.copy(splitApps = settings.splitApps.toMutableSet())
         copy.block(); onSettings(copy)
     }
+    fun groupConfigs(sub: SubscriptionGroup) = configs.filter {
+        it.groupId == sub.id || (it.groupId.isEmpty() && sub.id.isNotEmpty() && it.group == sub.name)
+    }
 
-    fun importLinks(links: List<String>, group: String = ""): Pair<Int, Int> {
-        var added = 0; var dup = 0
-        links.forEach { link ->
-            if (ConfigParser.protocolOf(link) == "Unknown") return@forEach
-            if (configs.any { it.link == link }) { dup++; return@forEach }
+    /* ----- subscription fetch ----- */
+    class SubFetch(
+        val body: String?, val userInfo: String?, val error: String?,
+    )
+
+    suspend fun fetchSubBody(sub: SubscriptionGroup): SubFetch = withContext(Dispatchers.IO) {
+        var conn: HttpURLConnection? = null
+        try {
+            conn = (URL(sub.url).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 15_000; readTimeout = 20_000
+                instanceFollowRedirects = true
+                setRequestProperty(
+                    "User-Agent",
+                    sub.userAgent.ifBlank { "ProNet/${Updater.currentVersionName(ctx)}" },
+                )
+                if (sub.headersJson.isNotBlank()) {
+                    runCatching {
+                        val h = JSONObject(sub.headersJson)
+                        h.keys().forEach { k -> setRequestProperty(k, h.optString(k)) }
+                    }
+                }
+            }
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                return@withContext SubFetch(null, null, "${t(lang, "subHttpError")} (HTTP $code)")
+            }
+            val userInfo = conn.getHeaderField("subscription-userinfo")
+            val out = ByteArrayOutputStream()
+            conn.inputStream.use { input ->
+                val buf = ByteArray(32 * 1024)
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    out.write(buf, 0, n)
+                    if (out.size() > 5_000_000) {
+                        return@withContext SubFetch(null, null, t(lang, "subTooLarge"))
+                    }
+                }
+            }
+            SubFetch(out.toString("UTF-8"), userInfo, null)
+        } catch (e: Exception) {
+            SubFetch(null, null, e.message ?: t(lang, "subFailed"))
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    fun applyUserInfo(sub: SubscriptionGroup, userInfo: String?) {
+        if (userInfo.isNullOrBlank()) return
+        var up = 0L; var down = 0L
+        userInfo.split(';').forEach { part ->
+            val kv = part.trim().split('=', limit = 2)
+            if (kv.size != 2) return@forEach
+            val v = kv[1].trim().toLongOrNull() ?: return@forEach
+            when (kv[0].trim().lowercase()) {
+                "upload" -> up = v
+                "download" -> down = v
+                "total" -> sub.trafficTotal = v
+                "expire" -> sub.expiresAt = if (v in 1..9_999_999_999L) v * 1000 else v
+            }
+        }
+        if (up > 0 || down > 0) sub.trafficUsed = up + down
+    }
+
+    /** Fetch + preview for a brand-new subscription group. */
+    suspend fun fetchForPreview(sub: SubscriptionGroup) {
+        val fetched = fetchSubBody(sub)
+        if (fetched.body == null) {
+            showToast(fetched.error ?: t(lang, "subFailed")); return
+        }
+        applyUserInfo(sub, fetched.userInfo)
+        val report = ImportEngine.parse(fetched.body, configs.map { it.link }.toSet())
+        dialog = Dlg.ImportPreview(report, sub.id, sub.name, pendingSub = sub)
+    }
+
+    /* ----- import (preview first, never silent) ----- */
+    fun previewImport(input: String, groupId: String = "", groupName: String = "") {
+        val trimmed = input.trim()
+        // Subscription URL auto-detect in pasted text.
+        val asUrl = runCatching { URL(trimmed) }.getOrNull()
+        val looksLikeSubscription = asUrl != null &&
+            (asUrl.protocol == "http" || asUrl.protocol == "https") &&
+            !trimmed.contains('\n') &&
+            ((asUrl.path.isNotBlank() && asUrl.path != "/") || asUrl.query != null)
+        if (groupId.isEmpty() && looksLikeSubscription) {
+            showToast(t(lang, "subDetected"))
+            val sub = SubscriptionGroup(name = hostLabel(trimmed), url = trimmed)
+            scope.launch { fetchForPreview(sub) }
+            return
+        }
+        val report = ImportEngine.parse(input, configs.map { it.link }.toSet())
+        dialog = Dlg.ImportPreview(report, groupId, groupName)
+    }
+
+    fun confirmImport(
+        report: ImportReport, groupId: String, groupName: String,
+        pendingSub: SubscriptionGroup?,
+    ) {
+        if (pendingSub != null && subscriptions.none { it.id == pendingSub.id }) {
+            subscriptions.add(pendingSub)
+        }
+        var added = 0
+        report.candidates.forEach { c ->
+            if (configs.any { it.link == c.link }) return@forEach
             configs.add(
                 ServerConfig(
-                    name = ConfigParser.nameOf(link, "Server ${configs.size + 1}"),
-                    link = link, protocol = ConfigParser.protocolOf(link), group = group,
+                    name = c.name.ifBlank { ConfigParser.nameOf(c.link, "Server ${configs.size + 1}") },
+                    link = c.link, protocol = c.protocol,
+                    group = groupName, groupId = groupId,
                 )
             )
             added++
         }
-        if (added > 0) persist()
-        return added to dup
+        persist()
+        showToast(importResultToast(lang, added, report.invalid, report.duplicates))
     }
 
-    suspend fun fetchSubscription(sub: SubscriptionGroup): Boolean {
-        val body = withContext(Dispatchers.IO) {
-            runCatching {
-                val conn = URL(sub.url).openConnection() as HttpURLConnection
-                conn.connectTimeout = 15_000; conn.readTimeout = 15_000
-                conn.setRequestProperty("User-Agent", "ProNet/1.0.0")
-                conn.inputStream.bufferedReader().readText()
-            }.getOrNull()
-        } ?: return false
-        val links = ConfigParser.parseSubscription(body)
-        if (links.isEmpty()) return false
-        val favLinks = configs.filter { it.group == sub.name && it.favorite }.map { it.link }.toSet()
-        val pingByLink = configs.filter { it.group == sub.name }.associate { it.link to it.pingMs }
-        configs.removeAll { it.group == sub.name }
-        links.distinct().forEach { link ->
+    /** Refresh an existing group in place, matched by groupId (not name). */
+    suspend fun fetchSubscription(sub: SubscriptionGroup): String {
+        val fetched = fetchSubBody(sub)
+        val body = fetched.body ?: return fetched.error ?: t(lang, "subFailed")
+        applyUserInfo(sub, fetched.userInfo)
+        val existing = groupConfigs(sub)
+        val report = ImportEngine.parse(body, emptySet())
+        if (report.candidates.isEmpty()) {
+            persist()
+            return if (report.invalid > 0) t(lang, "subKeptOld") else t(lang, "subFailed")
+        }
+        // Partial safety: a shorter, partly-invalid list never silently
+        // replaces the servers the user already has.
+        if (report.candidates.size < existing.size && report.invalid > 0) {
+            persist()
+            return t(lang, "subKeptOld")
+        }
+        val favLinks = existing.filter { it.favorite }.map { it.link }.toSet()
+        val pingByLink = existing.associate { it.link to it.pingMs }
+        val testByLink = existing.associate { it.link to it.lastTestAt }
+        configs.removeAll { it in existing }
+        var added = 0
+        report.candidates.forEach { c ->
             configs.add(
                 ServerConfig(
-                    name = ConfigParser.nameOf(link, sub.name),
-                    link = link, protocol = ConfigParser.protocolOf(link), group = sub.name,
-                    favorite = link in favLinks, pingMs = pingByLink[link],
+                    name = c.name.ifBlank { sub.name },
+                    link = c.link, protocol = c.protocol,
+                    group = sub.name, groupId = sub.id,
+                    favorite = c.link in favLinks,
+                    pingMs = pingByLink[c.link],
+                    lastTestAt = testByLink[c.link] ?: 0L,
                 )
             )
+            added++
         }
         sub.lastUpdateAt = System.currentTimeMillis()
         persist()
-        return true
+        return importResultToast(lang, added, report.invalid, report.duplicates)
     }
 
+    /* ----- ping ----- */
     suspend fun pingOne(cfg: ServerConfig): Long? {
-        val outbound = ConfigParser.toOutbound(cfg.link) ?: return null
-        val ms = withContext(Dispatchers.IO) {
+        val outbound = ConfigParser.toOutbound(cfg.link)
+        val ms = if (outbound == null) null else withContext(Dispatchers.IO) {
             runCatching {
                 Libv2ray.measureOutboundDelay(
                     XrayConfig.probeConfig(outbound),
@@ -299,15 +458,49 @@ private fun MainScreen(settings: Settings, lang: String, onSettings: (Settings) 
 
     fun pingAll() {
         if (busy) return
+        val now = System.currentTimeMillis()
+        // A failed (or fresh) test may be retried after 60 s, not 10 min.
+        val targets = configs.filter { now - it.lastTestAt >= 60_000 }
+        val skipped = configs.size - targets.size
+        if (targets.isEmpty()) {
+            showToast("${t(lang, "testDone")} · ${Strings.num(lang, skipped)} ${t(lang, "skippedRecent")}")
+            return
+        }
         busy = true
-        showToast(t(lang, "testing"))
-        scope.launch {
-            configs.toList().forEach { pingOne(it) }
-            persist(); busy = false
-            showToast(t(lang, "testDone"))
+        pingProgress = 0 to targets.size
+        pingJob = scope.launch {
+            try {
+                val sem = Semaphore(8)
+                var done = 0
+                coroutineScope {
+                    targets.map { cfg ->
+                        async {
+                            sem.withPermit {
+                                ensureActive()
+                                pingOne(cfg)
+                                done++
+                                pingProgress = done to targets.size
+                            }
+                        }
+                    }.awaitAll()
+                }
+                persist()
+                showToast(
+                    t(lang, "testDone") +
+                        if (skipped > 0) " · ${Strings.num(lang, skipped)} ${t(lang, "skippedRecent")}" else ""
+                )
+            } catch (e: CancellationException) {
+                persist()
+                showToast(t(lang, "cancelled"))
+            } finally {
+                busy = false
+                pingProgress = null
+                pingJob = null
+            }
         }
     }
 
+    /* ----- connect / failover ----- */
     fun candidates(): List<ServerConfig> {
         var list = configs.filter { it.link.isNotBlank() }
         if (settings.protocol == "wireguard") list = list.filter { it.protocol == "WireGuard" }
@@ -318,6 +511,12 @@ private fun MainScreen(settings: Settings, lang: String, onSettings: (Settings) 
             selected != null -> listOf(selected) + sorted.filter { it.id != selected.id }
             else -> sorted
         }
+    }
+
+    fun stopService() {
+        ctx.startService(Intent(ctx, ProNetVpnService::class.java).apply {
+            action = ProNetVpnService.ACTION_STOP
+        })
     }
 
     suspend fun attemptConnect(cfg: ServerConfig): Boolean {
@@ -335,18 +534,28 @@ private fun MainScreen(settings: Settings, lang: String, onSettings: (Settings) 
             putExtra(ProNetVpnService.EXTRA_ID, cfg.id)
         }
         ContextCompat.startForegroundService(ctx, intent)
-        val ok = withTimeoutOrNull(15_000) {
+        val result = withTimeoutOrNull(20_000) {
             VpnState.state.first { it == ConnState.CONNECTED || it == ConnState.ERROR }
-        } == ConnState.CONNECTED
-        if (ok) {
-            val idx = configs.indexOfFirst { it.id == cfg.id }
-            if (idx >= 0) configs[idx] = configs[idx].copy(lastUsedAt = System.currentTimeMillis())
-            persist()
         }
-        return ok
+        if (result == null) {
+            // Timeout cancels the attempt instead of leaving it hanging.
+            stopService()
+            return false
+        }
+        if (result != ConnState.CONNECTED) return false
+        // Real-traffic probe: the core must actually carry a request.
+        // Exit-IP is best effort only (app traffic bypasses the tunnel),
+        // so a probe failure is decided by the outbound delay check.
+        val probe = pingOne(cfg)
+        if (probe == null) return false
+        val idx = configs.indexOfFirst { it.id == cfg.id }
+        if (idx >= 0) configs[idx] = configs[idx].copy(lastUsedAt = System.currentTimeMillis())
+        persist()
+        return true
     }
 
     fun connect() {
+        if (connectJob?.isActive == true) return
         if (candidates().isEmpty()) {
             scope.launch { pager.animateScrollToPage(0) }
             showToast(t(lang, "emptyMineTitle"))
@@ -356,23 +565,43 @@ private fun MainScreen(settings: Settings, lang: String, onSettings: (Settings) 
             showToast(t(lang, "capReached"))
             return
         }
-        scope.launch {
-            if (settings.smartFast && candidates().size > 1) {
-                val stale = candidates().filter {
-                    System.currentTimeMillis() - it.lastTestAt > 10 * 60_000
+        connectJob = scope.launch {
+            try {
+                if (settings.smartFast && candidates().size > 1) {
+                    val now = System.currentTimeMillis()
+                    val stale = candidates().filter {
+                        val age = now - it.lastTestAt
+                        (it.pingMs == null && age > 60_000) || age > 10 * 60_000
+                    }
+                    if (stale.isNotEmpty()) {
+                        VpnState.state.value = ConnState.CONNECTING
+                        val sem = Semaphore(8)
+                        coroutineScope {
+                            stale.map { cfg -> async { sem.withPermit { pingOne(cfg) } } }.awaitAll()
+                        }
+                        persist()
+                    }
                 }
-                if (stale.isNotEmpty()) {
-                    VpnState.state.value = ConnState.CONNECTING
-                    stale.forEach { pingOne(it) }
-                    persist()
+                var connected = false
+                val list = candidates()
+                for ((i, cfg) in list.withIndex()) {
+                    ensureActive()
+                    if (attemptConnect(cfg)) { connected = true; break }
+                    if (!settings.failover || i == list.lastIndex) break
+                    VpnState.state.value = ConnState.RECONNECTING
+                    stopService()
+                    delay(700)
                 }
+                if (connected) haptic()
+                else if (VpnState.state.value == ConnState.RECONNECTING) {
+                    VpnState.state.value = ConnState.ERROR
+                }
+            } catch (e: CancellationException) {
+                stopService()
+                throw e
+            } finally {
+                connectJob = null
             }
-            var connected = false
-            for (cfg in candidates()) {
-                if (attemptConnect(cfg)) { connected = true; break }
-                if (!settings.failover) break
-            }
-            if (connected) haptic()
         }
     }
 
@@ -383,22 +612,61 @@ private fun MainScreen(settings: Settings, lang: String, onSettings: (Settings) 
     fun toggleConnection() {
         haptic()
         when (connState) {
-            ConnState.CONNECTED, ConnState.CONNECTING -> {
-                ctx.startService(Intent(ctx, ProNetVpnService::class.java).apply {
-                    action = ProNetVpnService.ACTION_STOP
-                })
+            // Taps during CONNECTING / RECONNECTING cancel; during
+            // DISCONNECTING they are ignored (no concurrent attempts).
+            ConnState.CONNECTING, ConnState.RECONNECTING -> {
+                connectJob?.cancel()
+                stopService()
+                showToast(t(lang, "cancelled"))
             }
+            ConnState.DISCONNECTING -> Unit
+            ConnState.CONNECTED -> stopService()
             else -> {
+                if (connectJob?.isActive == true) return
                 val prepare = VpnService.prepare(ctx)
                 if (prepare != null) vpnPermission.launch(prepare) else connect()
             }
         }
     }
 
+    /* ----- update check ----- */
+    fun checkUpdate(manual: Boolean) {
+        if (updateBusy) return
+        updateBusy = true
+        scope.launch {
+            try {
+                val release = Updater.check(ctx)
+                Store.prefs(ctx).edit()
+                    .putLong("lastUpdateCheck", System.currentTimeMillis()).apply()
+                if (release != null) updateRelease = release
+                else if (manual) showToast(t(lang, "upToDate"))
+            } catch (e: Exception) {
+                if (manual) showToast("${t(lang, "updateFailed")}: ${e.message}")
+            } finally {
+                updateBusy = false
+            }
+        }
+    }
+
     LaunchedEffect(Unit) {
+        // Backfill groupId for configs saved before groups had ids.
+        var migrated = false
+        configs.forEachIndexed { i, c ->
+            if (c.groupId.isEmpty() && c.group.isNotEmpty()) {
+                subscriptions.firstOrNull { it.name == c.group }?.let { sub ->
+                    configs[i] = c.copy(groupId = sub.id); migrated = true
+                }
+            }
+        }
+        if (migrated) persist()
+        // Auto-update only groups whose interval has actually elapsed.
         subscriptions.filter {
-            System.currentTimeMillis() - it.lastUpdateAt > settings.updateIntervalHours * 3_600_000L
+            System.currentTimeMillis() - it.lastUpdateAt >
+                settings.updateIntervalHours.coerceAtLeast(1) * 3_600_000L
         }.forEach { fetchSubscription(it) }
+        // Auto update-check at most once per 24 h.
+        val lastCheck = Store.prefs(ctx).getLong("lastUpdateCheck", 0L)
+        if (System.currentTimeMillis() - lastCheck > 24 * 3_600_000L) checkUpdate(manual = false)
         if (settings.autoConnect && configs.isNotEmpty() &&
             VpnState.state.value == ConnState.DISCONNECTED &&
             VpnService.prepare(ctx) == null
@@ -414,6 +682,39 @@ private fun MainScreen(settings: Settings, lang: String, onSettings: (Settings) 
         if (toast != null) { delay(3_600); toast = null }
     }
 
+    /* ----- files: import / backup / restore ----- */
+    fun handleImportedText(text: String) {
+        if (text.length > 5_000_000) {
+            showToast(t(lang, "subTooLarge")); return
+        }
+        when {
+            isEncryptedBackup(text) -> dialog = Dlg.RestorePassword(text)
+            isBackup(text) -> dialog = Dlg.RestoreChoice(text, backupSummary(lang, text))
+            else -> previewImport(text)
+        }
+    }
+
+    fun doRestore(text: String, replace: Boolean, password: String?) {
+        val plain = if (isEncryptedBackup(text)) {
+            if (password.isNullOrEmpty()) {
+                dialog = Dlg.RestorePassword(text); return
+            }
+            decryptBackup(text, password) ?: run {
+                showToast(t(lang, "wrongPassword")); return
+            }
+        } else text
+        if (!isBackup(plain)) {
+            showToast(t(lang, "invalidBackup")); return
+        }
+        if (replace) {
+            configs.clear(); subscriptions.clear(); selectedId = null
+            Store.setSelectedId(ctx, null)
+        }
+        val ok = restoreBackup(plain, configs, subscriptions)
+        persist()
+        showToast(if (ok) t(lang, "restored") else t(lang, "invalidBackup"))
+    }
+
     val fileImport = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -421,29 +722,41 @@ private fun MainScreen(settings: Settings, lang: String, onSettings: (Settings) 
         scope.launch {
             val text = withContext(Dispatchers.IO) {
                 runCatching {
-                    ctx.contentResolver.openInputStream(uri)?.bufferedReader()?.readText()
+                    ctx.contentResolver.openInputStream(uri)?.use { input ->
+                        val out = ByteArrayOutputStream()
+                        val buf = ByteArray(32 * 1024)
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            out.write(buf, 0, n)
+                            if (out.size() > 5_000_000) break
+                        }
+                        out.toString("UTF-8")
+                    }
                 }.getOrNull()
-            } ?: return@launch
-            if (restoreBackup(text, configs, subscriptions)) {
-                persist(); showToast(t(lang, "edited"))
-            } else {
-                val (added, _) = importLinks(ConfigParser.parseSubscription(text))
-                showToast(if (added > 0) addedToast(lang, added) else t(lang, "invalidLink"))
             }
+            if (text.isNullOrBlank()) showToast(t(lang, "invalidLink"))
+            else handleImportedText(text)
         }
     }
     var exportKind by remember { mutableStateOf("backup") }
+    var exportPassword by remember { mutableStateOf<String?>(null) }
     val fileExport = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch(Dispatchers.IO) {
-            val content = if (exportKind == "settings") settingsJson(settings)
+            val plain = if (exportKind == "settings") settingsJson(settings)
             else backupJson(configs, subscriptions, settings)
-            runCatching {
+            val content = exportPassword?.takeIf { it.isNotEmpty() }
+                ?.let { encryptBackup(plain, it) } ?: plain
+            val ok = runCatching {
                 ctx.contentResolver.openOutputStream(uri)?.use { it.write(content.toByteArray()) }
+                true
+            }.getOrDefault(false)
+            withContext(Dispatchers.Main) {
+                showToast(if (ok) t(lang, "exported") else t(lang, "copyFailed"))
             }
-            withContext(Dispatchers.Main) { showToast(t(lang, "exported")) }
         }
     }
 
@@ -451,19 +764,25 @@ private fun MainScreen(settings: Settings, lang: String, onSettings: (Settings) 
         onToast = { showToast(it) },
         onSheet = { sheet = it },
         onDialog = { dialog = it },
-        onImportLinks = { links, group -> importLinks(links, group) },
-        onFetchSub = { sub ->
-            scope.launch {
-                showToast(if (fetchSubscription(sub)) t(lang, "subUpdated") else t(lang, "subFailed"))
-            }
+        onPreviewImport = { input, gid, gname -> previewImport(input, gid, gname) },
+        onConfirmImport = { report, gid, gname, pending ->
+            confirmImport(report, gid, gname, pending)
         },
+        onFetchSub = { sub -> scope.launch { showToast(fetchSubscription(sub)) } },
         onAddSubscription = { sub ->
-            if (subscriptions.none { it.url == sub.url }) subscriptions.add(sub)
-            persist()
-            scope.launch {
-                showToast(if (fetchSubscription(sub)) t(lang, "subUpdated") else t(lang, "subFailed"))
+            val existing = subscriptions.firstOrNull { it.url == sub.url }
+            if (existing != null) {
+                scope.launch { showToast(fetchSubscription(existing)) }
+            } else {
+                scope.launch { fetchForPreview(sub) }
             }
         },
+        onRestore = { text, replace, password -> doRestore(text, replace, password) },
+        onExportBackup = { password ->
+            exportKind = "backup"; exportPassword = password
+            fileExport.launch("pronet-backup.json")
+        },
+        onCheckUpdate = { checkUpdate(manual = true) },
         onPingOne = { cfg -> scope.launch { pingOne(cfg); persist() } },
         onPingAll = { pingAll() },
         onPersist = { persist() },
@@ -471,7 +790,7 @@ private fun MainScreen(settings: Settings, lang: String, onSettings: (Settings) 
         onUpdateSettings = { updateSettings(it) },
         onFileImport = { fileImport.launch(arrayOf("*/*")) },
         onFileExport = { kind ->
-            exportKind = kind
+            exportKind = kind; exportPassword = null
             fileExport.launch(
                 if (kind == "settings") "pronet-settings.json" else "pronet-backup.json"
             )
@@ -493,7 +812,7 @@ private fun MainScreen(settings: Settings, lang: String, onSettings: (Settings) 
                             onChip = { chip = it }, actions,
                         )
                         1 -> HomeScreen(
-                            lang, connState, errorMsg, connectedSince,
+                            lang, connState, errorMsg, errorStage, trafficSource, connectedSince,
                             current = configs.firstOrNull { it.id == (activeId ?: selectedId) }
                                 ?: candidates().firstOrNull(),
                             usage = usage, session = sessionRx + sessionTx,
@@ -533,6 +852,105 @@ private fun MainScreen(settings: Settings, lang: String, onSettings: (Settings) 
         }
     }
 
+    pingProgress?.let { (done, total) ->
+        Box(Modifier.fillMaxSize().navigationBarsPadding()) {
+            Row(
+                Modifier.align(Alignment.BottomCenter).padding(bottom = 104.dp)
+                    .solidCard(RoundedCornerShape(999.dp))
+                    .padding(horizontal = 18.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    "${t(lang, "pingProgress")} ${Strings.num(lang, done)}/${Strings.num(lang, total)}",
+                    color = tk.label, fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    t(lang, "cancel"), color = tk.red, fontSize = 14.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    modifier = Modifier.clickable { pingJob?.cancel() },
+                )
+            }
+        }
+    }
+
+    updateRelease?.let { release ->
+        Dialog(onDismissRequest = { if (updateProgress == null) updateRelease = null }) {
+            Column(
+                Modifier.fillMaxWidth()
+                    .liquidGlass(RoundedCornerShape(30.dp), surface = tk.sheetBg)
+                    .padding(22.dp),
+            ) {
+                DialogTitle(t(lang, "updateAvailable"))
+                DialogText(
+                    "${t(lang, "currentVersion")}: ${Updater.currentVersionName(ctx)}" +
+                        " (${Updater.currentVersionCode(ctx)})\n" +
+                        "ProNet ${release.versionName}" +
+                        if (release.versionCode > 0) " (${release.versionCode})" else ""
+                )
+                if (release.notes.isNotBlank()) {
+                    Text(
+                        release.notes.take(600), color = tk.label2, fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.height(120.dp).verticalScroll(rememberScrollState()),
+                    )
+                    Spacer(Modifier.height(12.dp))
+                }
+                updateProgress?.let { prog ->
+                    Text(
+                        if (prog < 0f) t(lang, "downloading")
+                        else "${t(lang, "downloading")} ${Strings.num(lang, (prog * 100).roundToInt())}%",
+                        color = tk.label, fontSize = 14.5.sp, fontWeight = FontWeight.Bold,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Box(
+                        Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(99.dp))
+                            .background(tk.usageTrack)
+                    ) {
+                        Box(
+                            Modifier.fillMaxWidth(if (prog < 0f) 0.15f else prog.coerceIn(0f, 1f))
+                                .height(7.dp).clip(RoundedCornerShape(99.dp))
+                                .background(tk.accent)
+                        )
+                    }
+                    Spacer(Modifier.height(14.dp))
+                }
+                if (updateProgress == null) {
+                    SaveButton(t(lang, "downloadUpdate")) {
+                        if (!Updater.canInstall(ctx)) {
+                            Updater.requestInstallPermission(ctx)
+                            showToast(t(lang, "allowInstall"))
+                        } else {
+                            updateProgress = -1f
+                            scope.launch {
+                                try {
+                                    val apk = Updater.download(ctx, release) { f ->
+                                        updateProgress = f
+                                    }
+                                    updateProgress = null
+                                    updateRelease = null
+                                    Updater.install(ctx, apk)
+                                } catch (e: Exception) {
+                                    updateProgress = null
+                                    showToast("${t(lang, "updateFailed")}: ${e.message}")
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Box(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(999.dp))
+                            .background(tk.fieldBg).clickable { updateRelease = null }
+                            .padding(vertical = 14.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(t(lang, "cancel"), color = tk.label, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+
     sheet?.let { s -> SheetHost(s, lang, settings, configs, subscriptions, actions) { sheet = null } }
     dialog?.let { d -> DialogHost(d, lang, settings, configs, actions) { dialog = null } }
 }
@@ -541,6 +959,13 @@ internal fun addedToast(lang: String, n: Int): String = when {
     n == 1 -> t(lang, "addedOne")
     lang == "fa" -> "${Strings.faNum(n)} کانفیگ اضافه شد"
     else -> "$n configs added"
+}
+
+internal fun importResultToast(lang: String, added: Int, invalid: Int, duplicates: Int): String {
+    val parts = mutableListOf(addedToast(lang, added))
+    if (invalid > 0) parts += "${Strings.num(lang, invalid)} ${t(lang, "invalidCount")}"
+    if (duplicates > 0) parts += "${Strings.num(lang, duplicates)} ${t(lang, "duplicateCount")}"
+    return parts.joinToString(" · ")
 }
 
 @Composable
@@ -581,7 +1006,7 @@ internal fun HeaderBubble(lang: String) {
         }
         Column(Modifier.weight(1f)) {
             Text("ProNet", color = tk.label, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
-            Text("v1.0.0", color = tk.label2, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Text("v${Updater.currentVersionName(ctx)}", color = tk.label2, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         }
         HeaderButton("Telegram") {
             ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/ProNety")))
@@ -708,6 +1133,8 @@ internal fun HomeScreen(
     lang: String,
     connState: ConnState,
     errorMsg: String?,
+    errorStage: String?,
+    trafficSource: String?,
     connectedSince: Long,
     current: ServerConfig?,
     usage: Long,
@@ -728,9 +1155,20 @@ internal fun HomeScreen(
     }
     val connected = connState == ConnState.CONNECTED
     val connecting = connState == ConnState.CONNECTING
+    val reconnecting = connState == ConnState.RECONNECTING
+    val busyState = connecting || reconnecting ||
+        connState == ConnState.DISCONNECTING
     val failed = connState == ConnState.ERROR
+    val spinTransition = rememberInfiniteTransition(label = "spin")
+    val spin by spinTransition.animateFloat(
+        initialValue = 0f, targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            tween(1_100, easing = LinearEasing), RepeatMode.Restart,
+        ),
+        label = "spinAngle",
+    )
     val pulse by animateFloatAsState(
-        targetValue = if (connecting) 1.022f else 1f,
+        targetValue = if (connecting || reconnecting) 1.022f else 1f,
         animationSpec = spring(dampingRatio = 0.5f, stiffness = 220f),
         label = "pulse",
     )
@@ -738,6 +1176,7 @@ internal fun HomeScreen(
     val statusTitle = when (connState) {
         ConnState.CONNECTED -> t(lang, "connected")
         ConnState.CONNECTING -> t(lang, "connecting")
+        ConnState.RECONNECTING -> t(lang, "reconnecting")
         ConnState.DISCONNECTING -> t(lang, "disconnecting")
         ConnState.ERROR -> t(lang, "failed")
         ConnState.DISCONNECTED -> t(lang, "notConnected")
@@ -748,7 +1187,15 @@ internal fun HomeScreen(
             val dur = String.format(Locale.US, "%02d:%02d:%02d", sec / 3600, sec % 3600 / 60, sec % 60)
             (current?.name?.plus(" · ") ?: "") + dur
         }
-        failed -> errorMsg ?: ""
+        failed -> listOfNotNull(
+            errorStage?.takeIf { it.isNotBlank() }
+                ?.let { "${t(lang, "errorStage")}: $it" },
+            errorMsg?.takeIf { it.isNotBlank() },
+        ).joinToString(" · ")
+        connecting || reconnecting -> listOfNotNull(
+            errorStage?.takeIf { it.isNotBlank() },
+            t(lang, "tapToCancel"),
+        ).joinToString(" · ")
         lastOk > 0 -> {
             val fmt = SimpleDateFormat("HH:mm", Locale.US).format(Date(lastOk))
             if (lang == "fa") "آخرین اتصال موفق ${Strings.faNum(fmt)}" else "Last connected $fmt"
@@ -769,6 +1216,8 @@ internal fun HomeScreen(
                     .background(
                         when {
                             connected -> Color(0xFFC4F0D8).copy(alpha = if (tk.dark) 0.30f else 0.55f)
+                            reconnecting -> Color(0xFFFBE3B9).copy(alpha = if (tk.dark) 0.28f else 0.55f)
+                            failed -> Color(0xFFF6CACA).copy(alpha = 0.45f)
                             else -> tk.powerHalo
                         }
                     )
@@ -779,6 +1228,7 @@ internal fun HomeScreen(
                         CircleShape,
                         surface = when {
                             connected -> Color(0xFFA8E2C4).copy(alpha = if (tk.dark) 0.50f else 0.66f)
+                            reconnecting -> Color(0xFFF6D9A8).copy(alpha = if (tk.dark) 0.50f else 0.72f)
                             connecting -> Color(0xFFD6E6FC).copy(alpha = if (tk.dark) 0.55f else 0.78f)
                             failed -> Color(0xFFF6CACA).copy(alpha = 0.66f)
                             else -> tk.powerFace
@@ -788,10 +1238,11 @@ internal fun HomeScreen(
                     .clickable { onToggle() },
                 contentAlignment = Alignment.Center,
             ) {
-                if (connecting || connState == ConnState.DISCONNECTING) {
-                    Canvas(Modifier.size(150.dp)) {
+                if (busyState) {
+                    Canvas(Modifier.size(150.dp).rotate(spin)) {
                         drawArc(
-                            color = tk.accent, startAngle = -90f, sweepAngle = 100f,
+                            color = if (reconnecting) tk.amber else tk.accent,
+                            startAngle = -90f, sweepAngle = 100f,
                             useCenter = false,
                             style = Stroke(5.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round),
                         )
@@ -801,6 +1252,7 @@ internal fun HomeScreen(
                     Icons.power,
                     when {
                         connected -> if (tk.dark) Color(0xFFA9E8C0) else Color(0xFF14532D)
+                        reconnecting -> tk.amber
                         failed -> tk.red
                         else -> tk.powerInk
                     },
@@ -813,7 +1265,8 @@ internal fun HomeScreen(
             statusTitle,
             color = when {
                 failed -> tk.red
-                connState == ConnState.DISCONNECTING -> tk.amber
+                reconnecting || connState == ConnState.DISCONNECTING -> tk.amber
+                connected -> if (tk.dark) Color(0xFFA9E8C0) else Color(0xFF1E6B3A)
                 else -> tk.label
             },
             fontSize = 30.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center,
@@ -840,7 +1293,7 @@ internal fun HomeScreen(
         // Selected server card
         Row(
             Modifier.fillMaxWidth()
-                .liquidGlass(RoundedCornerShape(26.dp), surface = tk.glassSurfaceSoft)
+                .solidCard(RoundedCornerShape(26.dp))
                 .clickable { onServerCard() }
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -885,7 +1338,7 @@ internal fun HomeScreen(
             )
         }
         Spacer(Modifier.height(12.dp))
-        UsageCard(lang, usage, session)
+        UsageCard(lang, usage, session, trafficSource)
     }
 }
 
@@ -896,7 +1349,7 @@ private fun SpeedCard(
 ) {
     val tk = LocalTokens.current
     Column(
-        modifier.liquidGlass(RoundedCornerShape(26.dp), surface = tk.glassSurfaceSoft)
+        modifier.solidCard(RoundedCornerShape(26.dp))
             .padding(horizontal = 10.dp, vertical = 13.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -916,12 +1369,12 @@ private fun SpeedCard(
 }
 
 @Composable
-private fun UsageCard(lang: String, usage: Long, session: Long) {
+private fun UsageCard(lang: String, usage: Long, session: Long, trafficSource: String? = null) {
     val tk = LocalTokens.current
     val fraction = (usage.toFloat() / Store.FREE_DAILY_LIMIT_BYTES).coerceIn(0f, 1f)
     Row(
         Modifier.fillMaxWidth()
-            .liquidGlass(RoundedCornerShape(26.dp), surface = tk.glassSurfaceSoft)
+            .solidCard(RoundedCornerShape(26.dp))
             .padding(horizontal = 16.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -954,7 +1407,8 @@ private fun UsageCard(lang: String, usage: Long, session: Long) {
                 color = tk.label2, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold,
             )
             Text(
-                "${t(lang, "sessionUsage")}: ${if (lang == "fa") formatBytesFa(session) else formatBytes(session)}",
+                "${t(lang, "sessionUsage")}: ${if (lang == "fa") formatBytesFa(session) else formatBytes(session)}" +
+                    (trafficSource?.takeIf { it.isNotBlank() && it != "none" }?.let { " · $it" } ?: ""),
                 color = tk.label2, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
             )
             Spacer(Modifier.height(10.dp))
@@ -1067,22 +1521,49 @@ internal fun ServersScreen(
     actions: Actions,
 ) {
     val tk = LocalTokens.current
+    var query by remember { mutableStateOf("") }
+    var sort by remember { mutableStateOf("ping") }
     val chips = buildList {
         add("all" to t(lang, "all"))
         add("favorites" to t(lang, "favorites"))
         add("recent" to t(lang, "recent"))
+        add("healthy" to t(lang, "healthy"))
+        add("failed" to t(lang, "failedFilter"))
+        add("untested" to t(lang, "untested"))
         add("mine" to t(lang, "myConfigs"))
-        subscriptions.forEach { add("sub:${it.name}" to it.name) }
+        subscriptions.forEach { add("sub:${it.id}" to it.name) }
     }
-    val visible = when {
+    fun inGroup(cfg: ServerConfig, sub: SubscriptionGroup) =
+        cfg.groupId == sub.id || (cfg.groupId.isEmpty() && cfg.group == sub.name)
+    val filtered = when {
         chip == "favorites" -> configs.filter { it.favorite }
         chip == "recent" -> configs.filter { it.lastUsedAt > 0 }
-            .sortedByDescending { it.lastUsedAt }
-        chip == "mine" -> configs.filter { it.group.isEmpty() }
-        chip.startsWith("sub:") -> configs.filter { it.group == chip.removePrefix("sub:") }
+        chip == "healthy" -> configs.filter { it.pingMs != null }
+        chip == "failed" -> configs.filter { it.pingMs == null && it.lastTestAt > 0 }
+        chip == "untested" -> configs.filter { it.lastTestAt == 0L }
+        chip == "mine" -> configs.filter { it.groupId.isEmpty() && it.group.isEmpty() }
+        chip.startsWith("sub:") -> {
+            val sub = subscriptions.firstOrNull { it.id == chip.removePrefix("sub:") }
+            if (sub == null) emptyList() else configs.filter { inGroup(it, sub) }
+        }
         else -> configs.toList()
     }
-    val grouped = visible.groupBy { it.group }
+    val searched = if (query.isBlank()) filtered else {
+        val q = query.trim().lowercase()
+        filtered.filter {
+            it.name.lowercase().contains(q) || it.protocol.lowercase().contains(q) ||
+                it.group.lowercase().contains(q) ||
+                ConfigParser.hostOf(it.link).lowercase().contains(q)
+        }
+    }
+    val visible = when (sort) {
+        "name" -> searched.sortedBy { it.name.lowercase() }
+        "protocol" -> searched.sortedWith(compareBy({ it.protocol }, { it.name.lowercase() }))
+        "lastTest" -> searched.sortedByDescending { it.lastTestAt }
+        "recent" -> searched.sortedByDescending { it.lastUsedAt }
+        else -> searched.sortedBy { it.pingMs ?: Long.MAX_VALUE }
+    }
+    val grouped = visible.groupBy { it.groupId.ifEmpty { it.group } }
 
     LazyColumn(
         Modifier.fillMaxSize().padding(horizontal = 4.dp)
@@ -1097,9 +1578,51 @@ internal fun ServersScreen(
                     t(lang, "servers"), color = tk.label, fontSize = 34.sp,
                     fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f),
                 )
+                GlassCircleButton(Icons.sort) {
+                    actions.onSheet(
+                        Sheet.Select(
+                            t(lang, "sortBy"),
+                            listOf(
+                                "ping" to t(lang, "sortPing"),
+                                "name" to t(lang, "sortName"),
+                                "protocol" to t(lang, "sortProtocol"),
+                                "lastTest" to t(lang, "sortLastTest"),
+                            ),
+                            sort,
+                        ) { v -> sort = v }
+                    )
+                }
+                Spacer(Modifier.width(9.dp))
                 GlassCircleButton(Icons.plus) { actions.onSheet(Sheet.Add) }
                 Spacer(Modifier.width(9.dp))
                 GlassCircleButton(Icons.dots) { actions.onSheet(Sheet.More) }
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+                    .background(tk.fieldBg)
+                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(9.dp),
+            ) {
+                StrokeIcon(Icons.search, tk.label3, 18.dp, strokeWidth = 2.2f)
+                Box(Modifier.weight(1f)) {
+                    if (query.isEmpty()) Text(
+                        t(lang, "searchServers"), color = tk.label3, fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    BasicTextField(
+                        value = query, onValueChange = { query = it },
+                        textStyle = TextStyle(
+                            color = tk.label, fontSize = 15.sp, fontWeight = FontWeight.Medium,
+                        ),
+                        singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                if (query.isNotEmpty()) Box(
+                    Modifier.size(26.dp).clip(CircleShape).clickable { query = "" },
+                    contentAlignment = Alignment.Center,
+                ) { StrokeIcon(Icons.close, tk.label2, 15.dp, strokeWidth = 2.4f) }
             }
             Spacer(Modifier.height(12.dp))
             Row(
@@ -1111,8 +1634,12 @@ internal fun ServersScreen(
                         id == "all" -> configs.size
                         id == "favorites" -> configs.count { it.favorite }
                         id == "recent" -> configs.count { it.lastUsedAt > 0 }
-                        id == "mine" -> configs.count { it.group.isEmpty() }
-                        else -> configs.count { it.group == id.removePrefix("sub:") }
+                        id == "healthy" -> configs.count { it.pingMs != null }
+                        id == "failed" -> configs.count { it.pingMs == null && it.lastTestAt > 0 }
+                        id == "untested" -> configs.count { it.lastTestAt == 0L }
+                        id == "mine" -> configs.count { it.groupId.isEmpty() && it.group.isEmpty() }
+                        else -> subscriptions.firstOrNull { it.id == id.removePrefix("sub:") }
+                            ?.let { sub -> configs.count { inGroup(it, sub) } } ?: 0
                     }
                     val on = chip == id
                     Row(
@@ -1123,19 +1650,19 @@ internal fun ServersScreen(
                                 ) else Brush.linearGradient(listOf(tk.fieldBg, tk.fieldBg))
                             )
                             .clickable { onChip(id) }
-                            .padding(horizontal = 15.dp, vertical = 9.dp),
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
                             label,
                             color = if (on) Color.White else tk.label2,
-                            fontSize = 14.5.sp, fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp, fontWeight = FontWeight.Bold,
                         )
                         Text(
                             Strings.num(lang, count),
                             color = if (on) Color.White.copy(alpha = 0.75f) else tk.label3,
-                            fontSize = 12.5.sp, fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp, fontWeight = FontWeight.Bold,
                         )
                     }
                 }
@@ -1146,7 +1673,7 @@ internal fun ServersScreen(
             item {
                 Column(
                     Modifier.fillMaxWidth()
-                        .liquidGlass(RoundedCornerShape(32.dp), surface = tk.glassSurfaceSoft)
+                        .solidCard(RoundedCornerShape(32.dp))
                         .padding(horizontal = 24.dp, vertical = 34.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
@@ -1156,9 +1683,11 @@ internal fun ServersScreen(
                     ) { StrokeIcon(Icons.globe, tk.accent, 30.dp, strokeWidth = 1.9f) }
                     Spacer(Modifier.height(14.dp))
                     Text(
-                        when (chip) {
-                            "favorites" -> t(lang, "emptyFavTitle")
-                            "recent" -> t(lang, "emptyRecentTitle")
+                        when {
+                            query.isNotBlank() -> t(lang, "noResults")
+                            chip == "favorites" -> t(lang, "emptyFavTitle")
+                            chip == "recent" -> t(lang, "emptyRecentTitle")
+                            chip in listOf("healthy", "failed", "untested") -> t(lang, "noResults")
                             else -> t(lang, "emptyMineTitle")
                         },
                         color = tk.label, fontSize = 18.sp, fontWeight = FontWeight.Bold,
@@ -1166,10 +1695,12 @@ internal fun ServersScreen(
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        when (chip) {
-                            "favorites" -> t(lang, "emptyFavSub")
-                            "recent" -> t(lang, "emptyRecentSub")
-                            "mine", "all" -> t(lang, "emptyMineSub")
+                        when {
+                            query.isNotBlank() -> t(lang, "noResultsSub")
+                            chip == "favorites" -> t(lang, "emptyFavSub")
+                            chip == "recent" -> t(lang, "emptyRecentSub")
+                            chip in listOf("healthy", "failed", "untested") -> t(lang, "noResultsSub")
+                            chip == "mine" || chip == "all" -> t(lang, "emptyMineSub")
                             else -> t(lang, "emptyGroupSub")
                         },
                         color = tk.label2, fontSize = 14.5.sp, fontWeight = FontWeight.Medium,
@@ -1190,23 +1721,45 @@ internal fun ServersScreen(
                 }
             }
         }
-        grouped.forEach { (group, list) ->
-            item(key = "head-$group") {
-                Text(
-                    if (group.isEmpty()) t(lang, "myConfigs") else group,
-                    color = tk.section, fontSize = 15.sp, fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(start = 6.dp, top = 18.dp, bottom = 10.dp),
-                )
+        grouped.forEach { (groupKey, list) ->
+            val sub = subscriptions.firstOrNull { it.id == groupKey }
+            val title = when {
+                sub != null -> sub.name
+                list.firstOrNull()?.group?.isNotEmpty() == true -> list.first().group
+                else -> t(lang, "myConfigs")
             }
-            item(key = "group-$group") {
+            item(key = "head-$groupKey") {
+                Row(
+                    Modifier.fillMaxWidth().padding(start = 6.dp, top = 16.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        title, color = tk.section, fontSize = 14.5.sp,
+                        fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        Strings.num(lang, list.size), color = tk.label3,
+                        fontSize = 12.5.sp, fontWeight = FontWeight.Bold,
+                    )
+                    if (sub != null) {
+                        Spacer(Modifier.width(10.dp))
+                        Box(
+                            Modifier.size(30.dp).clip(CircleShape)
+                                .clickable { actions.onFetchSub(sub) },
+                            contentAlignment = Alignment.Center,
+                        ) { StrokeIcon(Icons.refresh, tk.accent, 16.dp, strokeWidth = 2.2f) }
+                    }
+                }
+            }
+            item(key = "group-$groupKey") {
                 Column(
                     Modifier.fillMaxWidth()
-                        .liquidGlass(RoundedCornerShape(32.dp), surface = tk.glassSurfaceSoft)
-                        .padding(vertical = 8.dp),
+                        .solidCard(RoundedCornerShape(28.dp))
+                        .padding(vertical = 4.dp),
                 ) {
                     list.forEachIndexed { i, cfg ->
                         if (i > 0) Box(
-                            Modifier.fillMaxWidth().padding(start = 74.dp, end = 20.dp)
+                            Modifier.fillMaxWidth().padding(start = 64.dp, end = 16.dp)
                                 .height(0.5.dp).background(tk.hairline)
                         )
                         ServerRow(lang, cfg, selected = cfg.id == selectedId, actions)
@@ -1241,41 +1794,55 @@ private fun ServerRow(lang: String, cfg: ServerConfig, selected: Boolean, action
         Modifier.fillMaxWidth()
             .background(if (selected) tk.rowSelected else Color.Transparent)
             .clickable { actions.onSelect(if (selected) null else cfg.id) }
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = 12.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Box {
-            FlagBadge(cfg, 44.dp)
+            FlagBadge(cfg, 38.dp)
             Box(
                 Modifier.size(12.dp).align(Alignment.BottomEnd).clip(CircleShape)
                     .background(
                         when {
-                            cfg.pingMs == null -> tk.label3
-                            cfg.pingMs!! < 350 -> tk.green
-                            else -> tk.amber
+                            cfg.pingMs != null && cfg.pingMs!! < 350 -> tk.green
+                            cfg.pingMs != null -> tk.amber
+                            cfg.lastTestAt > 0 -> tk.red
+                            else -> tk.label3
                         }
                     )
                     .border(2.5.dp, tk.sheetBg, CircleShape)
             )
         }
         Column(Modifier.weight(1f)) {
-            Text(
-                cfg.name, color = tk.label, fontSize = 16.5.sp, fontWeight = FontWeight.Bold,
-                maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    cfg.name, color = tk.label, fontSize = 15.5.sp, fontWeight = FontWeight.Bold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (cfg.favorite) {
+                    Spacer(Modifier.width(5.dp))
+                    StrokeIcon(Icons.star, tk.amber, 14.dp, strokeWidth = 2.2f, filled = true)
+                }
+            }
             Text(
                 cfg.protocol + (ConfigParser.hostOf(cfg.link).takeIf { it.isNotBlank() }
-                    ?.let { " · $it" } ?: ""),
-                color = tk.label2, fontSize = 13.5.sp, fontWeight = FontWeight.Medium,
+                    ?.let { " · $it" } ?: "") + when {
+                    cfg.pingMs == null && cfg.lastTestAt > 0 -> " · ${t(lang, "pingFailed")}"
+                    cfg.lastTestAt == 0L -> " · ${t(lang, "neverTested")}"
+                    else -> ""
+                },
+                color = if (cfg.pingMs == null && cfg.lastTestAt > 0) tk.red else tk.label2,
+                fontSize = 12.5.sp, fontWeight = FontWeight.Medium,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
         }
         if (selected) StrokeIcon(Icons.check, tk.accent, 20.dp, strokeWidth = 2.6f)
         Text(
             cfg.pingMs?.let { "\u2066${Strings.num(lang, it)} ms\u2069" } ?: "—",
-            color = cfg.pingMs?.let { pingColor(tk, it) } ?: tk.label3,
-            fontSize = 15.sp, fontWeight = FontWeight.Bold,
+            color = cfg.pingMs?.let { pingColor(tk, it) }
+                ?: if (cfg.lastTestAt > 0) tk.red else tk.label3,
+            fontSize = 14.5.sp, fontWeight = FontWeight.Bold,
         )
         Box(
             Modifier.size(width = 36.dp, height = 44.dp).clip(RoundedCornerShape(14.dp))
@@ -1306,35 +1873,7 @@ internal fun SettingsScreen(
             fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(top = 8.dp),
         )
 
-        SectionLabel(t(lang, "general"))
-        SettingsGroup {
-            SettingRow(
-                Icons.globe, Color(0xFF0AA5C4), t(lang, "language"), t(lang, "languageSub"),
-                value = when (settings.language) {
-                    "fa" -> "فارسی"; "en" -> "English"; else -> t(lang, "system")
-                },
-            ) {
-                actions.onSheet(
-                    Sheet.Select(
-                        t(lang, "language"),
-                        listOf(
-                            "system" to t(lang, "system"),
-                            "fa" to "فارسی",
-                            "en" to "English",
-                        ),
-                        settings.language,
-                    ) { v -> upd { language = v } }
-                )
-            }
-        }
-        Spacer(Modifier.height(12.dp))
-        SettingsGroup {
-            SettingToggleRow(
-                Icons.haptic, Color(0xFFE8890C), t(lang, "haptic"), t(lang, "hapticSub"),
-                settings.haptic,
-            ) { v -> upd { haptic = v } }
-        }
-
+        /* ----- Connection ----- */
         SectionLabel(t(lang, "connection"))
         SettingsGroup {
             SettingRow(
@@ -1365,15 +1904,16 @@ internal fun SettingsScreen(
                 Icons.bolt, Color(0xFF34C759), t(lang, "autoConnect"), t(lang, "autoConnectSub"),
                 settings.autoConnect,
             ) { v -> upd { autoConnect = v } }
-            SettingToggleRow(
-                Icons.shield, Color(0xFFFF383C), t(lang, "killSwitch"), t(lang, "killSwitchSub"),
-                settings.killSwitch,
-            ) { v ->
-                upd { killSwitch = v }
-                if (v) actions.onSheet(Sheet.KillSwitch)
-            }
+            // Honest kill switch: Android owns Always-on VPN; ProNet cannot
+            // claim it is active, so this opens the system screen instead.
             SettingRow(
-                Icons.split, Color(0xFF7D5AE0), t(lang, "split"), t(lang, "splitSub"),
+                Icons.shield, Color(0xFFFF383C), t(lang, "killSwitch"),
+                t(lang, "killSwitchSystem"), value = "",
+            ) { actions.onSheet(Sheet.KillSwitch) }
+            SettingRow(
+                Icons.split, Color(0xFF7D5AE0), t(lang, "split"),
+                if (settings.splitApps.isEmpty()) t(lang, "splitEmpty")
+                else t(lang, "splitSub"),
                 value = if (settings.splitApps.isEmpty()) ""
                 else Strings.num(lang, settings.splitApps.size),
             ) { actions.onSheet(Sheet.SplitApps) }
@@ -1385,10 +1925,6 @@ internal fun SettingsScreen(
                 Icons.refresh, Color(0xFF30B0C7), t(lang, "failover"), t(lang, "failoverSub"),
                 settings.failover,
             ) { v -> upd { failover = v } }
-        }
-
-        SectionLabel(t(lang, "network"))
-        SettingsGroup {
             SettingRow(
                 Icons.globe, Color(0xFF0AA5C4), "DNS", t(lang, "dnsSub"),
                 value = settings.customDns,
@@ -1407,35 +1943,6 @@ internal fun SettingsScreen(
                     ) { v -> upd { ipVersion = v } }
                 )
             }
-            SettingRow(
-                Icons.refresh, Color(0xFFE8890C), t(lang, "update"), t(lang, "updateSub"),
-                value = if (lang == "fa") "هر ${Strings.faNum(settings.updateIntervalHours)} ساعت"
-                else "Every ${settings.updateIntervalHours} h",
-            ) {
-                actions.onSheet(
-                    Sheet.Select(
-                        t(lang, "update"),
-                        listOf(6, 12, 24).map { h ->
-                            h.toString() to
-                                if (lang == "fa") "هر ${Strings.faNum(h)} ساعت" else "Every $h h"
-                        },
-                        settings.updateIntervalHours.toString(),
-                    ) { v -> upd { updateIntervalHours = v.toInt() } }
-                )
-            }
-            SettingRow(
-                Icons.refresh, Color(0xFF30B0C7), t(lang, "subStatus"),
-                if (subscriptions.isEmpty()) t(lang, "subNone")
-                else subscriptions.joinToString(" · ") { it.name },
-                value = "",
-            ) {
-                if (subscriptions.isEmpty()) actions.onDialog(Dlg.Subscription)
-                else subscriptions.forEach { actions.onFetchSub(it) }
-            }
-        }
-
-        SectionLabel(t(lang, "advanced"))
-        SettingsGroup {
             SettingToggleRow(
                 Icons.pulse, Color(0xFF5E5CE6), t(lang, "sniffing"), t(lang, "sniffingSub"),
                 settings.sniffing,
@@ -1466,6 +1973,118 @@ internal fun SettingsScreen(
             }
         }
 
+        /* ----- Servers & subscription ----- */
+        SectionLabel(t(lang, "serversSub"))
+        SettingsGroup {
+            SettingRow(
+                Icons.refresh, Color(0xFFE8890C), t(lang, "update"), t(lang, "updateSub"),
+                value = if (lang == "fa") "هر ${Strings.faNum(settings.updateIntervalHours)} ساعت"
+                else "Every ${settings.updateIntervalHours} h",
+            ) {
+                actions.onSheet(
+                    Sheet.Select(
+                        t(lang, "update"),
+                        listOf(6, 12, 24).map { h ->
+                            h.toString() to
+                                if (lang == "fa") "هر ${Strings.faNum(h)} ساعت" else "Every $h h"
+                        },
+                        settings.updateIntervalHours.toString(),
+                    ) { v -> upd { updateIntervalHours = v.toInt() } }
+                )
+            }
+            if (subscriptions.isEmpty()) {
+                SettingRow(
+                    Icons.link, Color(0xFF30B0C7), t(lang, "subStatus"), t(lang, "subNone"), "",
+                ) { actions.onDialog(Dlg.Subscription) }
+            } else {
+                subscriptions.forEach { sub ->
+                    val traffic = when {
+                        sub.trafficTotal > 0 ->
+                            "${t(lang, "traffic")}: ${fmtBytes(lang, sub.trafficUsed)} / ${fmtBytes(lang, sub.trafficTotal)}"
+                        sub.trafficUsed > 0 ->
+                            "${t(lang, "traffic")}: ${fmtBytes(lang, sub.trafficUsed)}"
+                        else -> ""
+                    }
+                    val expiry = if (sub.expiresAt > 0) {
+                        "${t(lang, "expires")}: " + Strings.num(
+                            lang,
+                            SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(sub.expiresAt)),
+                        )
+                    } else t(lang, "neverExpires")
+                    val updated = if (sub.lastUpdateAt > 0) {
+                        "${t(lang, "lastUpdated")}: " + Strings.num(
+                            lang,
+                            SimpleDateFormat("MM-dd HH:mm", Locale.US).format(Date(sub.lastUpdateAt)),
+                        )
+                    } else ""
+                    SettingRow(
+                        Icons.refresh, Color(0xFF30B0C7), sub.name,
+                        listOf(traffic, expiry, updated).filter { it.isNotBlank() }
+                            .joinToString(" · "),
+                        value = "",
+                    ) { actions.onFetchSub(sub) }
+                }
+                SettingRow(
+                    Icons.plus, Color(0xFF0A63D8), t(lang, "addSubscription"),
+                    t(lang, "impSubSub"), "",
+                ) { actions.onDialog(Dlg.Subscription) }
+            }
+            SettingRow(Icons.gauge, Color(0xFF34C759), t(lang, "testAll"), t(lang, "testAllSub"), "") {
+                actions.onPingAll()
+            }
+        }
+
+        /* ----- Appearance ----- */
+        SectionLabel(t(lang, "appearance"))
+        SettingsGroup {
+            Column(Modifier.padding(horizontal = 20.dp, vertical = 15.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier.size(36.dp).clip(RoundedCornerShape(11.dp))
+                            .background(Color(0xFF5E5CE6)),
+                        contentAlignment = Alignment.Center,
+                    ) { StrokeIcon(Icons.settings, Color.White, 19.dp, strokeWidth = 2.1f) }
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(t(lang, "theme"), color = tk.label, fontSize = 16.5.sp, fontWeight = FontWeight.SemiBold)
+                        Text(t(lang, "themeSub"), color = tk.label2, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+                Segmented(
+                    options = listOf(
+                        "system" to t(lang, "system"),
+                        "light" to t(lang, "light"),
+                        "dark" to t(lang, "dark"),
+                    ),
+                    current = settings.theme,
+                ) { v -> upd { theme = v } }
+            }
+            SettingRow(
+                Icons.globe, Color(0xFF0AA5C4), t(lang, "language"), t(lang, "languageSub"),
+                value = when (settings.language) {
+                    "fa" -> "فارسی"; "en" -> "English"; else -> t(lang, "system")
+                },
+            ) {
+                actions.onSheet(
+                    Sheet.Select(
+                        t(lang, "language"),
+                        listOf(
+                            "system" to t(lang, "system"),
+                            "fa" to "فارسی",
+                            "en" to "English",
+                        ),
+                        settings.language,
+                    ) { v -> upd { language = v } }
+                )
+            }
+            SettingToggleRow(
+                Icons.haptic, Color(0xFFE8890C), t(lang, "haptic"), t(lang, "hapticSub"),
+                settings.haptic,
+            ) { v -> upd { haptic = v } }
+        }
+
+        /* ----- Tools ----- */
         SectionLabel(t(lang, "tools"))
         SettingsGroup {
             SettingRow(Icons.globe, Color(0xFF0A63D8), t(lang, "exitIp"), t(lang, "exitIpSub"), "") {
@@ -1498,40 +2117,45 @@ internal fun SettingsScreen(
             }
             SettingRow(Icons.listIcon, Color(0xFF7D5AE0), t(lang, "connLog"), t(lang, "connLogSub"), "") {
                 val sessions = Store.loadSessions(ctx)
-                val body = if (sessions.isEmpty()) t(lang, "logEmpty")
-                else sessions.joinToString("\n") { (name, at) ->
-                    val when_ = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(at))
-                    "$name · ${Strings.num(lang, when_)}"
-                }
+                val history = Store.usageHistory(ctx).filter { it.second > 0 }.takeLast(7)
+                val body = buildList {
+                    if (sessions.isEmpty()) add(t(lang, "logEmpty"))
+                    else sessions.forEach { (name, at) ->
+                        val when_ = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(at))
+                        add("$name · ${Strings.num(lang, when_)}")
+                    }
+                    if (history.isNotEmpty()) {
+                        add("")
+                        history.forEach { (day, bytes) ->
+                            add("${Strings.num(lang, day)} · ${fmtBytes(lang, bytes)}")
+                        }
+                    }
+                }.joinToString("\n")
                 actions.onSheet(Sheet.Info(t(lang, "connLog"), body))
-            }
-        }
-
-        SectionLabel(t(lang, "privacySec"))
-        SettingsGroup {
-            SettingRow(Icons.lock, Color(0xFF5E5CE6), t(lang, "privacy"), t(lang, "privacySub"), "") {
-                actions.onSheet(Sheet.Info(t(lang, "privacy"), t(lang, "privacyText")))
-            }
-            SettingRow(Icons.chat, Color(0xFF0AA5C4), t(lang, "feedback"), t(lang, "feedbackSub"), "") {
-                ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/ProNety")))
             }
             SettingRow(Icons.pulse, Color(0xFF30B0C7), t(lang, "diagnostics"), t(lang, "diagnosticsSub"), "") {
                 val connected = VpnState.state.value == ConnState.CONNECTED
                 val body = listOf(
-                    "${t(lang, "diagApp")}: 1.0.0",
+                    "${t(lang, "diagApp")}: ${Updater.currentVersionName(ctx)} (${Updater.currentVersionCode(ctx)})",
                     "${t(lang, "diagCore")}: Xray-core",
-                    "${t(lang, "diagService")}: ${if (connected) t(lang, "connected") else t(lang, "diagReady")}",
+                    "${t(lang, "diagService")}: ${VpnState.state.value}" +
+                        (VpnState.errorStage.value?.let { " · ${t(lang, "errorStage")}: $it" } ?: ""),
                     "${t(lang, "diagDns")}: ${settings.customDns} · ${if (connected) t(lang, "diagTunnel") else t(lang, "diagDirect")}",
                     "${t(lang, "diagRoute")}: ${settings.routingMode}",
                     "${t(lang, "diagNet")}: ${settings.ipVersion}",
                 ).joinToString("\n")
                 actions.onSheet(Sheet.Info(t(lang, "diagnostics"), body))
             }
+        }
+
+        /* ----- Data & backup ----- */
+        SectionLabel(t(lang, "dataBackup"))
+        SettingsGroup {
             SettingRow(Icons.exportIcon, Color(0xFF0A63D8), t(lang, "exportSettings"), t(lang, "exportSettingsSub"), "") {
                 actions.onFileExport("settings")
             }
             SettingRow(Icons.exportIcon, Color(0xFF34C759), t(lang, "backup"), t(lang, "backupSub"), "") {
-                actions.onFileExport("backup")
+                actions.onDialog(Dlg.BackupExport)
             }
             SettingRow(Icons.importIcon, Color(0xFF30B0C7), t(lang, "restore"), t(lang, "restoreSub"), "") {
                 actions.onFileImport()
@@ -1567,37 +2191,26 @@ internal fun SettingsScreen(
             }
         }
 
-        SectionLabel(t(lang, "appearance"))
+        /* ----- About & update ----- */
+        SectionLabel(t(lang, "aboutUpdate"))
         SettingsGroup {
-            Column(Modifier.padding(horizontal = 20.dp, vertical = 15.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        Modifier.size(36.dp).clip(RoundedCornerShape(11.dp))
-                            .background(Color(0xFF5E5CE6)),
-                        contentAlignment = Alignment.Center,
-                    ) { StrokeIcon(Icons.settings, Color.White, 19.dp, strokeWidth = 2.1f) }
-                    Spacer(Modifier.width(14.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(t(lang, "theme"), color = tk.label, fontSize = 16.5.sp, fontWeight = FontWeight.SemiBold)
-                        Text(t(lang, "themeSub"), color = tk.label2, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
-                    }
-                }
-                Spacer(Modifier.height(14.dp))
-                Segmented(
-                    options = listOf(
-                        "system" to t(lang, "system"),
-                        "light" to t(lang, "light"),
-                        "dark" to t(lang, "dark"),
-                    ),
-                    current = settings.theme,
-                ) { v -> upd { theme = v } }
-            }
-        }
-
-        SectionLabel(t(lang, "aboutSec"))
-        SettingsGroup {
-            SettingRow(Icons.info, Color(0xFF0A63D8), t(lang, "aboutRow"), "v1.0.0 · GPL-3.0", "") {
+            SettingRow(
+                Icons.info, Color(0xFF0A63D8), t(lang, "aboutRow"),
+                "${t(lang, "currentVersion")}: ${Updater.currentVersionName(ctx)}" +
+                    " (${Updater.currentVersionCode(ctx)}) · GPL-3.0",
+                "",
+            ) {
                 actions.onSheet(Sheet.Info(t(lang, "aboutRow"), t(lang, "aboutText")))
+            }
+            SettingRow(
+                Icons.refresh, Color(0xFF34C759), t(lang, "checkUpdate"),
+                "GitHub · MrtinMlr/pronet", "",
+            ) { actions.onCheckUpdate() }
+            SettingRow(Icons.lock, Color(0xFF5E5CE6), t(lang, "privacy"), t(lang, "privacySub"), "") {
+                actions.onSheet(Sheet.Info(t(lang, "privacy"), t(lang, "privacyText")))
+            }
+            SettingRow(Icons.chat, Color(0xFF0AA5C4), t(lang, "feedback"), t(lang, "feedbackSub"), "") {
+                ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/ProNety")))
             }
             SettingRow(Icons.pulse, Color(0xFF8E8E93), t(lang, "backendStatus"), t(lang, "backendSub"), "") {
                 actions.onSheet(Sheet.Info(t(lang, "backendStatus"), t(lang, "backendSub")))
@@ -1605,12 +2218,15 @@ internal fun SettingsScreen(
         }
         Spacer(Modifier.height(28.dp))
         Text(
-            "ProNet · v1.0.0",
+            "ProNet · v${Updater.currentVersionName(ctx)}",
             color = tk.label2, fontSize = 13.5.sp, fontWeight = FontWeight.Medium,
             textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth(),
         )
     }
 }
+
+internal fun fmtBytes(lang: String, b: Long): String =
+    if (lang == "fa") formatBytesFa(b) else formatBytes(b)
 
 private fun protocolLabel(lang: String, v: String): String = when (v) {
     "auto" -> t(lang, "auto")
@@ -1632,7 +2248,7 @@ internal fun SettingsGroup(content: @Composable () -> Unit) {
     val tk = LocalTokens.current
     Column(
         Modifier.fillMaxWidth()
-            .liquidGlass(RoundedCornerShape(32.dp), surface = tk.glassSurfaceSoft)
+            .solidCard(RoundedCornerShape(28.dp))
             .padding(vertical = 6.dp),
     ) { content() }
 }
@@ -1830,14 +2446,12 @@ internal fun SheetHost(
                     MenuOption(Icons.clip, t(lang, "impClip"), t(lang, "impClipSub")) {
                         val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                         val text = cm.primaryClip?.getItemAt(0)?.text?.toString() ?: ""
-                        val links = ConfigParser.parseSubscription(text)
-                        if (links.isEmpty()) {
+                        if (text.isBlank()) {
                             actions.onToast(t(lang, "clipEmpty"))
                             actions.onDialog(Dlg.Paste())
                         } else {
-                            val (added, _) = actions.onImportLinks(links, "")
-                            actions.onToast(if (added > 0) addedToast(lang, added) else t(lang, "invalidLink"))
                             onDismiss()
+                            actions.onPreviewImport(text, "", "")
                         }
                     }
                     MenuOption(Icons.link, t(lang, "impSub"), t(lang, "impSubSub")) {
@@ -1846,7 +2460,7 @@ internal fun SheetHost(
                     MenuOption(Icons.file, t(lang, "impFile"), t(lang, "impFileSub")) {
                         onDismiss(); actions.onFileImport()
                     }
-                    listOf("VLESS", "VMess", "Trojan", "Shadowsocks", "WireGuard").forEach { proto ->
+                    listOf("VLESS", "VMess", "Trojan", "Shadowsocks", "WireGuard", "HTTP", "SOCKS").forEach { proto ->
                         MenuOption(Icons.plus, "${t(lang, "add")} $proto", "") {
                             actions.onDialog(Dlg.Paste(proto))
                         }
@@ -1880,7 +2494,7 @@ internal fun SheetHost(
                     }
                     MenuOption(Icons.trash, t(lang, "delInvalid"), "") {
                         val before = configs.size
-                        configs.removeAll { ConfigParser.toOutbound(it.link) == null }
+                        configs.removeAll { ConfigParser.validate(it.link) != null }
                         actions.onPersist(); onDismiss()
                         val removed = before - configs.size
                         actions.onToast(
@@ -2044,13 +2658,9 @@ private fun QrScanSheet(lang: String, actions: Actions, onDismiss: () -> Unit) {
                 .clip(RoundedCornerShape(26.dp)).background(Color.Black),
         ) {
             QrScanner(onResult = { text ->
-                val links = ConfigParser.parseSubscription(text)
-                if (links.isEmpty()) actions.onToast(t(lang, "invalidLink"))
-                else {
-                    val (added, _) = actions.onImportLinks(links, "")
-                    actions.onToast(if (added > 0) addedToast(lang, added) else t(lang, "invalidLink"))
-                }
                 onDismiss()
+                if (text.isBlank()) actions.onToast(t(lang, "invalidLink"))
+                else actions.onPreviewImport(text, "", "")
             })
         }
     } else {
@@ -2079,11 +2689,27 @@ private fun SplitAppsSheet(lang: String, settings: Settings, actions: Actions) {
             .filter { it.first != ctx.packageName }
             .sortedBy { it.second.lowercase() }
     }
+    val splitWarnings by VpnState.splitWarnings.collectAsState()
+    val installed = remember(apps) { apps.map { it.first }.toSet() }
+    val invalidChosen = settings.splitApps.filter { it !in installed }
     SheetTitle(t(lang, "splitPick"))
     Text(
         t(lang, "splitEmpty"), color = tk.label2, fontSize = 13.5.sp,
         modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 10.dp),
     )
+    val warnings = (splitWarnings + invalidChosen).distinct()
+    if (warnings.isNotEmpty()) {
+        Text(
+            t(lang, "splitWarnings") + "\n" + warnings.joinToString("\n"),
+            color = tk.red, fontSize = 13.sp, fontWeight = FontWeight.Medium,
+            modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 10.dp),
+        )
+        warnings.forEach { pkg ->
+            MenuOption(Icons.trash, pkg, t(lang, "delete"), danger = true) {
+                actions.onUpdateSettings { splitApps.remove(pkg) }
+            }
+        }
+    }
     Column(Modifier.height(420.dp).verticalScroll(rememberScrollState())) {
         apps.forEach { (pkg, label) ->
             val on = pkg in settings.splitApps
@@ -2179,6 +2805,9 @@ internal fun DialogHost(
                 is Dlg.Paste -> {
                     var link by remember { mutableStateOf("") }
                     var name by remember { mutableStateOf("") }
+                    var host by remember { mutableStateOf("") }
+                    var port by remember { mutableStateOf("443") }
+                    var uuid by remember { mutableStateOf("") }
                     DialogTitle(
                         if (dialog.proto != null) "${t(lang, "add")} ${dialog.proto}"
                         else t(lang, "pasteTitle")
@@ -2188,33 +2817,65 @@ internal fun DialogHost(
                     )
                     FieldLabel(t(lang, "linkLabel"))
                     GlassField(link, { link = it }, "vless://…", ltr = true, multiline = true)
+                    if (dialog.proto == "VLESS") {
+                        Spacer(Modifier.height(12.dp))
+                        FieldLabel(t(lang, "manualVless"))
+                        GlassField(host, { host = it }, t(lang, "hostLabel"), ltr = true)
+                        Spacer(Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(Modifier.weight(1f)) {
+                                GlassField(port, { port = it.filter { c -> c.isDigit() } }, t(lang, "portLabel"), ltr = true)
+                            }
+                            Box(Modifier.weight(2f)) {
+                                GlassField(uuid, { uuid = it }, t(lang, "uuidLabel"), ltr = true)
+                            }
+                        }
+                    }
                     Spacer(Modifier.height(12.dp))
                     FieldLabel(t(lang, "nameLabel"))
                     GlassField(name, { name = it }, t(lang, "namePh"))
                     Spacer(Modifier.height(18.dp))
                     SaveButton(t(lang, "add")) {
-                        val links = ConfigParser.parseSubscription(link)
-                        val filtered = if (dialog.proto == null) links
-                        else links.filter { ConfigParser.protocolOf(it) == dialog.proto }
-                        if (filtered.isEmpty()) {
-                            actions.onToast(t(lang, "invalidLink"))
-                        } else {
-                            val (added, _) = actions.onImportLinks(filtered, "")
-                            if (name.isNotBlank() && added == 1) {
-                                val idx = configs.indexOfLast { it.link == filtered.first() }
-                                if (idx >= 0) configs[idx] = configs[idx].copy(name = name.trim())
-                                actions.onPersist()
+                        val manual = if (dialog.proto == "VLESS" && link.isBlank() &&
+                            host.isNotBlank() && uuid.isNotBlank()
+                        ) {
+                            val pNum = port.toIntOrNull()?.takeIf { it in 1..65535 }
+                            if (pNum == null) null else {
+                                val label = URLEncoder.encode(
+                                    name.ifBlank { host.trim() }, "UTF-8",
+                                ).replace("+", "%20")
+                                "vless://${uuid.trim()}@${host.trim()}:$pNum" +
+                                    "?encryption=none&security=tls&type=tcp#$label"
                             }
-                            actions.onToast(
-                                if (added > 0) addedToast(lang, added) else t(lang, "invalidLink")
-                            )
+                        } else null
+                        val input = manual ?: link.trim()
+                        if (input.isBlank()) {
+                            actions.onToast(t(lang, "invalidLink"))
+                        } else if (dialog.proto != null && manual == null) {
+                            // Keep only the chosen protocol, then preview.
+                            val report = ImportEngine.parse(input, configs.map { it.link }.toSet())
+                            val kept = report.candidates.filter { it.protocol == dialog.proto }
+                            if (kept.isEmpty() && report.candidates.isNotEmpty()) {
+                                actions.onToast(t(lang, "invalidLink"))
+                            } else {
+                                onDismiss()
+                                actions.onDialog(
+                                    Dlg.ImportPreview(
+                                        ImportReport(report.format, kept, report.invalid, report.duplicates, report.errors), "", "",
+                                    )
+                                )
+                            }
+                        } else {
                             onDismiss()
+                            actions.onPreviewImport(input, "", "")
                         }
                     }
                 }
                 Dlg.Subscription -> {
                     var url by remember { mutableStateOf("") }
                     var name by remember { mutableStateOf("") }
+                    var userAgent by remember { mutableStateOf("") }
+                    var headers by remember { mutableStateOf("") }
                     DialogTitle(t(lang, "subTitle"))
                     DialogText(t(lang, "subText"))
                     FieldLabel(t(lang, "subUrlLabel"))
@@ -2222,15 +2883,32 @@ internal fun DialogHost(
                     Spacer(Modifier.height(12.dp))
                     FieldLabel(t(lang, "subNameLabel"))
                     GlassField(name, { name = it }, t(lang, "subNamePh"))
+                    Spacer(Modifier.height(12.dp))
+                    FieldLabel(t(lang, "userAgentLabel"))
+                    GlassField(userAgent, { userAgent = it }, "ProNet/1.0.0", ltr = true)
+                    Spacer(Modifier.height(12.dp))
+                    FieldLabel(t(lang, "headersLabel"))
+                    GlassField(headers, { headers = it }, "{\"x-token\":\"…\"}", ltr = true, multiline = true)
                     Spacer(Modifier.height(18.dp))
                     SaveButton(t(lang, "add")) {
                         val u = url.trim()
-                        if (!u.startsWith("http://") && !u.startsWith("https://")) {
-                            actions.onToast(t(lang, "invalidUrl"))
-                        } else {
-                            val groupName = name.ifBlank { hostLabel(u) }
-                            actions.onAddSubscription(SubscriptionGroup(groupName, u))
-                            onDismiss()
+                        val headersOk = headers.isBlank() ||
+                            runCatching { JSONObject(headers.trim()) }.isSuccess
+                        when {
+                            !u.startsWith("http://") && !u.startsWith("https://") ->
+                                actions.onToast(t(lang, "invalidUrl"))
+                            !headersOk -> actions.onToast(t(lang, "headersInvalid"))
+                            else -> {
+                                val groupName = name.ifBlank { hostLabel(u) }
+                                actions.onAddSubscription(
+                                    SubscriptionGroup(
+                                        name = groupName, url = u,
+                                        userAgent = userAgent.trim(),
+                                        headersJson = headers.trim(),
+                                    )
+                                )
+                                onDismiss()
+                            }
                         }
                     }
                 }
@@ -2247,8 +2925,9 @@ internal fun DialogHost(
                     Spacer(Modifier.height(18.dp))
                     SaveButton(t(lang, "save")) {
                         val l = link.trim()
-                        if (ConfigParser.protocolOf(l) == "Unknown") {
-                            actions.onToast(t(lang, "invalidLink"))
+                        val problem = ConfigParser.validate(l)
+                        if (problem != null) {
+                            actions.onToast(problem)
                         } else {
                             val idx = configs.indexOfFirst { it.id == dialog.cfg.id }
                             if (idx >= 0) configs[idx] = configs[idx].copy(
@@ -2303,6 +2982,136 @@ internal fun DialogHost(
                         dialog.onConfirm()
                         onDismiss()
                     }
+                    Spacer(Modifier.height(10.dp))
+                    CancelButton(lang) { onDismiss() }
+                }
+                is Dlg.ImportPreview -> {
+                    val report = dialog.report
+                    DialogTitle(t(lang, "importPreview"))
+                    DialogText(
+                        "${Strings.num(lang, report.candidates.size)} ${t(lang, "willAdd")}" +
+                            " · ${Strings.num(lang, report.invalid)} ${t(lang, "invalidCount")}" +
+                            " · ${Strings.num(lang, report.duplicates)} ${t(lang, "duplicateCount")}" +
+                            if (report.format.toString().isNotBlank())
+                                "\n${report.format}" else ""
+                    )
+                    if (report.candidates.isEmpty()) {
+                        Text(
+                            t(lang, "nothingToImport"), color = tk.red, fontSize = 14.5.sp,
+                            fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(Modifier.height(12.dp))
+                    } else {
+                        Column(
+                            Modifier.fillMaxWidth().height(220.dp)
+                                .verticalScroll(rememberScrollState()),
+                        ) {
+                            report.candidates.take(100).forEach { c ->
+                                Row(
+                                    Modifier.fillMaxWidth()
+                                        .padding(horizontal = 4.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            c.name.ifBlank { c.host },
+                                            color = tk.label, fontSize = 14.5.sp,
+                                            fontWeight = FontWeight.Bold, maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            c.protocol +
+                                                if (c.host.isNotBlank()) " · ${c.host}" else "",
+                                            color = tk.label2, fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.Medium, maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    StrokeIcon(Icons.check, tk.green, 17.dp, strokeWidth = 2.6f)
+                                }
+                            }
+                            if (report.candidates.size > 100) Text(
+                                "+${Strings.num(lang, report.candidates.size - 100)}…",
+                                color = tk.label2, fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                        Spacer(Modifier.height(10.dp))
+                    }
+                    if (report.errors.isNotEmpty()) {
+                        Text(
+                            report.errors.take(5).joinToString("\n"),
+                            color = tk.red, fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.fillMaxWidth().height(64.dp)
+                                .verticalScroll(rememberScrollState()),
+                        )
+                        Spacer(Modifier.height(10.dp))
+                    }
+                    if (report.candidates.isNotEmpty()) {
+                        SaveButton(t(lang, "confirmImport")) {
+                            actions.onConfirmImport(
+                                report, dialog.groupId, dialog.groupName, dialog.pendingSub,
+                            )
+                            onDismiss()
+                        }
+                        Spacer(Modifier.height(10.dp))
+                    }
+                    CancelButton(lang) { onDismiss() }
+                }
+                is Dlg.RestoreChoice -> {
+                    DialogTitle(t(lang, "restore"))
+                    DialogText(dialog.summary + "\n" + t(lang, "restoreChoice"))
+                    SaveButton(t(lang, "restoreMerge")) {
+                        actions.onRestore(dialog.text, false, null)
+                        onDismiss()
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    SaveButton(t(lang, "restoreReplace"), danger = true) {
+                        actions.onRestore(dialog.text, true, null)
+                        onDismiss()
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    CancelButton(lang) { onDismiss() }
+                }
+                is Dlg.RestorePassword -> {
+                    var password by remember { mutableStateOf("") }
+                    DialogTitle(t(lang, "restorePassword"))
+                    DialogText(t(lang, "restorePasswordSub"))
+                    GlassField(password, { password = it }, "••••••••", ltr = true)
+                    Spacer(Modifier.height(18.dp))
+                    SaveButton(t(lang, "restore")) {
+                        if (password.isEmpty()) actions.onToast(t(lang, "wrongPassword"))
+                        else {
+                            // Encrypted backups still get merge/replace choice
+                            // after a successful decrypt check in the host.
+                            val plain = decryptBackup(dialog.text, password)
+                            if (plain == null) actions.onToast(t(lang, "wrongPassword"))
+                            else {
+                                actions.onDialog(
+                                    Dlg.RestoreChoice(plain, backupSummary(lang, plain))
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    CancelButton(lang) { onDismiss() }
+                }
+                Dlg.BackupExport -> {
+                    var password by remember { mutableStateOf("") }
+                    DialogTitle(t(lang, "backup"))
+                    DialogText(t(lang, "backupPasswordSub"))
+                    FieldLabel(t(lang, "backupPassword"))
+                    GlassField(password, { password = it }, "••••••••", ltr = true)
+                    Spacer(Modifier.height(18.dp))
+                    SaveButton(t(lang, "backup")) {
+                        actions.onExportBackup(password.ifEmpty { null })
+                        onDismiss()
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    CancelButton(lang) { onDismiss() }
                 }
             }
         }
@@ -2384,6 +3193,19 @@ private fun SaveButton(label: String, danger: Boolean = false, onClick: () -> Un
     }
 }
 
+@Composable
+private fun CancelButton(lang: String, onClick: () -> Unit) {
+    val tk = LocalTokens.current
+    Box(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(999.dp))
+            .background(tk.fieldBg).clickable { onClick() }
+            .padding(vertical = 14.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(t(lang, "cancel"), color = tk.label, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
 internal fun copyToClipboard(ctx: Context, text: String) {
     val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
     cm.setPrimaryClip(ClipData.newPlainText("ProNet", text))
@@ -2394,13 +3216,44 @@ internal fun hostLabel(url: String): String =
 
 /* ---------- Tools (real network checks) ---------- */
 
+/** Bounded HTTP GET: timeouts, size cap, connection always closed. */
+internal fun httpGetText(url: String, maxBytes: Int = 200_000): String {
+    var conn: HttpURLConnection? = null
+    try {
+        conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 8_000; readTimeout = 10_000
+            instanceFollowRedirects = true
+            setRequestProperty("User-Agent", "ProNet/1.0.0")
+        }
+        val code = conn.responseCode
+        if (code !in 200..299) throw IllegalStateException("HTTP $code")
+        val out = ByteArrayOutputStream()
+        conn.inputStream.use { input ->
+            val buf = ByteArray(16 * 1024)
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                out.write(buf, 0, n)
+                if (out.size() > maxBytes) break
+            }
+        }
+        return out.toString("UTF-8")
+    } finally {
+        conn?.disconnect()
+    }
+}
+
 internal suspend fun runTool(block: suspend () -> String): String =
-    withContext(Dispatchers.IO) { runCatching { block() }.getOrElse { "Error: ${it.message}" } }
+    withContext(Dispatchers.IO) {
+        runCatching {
+            withTimeoutOrNull(45_000) { block() } ?: "Error: timed out"
+        }.getOrElse { "Error: ${it.message}" }
+    }
 
 internal fun exitIpText(): String {
-    val ip = URL("https://api.ipify.org").readText().trim()
+    val ip = httpGetText("https://api.ipify.org", 1_000).trim()
     val geo = runCatching {
-        val o = JSONObject(URL("https://ipapi.co/$ip/json/").readText())
+        val o = JSONObject(httpGetText("https://ipapi.co/$ip/json/", 20_000))
         "${o.optString("country_name")} — ${o.optString("city")} · ${o.optString("org")}"
     }.getOrDefault("")
     return "IP: $ip\n$geo"
@@ -2408,9 +3261,10 @@ internal fun exitIpText(): String {
 
 internal fun leakText(lang: String, settings: Settings): String {
     val connected = VpnState.state.value == ConnState.CONNECTED
-    val ip = runCatching { URL("https://api.ipify.org").readText().trim() }.getOrDefault("—")
+    val ip = runCatching { httpGetText("https://api.ipify.org", 1_000).trim() }
+        .getOrDefault("—")
     val v6 = runCatching {
-        URL("https://api6.ipify.org").readText().trim()
+        httpGetText("https://api6.ipify.org", 1_000).trim()
     }.getOrDefault(if (lang == "fa") "بدون IPv6 عمومی" else "No public IPv6")
     return listOf(
         "DNS: ${settings.customDns} · " +
@@ -2425,22 +3279,63 @@ internal fun leakText(lang: String, settings: Settings): String {
 
 internal fun speedText(lang: String): String {
     val bytes = 10_000_000
-    val start = System.currentTimeMillis()
-    URL("https://speed.cloudflare.com/__down?bytes=$bytes").openStream().use { input ->
-        val buf = ByteArray(64 * 1024)
-        while (input.read(buf) > 0) { /* drain */ }
+    var conn: HttpURLConnection? = null
+    val down: Double
+    try {
+        conn = (URL("https://speed.cloudflare.com/__down?bytes=$bytes")
+            .openConnection() as HttpURLConnection).apply {
+            connectTimeout = 10_000; readTimeout = 30_000
+        }
+        if (conn.responseCode !in 200..299) {
+            throw IllegalStateException("HTTP ${conn.responseCode}")
+        }
+        val start = System.currentTimeMillis()
+        var read = 0L
+        conn.inputStream.use { input ->
+            val buf = ByteArray(64 * 1024)
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                read += n
+                if (read > 50_000_000) break
+            }
+        }
+        val sec = ((System.currentTimeMillis() - start) / 1000.0).coerceAtLeast(0.001)
+        down = read * 8 / sec / 1_000_000
+    } finally {
+        conn?.disconnect()
     }
-    val downSec = (System.currentTimeMillis() - start) / 1000.0
-    val down = bytes * 8 / downSec / 1_000_000
     val upBytes = 2_000_000
-    val upStart = System.currentTimeMillis()
-    val conn = URL("https://speed.cloudflare.com/__up").openConnection() as HttpURLConnection
-    conn.requestMethod = "POST"
-    conn.doOutput = true
-    conn.outputStream.use { it.write(ByteArray(upBytes)) }
-    conn.inputStream.use { it.readBytes() }
-    val upSec = (System.currentTimeMillis() - upStart) / 1000.0
-    val up = upBytes * 8 / upSec / 1_000_000
+    var upConn: HttpURLConnection? = null
+    val up: Double
+    try {
+        upConn = (URL("https://speed.cloudflare.com/__up")
+            .openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            doOutput = true
+            connectTimeout = 10_000; readTimeout = 30_000
+            setFixedLengthStreamingMode(upBytes)
+        }
+        val upStart = System.currentTimeMillis()
+        upConn.outputStream.use { it.write(ByteArray(upBytes)) }
+        if (upConn.responseCode !in 200..299) {
+            throw IllegalStateException("HTTP ${upConn.responseCode}")
+        }
+        upConn.inputStream.use { input ->
+            val buf = ByteArray(16 * 1024)
+            var read = 0
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                read += n
+                if (read > 200_000) break
+            }
+        }
+        val sec = ((System.currentTimeMillis() - upStart) / 1000.0).coerceAtLeast(0.001)
+        up = upBytes * 8 / sec / 1_000_000
+    } finally {
+        upConn?.disconnect()
+    }
     return if (lang == "fa")
         "دانلود: ${Strings.faNum(String.format(Locale.US, "%.1f", down))} Mbps\n" +
             "آپلود: ${Strings.faNum(String.format(Locale.US, "%.1f", up))} Mbps"
@@ -2491,49 +3386,131 @@ internal fun backupJson(
         configs.forEach { c ->
             put(JSONObject().apply {
                 put("name", c.name); put("link", c.link); put("protocol", c.protocol)
-                put("group", c.group); put("favorite", c.favorite)
+                put("group", c.group); put("groupId", c.groupId)
+                put("favorite", c.favorite)
             })
         }
     })
     put("subscriptions", JSONArray().apply {
         subscriptions.forEach { sub ->
-            put(JSONObject().put("name", sub.name).put("url", sub.url))
+            put(
+                JSONObject().put("id", sub.id).put("name", sub.name).put("url", sub.url)
+                    .put("userAgent", sub.userAgent).put("headersJson", sub.headersJson)
+            )
         }
     })
     put("settings", JSONObject(settingsJson(s)).getJSONObject("settings"))
 }.toString(2)
+
+/** A backup must identify itself, carry a supported version and fit. */
+internal fun isBackup(text: String): Boolean {
+    if (text.length > 5_000_000) return false
+    val root = runCatching { JSONObject(text.trim()) }.getOrNull() ?: return false
+    if (root.optString("app") != "ProNet") return false
+    if (root.optString("kind") !in listOf("backup", "settings")) return false
+    val version = root.optInt("version", -1)
+    return version in 1..1
+}
+
+internal fun isEncryptedBackup(text: String): Boolean {
+    if (text.length > 5_000_000) return false
+    val root = runCatching { JSONObject(text.trim()) }.getOrNull() ?: return false
+    return root.optString("format") == "pronet-backup-enc" &&
+        root.optString("app") == "ProNet"
+}
+
+internal fun backupSummary(lang: String, text: String): String {
+    val root = runCatching { JSONObject(text.trim()) }.getOrNull()
+        ?: return t(lang, "invalidBackup")
+    val nConfigs = root.optJSONArray("configs")?.length() ?: 0
+    val nSubs = root.optJSONArray("subscriptions")?.length() ?: 0
+    return if (lang == "fa")
+        "${Strings.faNum(nConfigs)} کانفیگ · ${Strings.faNum(nSubs)} اشتراک"
+    else "$nConfigs configs · $nSubs subscriptions"
+}
 
 internal fun restoreBackup(
     text: String,
     configs: MutableList<ServerConfig>,
     subscriptions: MutableList<SubscriptionGroup>,
 ): Boolean {
-    val root = runCatching { JSONObject(text) }.getOrNull() ?: return false
-    if (root.optString("app") != "ProNet") return false
+    if (!isBackup(text)) return false
+    val root = JSONObject(text.trim())
+    // Subscriptions first so configs can be matched to groups by id.
+    root.optJSONArray("subscriptions")?.let { arr ->
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val url = o.optString("url")
+            if (url.isBlank()) continue
+            val id = o.optString("id")
+            if (subscriptions.any { it.url == url || (id.isNotEmpty() && it.id == id) }) continue
+            subscriptions.add(
+                SubscriptionGroup(
+                    id = id.ifBlank { java.util.UUID.randomUUID().toString() },
+                    name = o.optString("name", "Subscription"), url = url,
+                    userAgent = o.optString("userAgent"),
+                    headersJson = o.optString("headersJson"),
+                )
+            )
+        }
+    }
     root.optJSONArray("configs")?.let { arr ->
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
             val link = o.optString("link")
             if (link.isBlank() || configs.any { it.link == link }) continue
+            if (ConfigParser.validate(link) != null) continue
+            val groupName = o.optString("group")
+            val groupId = o.optString("groupId").ifBlank {
+                subscriptions.firstOrNull { it.name == groupName }?.id ?: ""
+            }
             configs.add(
                 ServerConfig(
                     name = o.optString("name", ConfigParser.nameOf(link, "Server")),
                     link = link,
                     protocol = o.optString("protocol", ConfigParser.protocolOf(link)),
-                    group = o.optString("group"),
+                    group = groupName, groupId = groupId,
                     favorite = o.optBoolean("favorite"),
                 )
             )
         }
     }
-    root.optJSONArray("subscriptions")?.let { arr ->
-        for (i in 0 until arr.length()) {
-            val o = arr.optJSONObject(i) ?: continue
-            val url = o.optString("url")
-            if (url.isNotBlank() && subscriptions.none { it.url == url }) {
-                subscriptions.add(SubscriptionGroup(o.optString("name", "Subscription"), url))
-            }
-        }
-    }
     return true
 }
+
+/* ----- encrypted backup: AES-256-GCM, PBKDF2-HMAC-SHA256 ----- */
+
+private fun backupKey(password: String, salt: ByteArray): SecretKeySpec {
+    val spec = PBEKeySpec(password.toCharArray(), salt, 120_000, 256)
+    val bytes = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+        .generateSecret(spec).encoded
+    return SecretKeySpec(bytes, "AES")
+}
+
+internal fun encryptBackup(plain: String, password: String): String {
+    val random = SecureRandom()
+    val salt = ByteArray(16).also { random.nextBytes(it) }
+    val iv = ByteArray(12).also { random.nextBytes(it) }
+    val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+    cipher.init(Cipher.ENCRYPT_MODE, backupKey(password, salt), GCMParameterSpec(128, iv))
+    val data = cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
+    return JSONObject().apply {
+        put("app", "ProNet"); put("kind", "backup-enc")
+        put("format", "pronet-backup-enc"); put("version", 1)
+        put("kdf", "PBKDF2WithHmacSHA256"); put("iterations", 120_000)
+        put("salt", Base64.encodeToString(salt, Base64.NO_WRAP))
+        put("iv", Base64.encodeToString(iv, Base64.NO_WRAP))
+        put("data", Base64.encodeToString(data, Base64.NO_WRAP))
+    }.toString(2)
+}
+
+internal fun decryptBackup(text: String, password: String): String? = runCatching {
+    val root = JSONObject(text.trim())
+    if (root.optString("format") != "pronet-backup-enc") return null
+    val salt = Base64.decode(root.optString("salt"), Base64.NO_WRAP)
+    val iv = Base64.decode(root.optString("iv"), Base64.NO_WRAP)
+    val data = Base64.decode(root.optString("data"), Base64.NO_WRAP)
+    val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+    cipher.init(Cipher.DECRYPT_MODE, backupKey(password, salt), GCMParameterSpec(128, iv))
+    String(cipher.doFinal(data), Charsets.UTF_8)
+}.getOrNull()

@@ -28,8 +28,13 @@ hold-drag tab lens and switches.
   Xray-core (via AndroidLibXrayLite). Dual-stack TUN (IPv4 + IPv6), so
   configs reached over IPv6 still carry IPv4 traffic.
 - Import your own configs every way: camera QR scan, clipboard,
-  subscription URL (groups, auto-update), file, and manual links.
-  VLESS (including REALITY), VMess, Trojan, Shadowsocks and WireGuard.
+  subscription URL (groups, auto-update), file, and manual links, with an
+  import preview (counts, duplicates, invalid entries) before saving.
+  VLESS (including REALITY), VMess, Trojan, Shadowsocks, WireGuard,
+  HTTP/HTTPS/SOCKS proxies, WireGuard .conf files, and full Xray JSON
+  configs / JSON arrays / custom outbounds, including subscriptions that
+  return a JSON array. Subscription format (JSON, Base64, plain text) is
+  detected, not assumed.
 - Per-config edit, rename, favorite, share/export (link and QR), groups,
   latency test one/all, sort by ping, smart fastest selection and
   failover to the next config when a connection drops.
@@ -40,7 +45,13 @@ hold-drag tab lens and switches.
 - Settings that actually apply: custom DNS, IP version, sniffing, mux,
   fragment, routing mode, per-app split tunneling, auto-connect, and a
   kill-switch shortcut to the Android system setting (Android owns it).
-- Backup/restore of configs, subscriptions and settings as a file.
+- Configs and subscription URLs are encrypted at rest with an Android
+  Keystore AES-GCM key and excluded from cloud backup/device transfer.
+- Backup/restore of configs, subscriptions and settings as a file, with
+  validation, merge-or-replace choice, and optional password encryption.
+- In-app updates: the app checks GitHub Releases, downloads the new APK
+  and prompts to install it. Version name stays 1.0.0 during testing;
+  the internal versionCode increases so Android accepts the update.
 - Feature set follows the v2rayNG reference (GPL-3.0, like this repo),
   reimplemented on ProNet's own shell with a simpler one-button flow.
 
@@ -93,8 +104,9 @@ Honest limits of the preview:
   live as a preview at https://mrtinmlr.github.io/pronet-server/ — in
   demo mode with labeled sample data until the backend is deployed, then
   it talks to the real API.
-- Real leak protection tests, a real kill switch and split tunneling at the
-  system level, encrypted config storage, and an iOS version.
+- Real leak protection tests on a physical device in Iran, and an iOS version.
+  The kill switch remains Android's system setting (Always-on VPN +
+  Block connections without VPN); the app links to it honestly.
 - Payment or paid plans are out of scope. ProNet is free and open source.
 
 ProNet is a censorship-circumvention tool. It does not promise anonymity.

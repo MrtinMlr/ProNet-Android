@@ -13,7 +13,7 @@ android {
         applicationId = "com.pronet.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
+        versionCode = 2
         versionName = "1.0.0"
         // MVP targets physical ARM phones; x86 emulator images are not shipped.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
@@ -62,4 +62,6 @@ dependencies {
     implementation("androidx.camera:camera-view:$cameraX")
     implementation("com.google.zxing:core:3.5.3")
     testImplementation("junit:junit:4.13.2")
+    // Real org.json for JVM unit tests (android.jar only has stubs).
+    testImplementation("org.json:json:20240303")
 }

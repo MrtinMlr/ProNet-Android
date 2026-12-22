@@ -69,6 +69,8 @@ data class Tokens(
     val chipUpBg: Color,
     val chipUpInk: Color,
     val usageTrack: Color,
+    val cardSurface: Color,
+    val cardBorder: Color,
 )
 
 fun tokens(dark: Boolean): Tokens = if (!dark) Tokens(
@@ -101,6 +103,8 @@ fun tokens(dark: Boolean): Tokens = if (!dark) Tokens(
     chipUpBg = Color(0xFFBCE4C8).copy(alpha = 0.60f),
     chipUpInk = Color(0xFF1E6B3A),
     usageTrack = Color(0xFF788CB4).copy(alpha = 0.20f),
+    cardSurface = Color.White.copy(alpha = 0.82f),
+    cardBorder = Color(0xFF14161C).copy(alpha = 0.07f),
 ) else Tokens(
     dark = true,
     label = Color(0xFFF2F5FB),
@@ -131,6 +135,8 @@ fun tokens(dark: Boolean): Tokens = if (!dark) Tokens(
     chipUpBg = Color(0xFF3CAA69).copy(alpha = 0.30f),
     chipUpInk = Color(0xFFA9E8C0),
     usageTrack = Color(0xFF96AAD2).copy(alpha = 0.22f),
+    cardSurface = Color(0xFF1B2438).copy(alpha = 0.88f),
+    cardBorder = Color.White.copy(alpha = 0.08f),
 )
 
 val LocalTokens = staticCompositionLocalOf<Tokens> { tokens(false) }
@@ -174,6 +180,21 @@ fun Modifier.liquidGlass(
         )
 }
 
+
+/**
+ * Solid card surface for content (Home cards, server groups, settings
+ * groups). Liquid glass stays on header, nav, controls and sheets only,
+ * matching the design page without stacking glass on glass.
+ */
+@Composable
+fun Modifier.solidCard(shape: Shape = RoundedCornerShape(26.dp)): Modifier {
+    val tk = LocalTokens.current
+    return this
+        .clip(shape)
+        .background(tk.cardSurface)
+        .border(0.5.dp, tk.cardBorder, shape)
+}
+
 /** Page ground: soft color fields over a near-white / deep blue-black base. */
 @Composable
 fun ProNetBackground(content: @Composable () -> Unit) {
@@ -188,10 +209,10 @@ fun ProNetBackground(content: @Composable () -> Unit) {
                 )
             )
         ) {
-            Blob(Color(0xFFB0CDF8), if (tk.dark) 0.22f else 0.50f, (-90).dp, (-70).dp, 340.dp)
-            Blob(Color(0xFFFAEEC4), if (tk.dark) 0.10f else 0.52f, 240.dp, (-60).dp, 320.dp)
-            Blob(Color(0xFFFAD6DE), if (tk.dark) 0.12f else 0.48f, (-100).dp, 620.dp, 340.dp)
-            Blob(Color(0xFFBED8F8), if (tk.dark) 0.17f else 0.45f, 250.dp, 640.dp, 320.dp)
+            Blob(Color(0xFFB0CDF8), if (tk.dark) 0.16f else 0.34f, (-90).dp, (-70).dp, 340.dp)
+            Blob(Color(0xFFFAEEC4), if (tk.dark) 0.07f else 0.34f, 240.dp, (-60).dp, 320.dp)
+            Blob(Color(0xFFFAD6DE), if (tk.dark) 0.08f else 0.32f, (-100).dp, 620.dp, 340.dp)
+            Blob(Color(0xFFBED8F8), if (tk.dark) 0.12f else 0.30f, 250.dp, 640.dp, 320.dp)
         }
         CompositionLocalProvider(LocalBackdrop provides backdrop) { content() }
     }
@@ -375,5 +396,7 @@ object Icons {
     val haptic = listOf("M9 5v14M15 5v14M5.5 8.5v7M18.5 8.5v7")
     val proto = listOf("M12 3v3M12 18v3M3 12h3M18 12h3", "M12 15.4a3.4 3.4 0 1 0 0-6.8 3.4 3.4 0 0 0 0 6.8Z")
     val info = listOf("M12 20.6a8.6 8.6 0 1 0 0-17.2 8.6 8.6 0 0 0 0 17.2Z", "M12 11v5M12 7.8h.01")
+    val search = listOf("M11 5a6 6 0 1 0 0 12 6 6 0 0 0 0-12Z", "m20 20-4.3-4.3")
+    val close = listOf("M6 6l12 12M18 6 6 18")
     val share = listOf("M12 15V4M12 4 8 8M12 4l4 4", "M5 13v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5")
 }
