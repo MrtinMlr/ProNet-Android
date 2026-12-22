@@ -6,6 +6,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- In-app update: install the downloaded APK via FileProvider. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.CAMERA" />
@@ -20,23 +21,54 @@
 
     <!-- allowBackup=false: configs/subscriptions are Keystore-encrypted and
          must never leave the device via cloud backup or device transfer.
-         The rules files below exclude the same data as a second layer. -->
+         The rules files below exclude the same data as a second layer.
+         usesCleartextTraffic=false: subscriptions/updates/tools are
+         https-only; http:// subscription links are rejected in the UI. -->
     <application
         android:allowBackup="false"
         android:extractNativeLibs="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:label="ProNet"
+        android:localeConfig="@xml/locales_config"
+        android:networkSecurityConfig="@xml/network_security_config"
         android:supportsRtl="true"
-        android:theme="@style/Theme.ProNet">
+        android:theme="@style/Theme.ProNet"
+        android:usesCleartextTraffic="false">
 
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:configChanges="orientation|screenSize|keyboardHidden">
+            android:launchMode="singleTop"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|fontScale|density|locale|layoutDirection|uiMode">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- Share a config link / subscription text into ProNet.
+                 Always lands on the import preview; never auto-adds. -->
+            <intent-filter android:label="Import into ProNet">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+            <!-- Deep links for config schemes + pronet://import.
+                 Import preview only; no auto-connect from a link. -->
+            <intent-filter android:label="Import into ProNet">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="pronet" android:host="import" />
+                <data android:scheme="vless" />
+                <data android:scheme="vmess" />
+                <data android:scheme="trojan" />
+                <data android:scheme="ss" />
+                <data android:scheme="wireguard" />
+                <data android:scheme="socks" />
+                <data android:scheme="socks5" />
             </intent-filter>
         </activity>
 
@@ -53,8 +85,33 @@
                 android:value="VPN tunnel connection requested by the user" />
         </service>
 
-        <!-- Serves the downloaded update APK from cacheDir/updates to the
-             system installer. Authority must stay ${applicationId}.fileprovider. -->
+        <service
+            android:name=".ProNetTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_launcher_monochrome"
+            android:label="ProNet"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.ACTIVE_TILE"
+                android:value="true" />
+        </service>
+
+        <receiver
+            android:name=".BootReceiver"
+            android:exported="false"
+            android:enabled="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Serves the downloaded update APK (and shared QR/backup files)
+             from cacheDir to the system installer / share targets.
+             Authority must stay ${applicationId}.fileprovider. -->
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

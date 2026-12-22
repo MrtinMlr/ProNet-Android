@@ -29,7 +29,12 @@ import kotlinx.coroutines.launch
 import libv2ray.CoreCallbackHandler
 import libv2ray.CoreController
 import libv2ray.Libv2ray
+import org.json.JSONArray
 import org.json.JSONObject
+import java.net.NetworkInterface
+import java.net.ServerSocket
+import java.security.SecureRandom
+import java.util.concurrent.TimeoutException
 
 enum class ConnState { DISCONNECTED, CONNECTING, CONNECTED, RECONNECTING, DISCONNECTING, ERROR }
 
@@ -39,9 +44,59 @@ object VpnState {
     val activeConfigId = MutableStateFlow<String?>(null)
     val errorMessage = MutableStateFlow<String?>(null)
 
-    /** Failure stage for UI copy: "parser" | "dns" | "tls" | "core" |
-     *  "permission" | "network", or null when there is no error. */
+    /**
+     * Id of the connect attempt that owns the current state. The UI
+     * generates it, passes it as EXTRA_REQUEST_ID, and waits for
+     * requestId == its id together with CONNECTED/ERROR — matching the
+     * state alone races a stale CONNECTED/ERROR from a previous attempt
+     * (the failover loop then "fails" instantly on the old error).
+     */
+    val requestId = MutableStateFlow<String?>(null)
+
+    /** Generation of the current start/reconnect operation. */
+    val generation = MutableStateFlow(0L)
+
+    /** Failure stage for UI copy: "parser" | "dns" | "tls" | "auth" |
+     *  "core" | "timeout" | "permission" | "network" | "cap" | "split",
+     *  or null when there is no error. */
     val errorStage = MutableStateFlow<String?>(null)
+
+    /**
+     * Redacted diagnostic ring buffer (newest last, max 50): stage-tagged
+     * lines safe to display or paste into a bug report. Credentials,
+     * UUIDs and tokens are stripped by [Diagnostics.redact].
+     */
+    val diagnostics = MutableStateFlow<List<String>>(emptyList())
+    private val diagnosticsBuffer = DiagnosticsRingBuffer(capacity = 50)
+
+    fun addDiagnostic(stage: String, message: String) {
+        diagnostics.value = diagnosticsBuffer.add(stage, message)
+    }
+
+    fun clearDiagnostics() {
+        diagnosticsBuffer.clear()
+        diagnostics.value = emptyList()
+    }
+
+    /**
+     * Local SOCKS5 endpoint of the running tunnel, for tools that must go
+     * through the tunnel (the app itself is excluded from the VPN).
+     * Port is random per session and password-authenticated; all three
+     * reset to 0/null when the tunnel stops. Tools must read them at use
+     * time, never cache across sessions.
+     */
+    val socksPort = MutableStateFlow(0)
+    val socksUser = MutableStateFlow<String?>(null)
+    val socksPass = MutableStateFlow<String?>(null)
+
+    /** Resets session counters/speeds (session-reset action). */
+    fun resetSessionCounters() {
+        sessionRx.value = 0
+        sessionTx.value = 0
+        speedDown.value = 0
+        speedUp.value = 0
+        connectedSince.value = 0
+    }
     val connectedSince = MutableStateFlow(0L)
     val sessionRx = MutableStateFlow(0L)
     val sessionTx = MutableStateFlow(0L)
@@ -83,10 +138,12 @@ class ProNetVpnService : VpnService() {
 
     // Last explicit start, reused for network-change restarts.
     @Volatile private var lastConfigJson: String? = null
+    @Volatile private var lastConfigLink: String? = null
     @Volatile private var lastConfigName: String = "ProNet"
     @Volatile private var lastConfigId: String? = null
     @Volatile private var wantConnected = false
     @Volatile private var latestStartId = 0
+    @Volatile private var capEnforcedForGen = -1L
 
     // Usage not yet flushed to Store; guarded by usageLock.
     private val usageLock = Any()
@@ -108,6 +165,8 @@ class ProNetVpnService : VpnService() {
             ACTION_STOP -> {
                 wantConnected = false
                 val gen = stateMachine.invalidate() // cancels any pending start
+                VpnState.generation.value = gen
+                VpnState.addDiagnostic("stop", "stop requested")
                 if (VpnState.state.value != ConnState.DISCONNECTED) {
                     VpnState.state.value = ConnState.DISCONNECTING
                 }
@@ -129,10 +188,24 @@ class ProNetVpnService : VpnService() {
                 val name = intent.getStringExtra(EXTRA_NAME) ?: "ProNet"
                 val id = intent.getStringExtra(EXTRA_ID)
                 lastConfigJson = configJson
+                lastConfigLink = intent.getStringExtra(EXTRA_LINK)
                 lastConfigName = name
                 lastConfigId = id
                 wantConnected = true
                 val gen = stateMachine.nextGeneration()
+                // Adopt the caller's request id (or mint one) and publish
+                // CONNECTING for *this* attempt synchronously, so a waiter
+                // matching requestId+state can never see a stale result.
+                val requestId = stateMachine.adoptRequestId(
+                    intent.getStringExtra(EXTRA_REQUEST_ID)
+                        ?: intent.getLongExtra(EXTRA_REQUEST_ID, 0L)
+                            .takeIf { it > 0 }?.toString()
+                )
+                VpnState.requestId.value = requestId
+                VpnState.generation.value = gen
+                VpnState.errorMessage.value = null
+                VpnState.errorStage.value = null
+                VpnState.addDiagnostic("connect", "attempt ${requestId.take(8)} for '$name'")
                 // Foreground immediately: startForegroundService has a deadline.
                 startForeground(NOTIF_ID, buildNotification(name))
                 VpnState.state.value = ConnState.CONNECTING
@@ -167,14 +240,25 @@ class ProNetVpnService : VpnService() {
         try {
             cleanupTunnel() // flush usage, stop old core, close old fd
             val settings = Store.loadSettings(this)
+            // Per-config DNS/MTU carried by the link win over global settings.
+            val mtu = (lastConfigLink?.let { ConfigParser.mtuOf(it) }
+                ?: settings.mtu).coerceIn(576, 9000)
+            val perConfigDns = lastConfigLink?.let { ConfigParser.dnsOf(it) }
+                .orEmpty()
+            val dnsServers = perConfigDns.ifEmpty { settings.dnsServers() }
             val builder = Builder()
                 .setSession("ProNet")
-                .setMtu(1500)
+                .setMtu(mtu)
             stage = "dns"
             try {
-                builder.addDnsServer(settings.customDns.ifBlank { "1.1.1.1" })
+                builder.addDnsServer(DnsConfig.builderDnsServer(dnsServers))
+                dnsServers.firstOrNull {
+                    DnsConfig.isIpAddress(it) &&
+                        it != DnsConfig.builderDnsServer(dnsServers)
+                }?.let { builder.addDnsServer(it.removeSurrounding("[", "]")) }
             } catch (e: IllegalArgumentException) {
-                throw IllegalStateException("Invalid DNS server: ${settings.customDns}", e)
+                throw IllegalStateException(
+                    "Invalid DNS server: ${dnsServers.joinToString()}", e)
             }
             stage = "core"
             when (settings.ipVersion) {
@@ -193,27 +277,57 @@ class ProNetVpnService : VpnService() {
                     builder.addRoute("::", 0)
                 }
             }
+            stage = "split"
             applySplitTunneling(builder, settings)
             stage = "permission"
             val fd = builder.establish()
                 ?: throw IllegalStateException("VPN permission was not granted")
             synchronized(resourceLock) { tunFd = fd }
             if (!stateMachine.isCurrent(gen)) { cleanupTunnel(); return }
+            VpnState.addDiagnostic("tun", "established mtu=$mtu dns=${dnsServers.joinToString()}")
 
             stage = "parser"
-            val effectiveConfig = withStatsEnabled(configJson)
+            val prepared = prepareConfig(configJson, settings, mtu, dnsServers)
             stage = "core"
             Libv2ray.initCoreEnv(filesDir.absolutePath, "")
             val ctrl = Libv2ray.newCoreController(object : CoreCallbackHandler {
                 override fun startup(): Long = 0
                 override fun shutdown(): Long = 0
-                override fun onEmitStatus(code: Long, message: String?): Long = 0
+                override fun onEmitStatus(code: Long, message: String?): Long {
+                    if (!message.isNullOrBlank()) {
+                        VpnState.addDiagnostic("core", message)
+                    }
+                    return 0
+                }
             })
             synchronized(resourceLock) { controller = ctrl }
-            ctrl.startLoop(effectiveConfig, fd.fd)
-            if (!ctrl.isRunning) throw IllegalStateException("Core did not start")
+            // Watchdog: a hung startLoop must not hold the connection
+            // mutex (and the user's stop tap) hostage forever.
+            try {
+                Watchdog.runBlockingWithTimeout(START_TIMEOUT_MS, "core-start") {
+                    ctrl.startLoop(prepared.json, fd.fd)
+                }
+            } catch (e: TimeoutException) {
+                stage = "timeout"
+                runCatching { ctrl.stopLoop() }
+                throw IllegalStateException(
+                    "Core start timed out after ${START_TIMEOUT_MS / 1000}s", e)
+            }
+            // isRunning can lag startLoop's return; poll briefly instead
+            // of declaring failure on the first false.
+            var running = ctrl.isRunning
+            var waitedMs = 0L
+            while (!running && waitedMs < RUNNING_POLL_MS) {
+                Thread.sleep(100)
+                waitedMs += 100
+                running = ctrl.isRunning
+            }
+            if (!running) throw IllegalStateException("Core did not start")
             if (!stateMachine.isCurrent(gen)) { cleanupTunnel(); return }
 
+            VpnState.socksPort.value = prepared.socksPort
+            VpnState.socksUser.value = prepared.socksUser
+            VpnState.socksPass.value = prepared.socksPass
             VpnState.activeConfigName.value = name
             VpnState.activeConfigId.value = id
             if (!isReconnect || VpnState.connectedSince.value == 0L) {
@@ -224,22 +338,213 @@ class ProNetVpnService : VpnService() {
             // On reconnect session totals keep accumulating across the restart.
             VpnState.trafficSource.value = "xray"
             VpnState.state.value = ConnState.CONNECTED
+            VpnState.addDiagnostic(
+                "connected",
+                "'$name' via ${prepared.outboundSummary}; socks 127.0.0.1:${prepared.socksPort}",
+            )
             if (!isReconnect) {
                 Store.setLastConnectedAt(this, System.currentTimeMillis())
                 Store.addSession(this, name, System.currentTimeMillis())
+                id?.let { Store.recordHealth(this, it, success = true) }
             }
             registerNetworkCallback()
             startStats(gen)
         } catch (e: Exception) {
             cleanupTunnel()
             if (!stateMachine.isCurrent(gen)) return // superseded; newer op owns state
+            val classified = classifyStage(stage, e)
+            VpnState.addDiagnostic(classified, "connect failed: ${e.message ?: e.javaClass.simpleName}")
             VpnState.errorMessage.value = e.message ?: "Connection failed"
-            VpnState.errorStage.value = classifyStage(stage, e)
+            VpnState.errorStage.value = classified
+            id?.let { Store.recordHealth(this, it, success = false, errorStage = classified) }
             resetVpnState(keepError = true)
             VpnState.state.value = ConnState.ERROR
             stopForeground(STOP_FOREGROUND_REMOVE)
             // stopSelf(latestStartId): a newer queued start keeps the service.
             stopSelf(latestStartId)
+        }
+    }
+
+    private data class PreparedConfig(
+        val json: String,
+        val socksPort: Int,
+        val socksUser: String,
+        val socksPass: String,
+        val outboundSummary: String,
+    )
+
+    /**
+     * Makes the UI-built config safe and complete before the core sees it:
+     * stats/policy injection, dangling chain references stripped (with a
+     * diagnostic), a non-local sendThrough dropped (desktop configs carry
+     * LAN addresses that cannot bind on the phone), TUN MTU and DNS synced
+     * with settings, non-loopback inbounds forced to loopback, and the
+     * SOCKS inbound moved to a random authenticated port for tools.
+     * When EXTRA_LINK carried a full config, its chained outbounds are
+     * restored if the built config lost them.
+     */
+    private fun prepareConfig(
+        configJson: String,
+        settings: Settings,
+        mtu: Int,
+        dnsServers: List<String>,
+    ): PreparedConfig {
+        val root = try {
+            JSONObject(configJson)
+        } catch (e: Exception) {
+            throw IllegalStateException("Invalid core config: ${e.message}", e)
+        }
+        if (!root.has("stats")) root.put("stats", JSONObject())
+        val policy = root.optJSONObject("policy") ?: JSONObject().also { root.put("policy", it) }
+        val system = policy.optJSONObject("system") ?: JSONObject().also { policy.put("system", it) }
+        system.put("statsOutboundUplink", true)
+        system.put("statsOutboundDownlink", true)
+
+        // DNS: settings are authoritative (DoH/custom/secondary).
+        val dns = root.optJSONObject("dns") ?: JSONObject().also { root.put("dns", it) }
+        dns.put("servers", JSONArray(dnsServers))
+        dns.put("queryStrategy", if (settings.ipVersion == "ipv4") "UseIPv4" else "UseIP")
+
+        // Restore chained outbounds from the original link when present.
+        val outbounds = root.optJSONArray("outbounds") ?: JSONArray().also {
+            root.put("outbounds", it)
+        }
+        lastConfigLink?.let { link ->
+            val existingTags = (0 until outbounds.length()).mapNotNull {
+                outbounds.optJSONObject(it)?.optString("tag")
+            }.toSet()
+            ConfigParser.toOutboundChain(link).drop(1).forEach { dependency ->
+                if (dependency.optString("tag") !in existingTags) {
+                    outbounds.put(dependency)
+                    VpnState.addDiagnostic(
+                        "parser",
+                        "restored chained outbound '${dependency.optString("tag")}'",
+                    )
+                }
+            }
+        }
+        ConfigParser.stripDanglingReferences(outbounds).forEach {
+            VpnState.addDiagnostic("parser", it)
+        }
+        stripNonLocalSendThrough(outbounds)
+
+        // Inbounds: sync TUN MTU, force loopback, random SOCKS port+auth.
+        val inbounds = root.optJSONArray("inbounds") ?: JSONArray().also {
+            root.put("inbounds", it)
+        }
+        var socksInbound: JSONObject? = null
+        for (i in 0 until inbounds.length()) {
+            val inbound = inbounds.optJSONObject(i) ?: continue
+            when (inbound.optString("protocol")) {
+                "tun" -> {
+                    val tunSettings = inbound.optJSONObject("settings")
+                        ?: JSONObject().also { inbound.put("settings", it) }
+                    tunSettings.put("mtu", mtu)
+                }
+                "socks" -> socksInbound = inbound
+                else -> {
+                    val listen = inbound.optString("listen")
+                    if (listen.isNotBlank() && listen != "127.0.0.1" && listen != "::1") {
+                        inbound.put("listen", "127.0.0.1")
+                        VpnState.addDiagnostic(
+                            "parser",
+                            "inbound '${inbound.optString("tag")}' forced to loopback",
+                        )
+                    }
+                }
+            }
+        }
+        if (socksInbound == null) {
+            socksInbound = JSONObject().apply {
+                put("tag", "socks-in")
+                put("protocol", "socks")
+            }
+            inbounds.put(socksInbound)
+        }
+        val socksPort = freeLoopbackPort()
+        val socksUser = randomToken(8)
+        val socksPass = randomToken(16)
+        socksInbound.put("listen", "127.0.0.1")
+        socksInbound.put("port", socksPort)
+        socksInbound.put("settings", JSONObject().apply {
+            put("udp", true)
+            put("auth", "password")
+            put("accounts", JSONArray().put(JSONObject().apply {
+                put("user", socksUser)
+                put("pass", socksPass)
+            }))
+        })
+
+        return PreparedConfig(
+            json = root.toString(),
+            socksPort = socksPort,
+            socksUser = socksUser,
+            socksPass = socksPass,
+            outboundSummary = outboundSummary(outbounds),
+        )
+    }
+
+    /** "http de.example.com:8443 tls auth" — never credentials. */
+    private fun outboundSummary(outbounds: JSONArray): String {
+        for (i in 0 until outbounds.length()) {
+            val outbound = outbounds.optJSONObject(i) ?: continue
+            if (outbound.optString("tag") != "proxy") continue
+            val protocol = outbound.optString("protocol").ifBlank { "unknown" }
+            val host = ConfigParser.outboundHost(outbound)
+            val stream = outbound.optJSONObject("streamSettings")
+            val security = stream?.optString("security") ?: ""
+            val settings = outbound.optJSONObject("settings")
+            val hasAuth = settings?.optJSONArray("servers")?.optJSONObject(0)
+                ?.optJSONArray("users")?.length()?.let { it > 0 } == true
+            return buildString {
+                append(protocol)
+                if (host.isNotBlank()) append(" ").append(host)
+                if (security.isNotBlank() && security != "none") append(" ").append(security)
+                if (hasAuth) append(" auth")
+                if (outbound.has("mux")) append(" mux")
+            }
+        }
+        return "unknown outbound"
+    }
+
+    /**
+     * Drops sendThrough values that are not assigned to a local interface
+     * (0.0.0.0/:: are kept: they mean "any"). Binding a desktop LAN
+     * address on the phone fails every dial.
+     */
+    private fun stripNonLocalSendThrough(outbounds: JSONArray) {
+        val localAddresses = runCatching {
+            NetworkInterface.getNetworkInterfaces().toList()
+                .flatMap { it.inetAddresses.toList() }
+                .mapNotNull { it.hostAddress?.substringBefore('%') }
+                .toSet()
+        }.getOrDefault(emptySet())
+        if (localAddresses.isEmpty()) return
+        for (i in 0 until outbounds.length()) {
+            val outbound = outbounds.optJSONObject(i) ?: continue
+            val sendThrough = outbound.optString("sendThrough")
+            if (sendThrough.isBlank() || sendThrough == "0.0.0.0" || sendThrough == "::") {
+                continue
+            }
+            if (sendThrough !in localAddresses) {
+                outbound.remove("sendThrough")
+                VpnState.addDiagnostic(
+                    "parser",
+                    "dropped non-local sendThrough from '${outbound.optString("tag")}'",
+                )
+            }
+        }
+    }
+
+    private fun freeLoopbackPort(): Int = runCatching {
+        ServerSocket(0).use { it.localPort }
+    }.getOrDefault(10808)
+
+    private fun randomToken(length: Int): String {
+        val alphabet = "abcdefghjkmnpqrstuvwxyz23456789"
+        val random = SecureRandom()
+        return buildString {
+            repeat(length) { append(alphabet[random.nextInt(alphabet.length)]) }
         }
     }
 
@@ -279,33 +584,21 @@ class ProNetVpnService : VpnService() {
         }
     }
 
-    /**
-     * Injects Xray stats + outbound traffic policy into the generated config
-     * so CoreController.queryAllOutboundTrafficStats() has counters to read.
-     * Existing stats/policy sections are preserved and merged.
-     */
-    private fun withStatsEnabled(configJson: String): String {
-        val root = try {
-            JSONObject(configJson)
-        } catch (e: Exception) {
-            throw IllegalStateException("Invalid core config: ${e.message}", e)
-        }
-        if (!root.has("stats")) root.put("stats", JSONObject())
-        val policy = root.optJSONObject("policy") ?: JSONObject().also { root.put("policy", it) }
-        val system = policy.optJSONObject("system") ?: JSONObject().also { policy.put("system", it) }
-        system.put("statsOutboundUplink", true)
-        system.put("statsOutboundDownlink", true)
-        return root.toString()
-    }
-
     private fun classifyStage(stage: String, e: Exception): String {
         val msg = (e.message ?: "").lowercase()
         return when {
-            stage == "dns" || stage == "parser" || stage == "permission" -> stage
-            "tls" in msg || "ssl" in msg || "certificate" in msg || "handshake" in msg -> "tls"
-            "dns" in msg || "resolve" in msg || "no such host" in msg -> "dns"
-            "parse" in msg || "invalid config" in msg || "unknown" in msg && "protocol" in msg -> "parser"
-            "network" in msg || "unreachable" in msg || "timed out" in msg || "timeout" in msg -> "network"
+            stage in setOf("dns", "parser", "permission", "timeout", "split", "cap") -> stage
+            "407" in msg || "proxy authentication" in msg || "unauthorized" in msg ||
+                "authentication failed" in msg || "invalid user" in msg -> "auth"
+            "tls" in msg || "ssl" in msg || "certificate" in msg ||
+                "handshake" in msg || "x509" in msg -> "tls"
+            "dns" in msg || "resolve" in msg || "no such host" in msg ||
+                "name resolution" in msg -> "dns"
+            "timed out" in msg || "timeout" in msg -> "timeout"
+            "parse" in msg || "invalid config" in msg || "unknown transport" in msg ||
+                ("unknown" in msg && "protocol" in msg) || "unmarshal" in msg -> "parser"
+            "network" in msg || "unreachable" in msg || "connection refused" in msg ||
+                "connection reset" in msg || "eof" in msg -> "network"
             else -> stage
         }
     }
@@ -386,7 +679,39 @@ class ProNetVpnService : VpnService() {
                         pendingUsage += dRx + dTx
                     }
                 }
-                if (tick % 5 == 0) flushPendingUsage()
+                if (tick % 5 == 0) {
+                    flushPendingUsage()
+                    // Mid-session cap: connecting under the cap does not
+                    // grant unlimited traffic past it.
+                    if (Store.isDailyCapReached(this@ProNetVpnService) &&
+                        capEnforcedForGen != gen
+                    ) {
+                        capEnforcedForGen = gen
+                        enforceDailyCap(gen)
+                        break
+                    }
+                }
+            }
+        }
+    }
+
+    /** Stops the tunnel because today's free cap was reached mid-session. */
+    private fun enforceDailyCap(gen: Long) {
+        if (!stateMachine.isCurrent(gen)) return
+        wantConnected = false
+        VpnState.addDiagnostic("cap", "daily limit reached, disconnecting")
+        scope.launch {
+            stateMachine.serialized {
+                if (!stateMachine.isCurrent(gen)) return@serialized
+                stateMachine.invalidate()
+                VpnState.generation.value = stateMachine.currentGeneration()
+                cleanupTunnel()
+                VpnState.errorMessage.value = "Daily limit reached"
+                VpnState.errorStage.value = "cap"
+                resetVpnState(keepError = true)
+                VpnState.state.value = ConnState.ERROR
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf(latestStartId)
             }
         }
     }
@@ -457,6 +782,9 @@ class ProNetVpnService : VpnService() {
     private fun resetVpnState(keepError: Boolean = false) {
         VpnState.activeConfigName.value = null
         VpnState.activeConfigId.value = null
+        VpnState.socksPort.value = 0
+        VpnState.socksUser.value = null
+        VpnState.socksPass.value = null
         VpnState.connectedSince.value = 0
         VpnState.speedDown.value = 0
         VpnState.speedUp.value = 0
@@ -551,6 +879,8 @@ class ProNetVpnService : VpnService() {
             lastReconnectAt = now
         }
         val gen = stateMachine.nextGeneration()
+        VpnState.generation.value = gen
+        VpnState.addDiagnostic("reconnect", reason)
         val name = lastConfigName
         val id = lastConfigId
         scope.launch {
@@ -565,6 +895,7 @@ class ProNetVpnService : VpnService() {
 
     override fun onRevoke() {
         wantConnected = false
+        VpnState.addDiagnostic("revoke", "VPN permission revoked by system/user")
         stateMachine.invalidate()
         cleanupTunnel()
         resetVpnState()
@@ -624,7 +955,14 @@ class ProNetVpnService : VpnService() {
         const val EXTRA_CONFIG = "config"
         const val EXTRA_NAME = "name"
         const val EXTRA_ID = "id"
+        /** Caller-generated attempt id; see VpnState.requestId. */
+        const val EXTRA_REQUEST_ID = "requestId"
+        /** Original stored link; lets the service restore chained
+         *  outbounds and per-config fields the built config may lack. */
+        const val EXTRA_LINK = "link"
         private const val NOTIF_ID = 1001
+        private const val START_TIMEOUT_MS = 15_000L
+        private const val RUNNING_POLL_MS = 3_000L
         private const val BASELINE_GRACE_MS = 5_000L
         private const val RECONNECT_DEBOUNCE_MS = 3_000L
     }

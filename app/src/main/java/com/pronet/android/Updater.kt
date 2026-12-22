@@ -2,16 +2,159 @@ package com.pronet.android
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
+
+/**
+ * Shared HTTP policy for update checks, subscription fetches and tools:
+ * https by default, manual redirect handling so credentials/custom headers
+ * are stripped when a redirect crosses hosts (and https->http downgrades
+ * are refused), bounded reads, and cooperative cancellation.
+ */
+object HttpPolicy {
+
+    data class Policy(
+        val connectTimeoutMs: Int = 15_000,
+        val readTimeoutMs: Int = 20_000,
+        val maxBytes: Long = 5_000_000L,
+        val allowHttp: Boolean = false,
+        val userAgent: String = "ProNet",
+        val maxRedirects: Int = 5,
+    )
+
+    private val SENSITIVE_HEADERS = setOf(
+        "authorization", "cookie", "proxy-authorization", "x-api-key",
+    )
+
+    fun isSensitiveHeader(name: String): Boolean =
+        name.lowercase() in SENSITIVE_HEADERS
+
+    /** Null when [url] may be fetched under this policy, else the reason. */
+    fun validateUrl(url: String, allowHttp: Boolean = false): String? {
+        val parsed = runCatching { URL(url.trim()) }.getOrNull()
+            ?: return "Invalid URL"
+        return when {
+            parsed.protocol == "https" -> null
+            parsed.protocol == "http" && allowHttp -> null
+            parsed.protocol == "http" -> "Plain http is not allowed here (use https)"
+            else -> "Unsupported URL scheme '${parsed.protocol}'"
+        }
+    }
+
+    /**
+     * Headers to send on a redirect hop: sensitive headers survive only a
+     * same-host https hop. Everything else (User-Agent, Accept, custom
+     * subscription headers) is kept.
+     */
+    fun headersForRedirect(
+        from: URL,
+        to: URL,
+        headers: Map<String, String>,
+    ): Map<String, String> {
+        val sameHost = from.host.equals(to.host, ignoreCase = true)
+        val downgrade = from.protocol == "https" && to.protocol == "http"
+        if (sameHost && !downgrade) return headers
+        return headers.filterKeys { !isSensitiveHeader(it) }
+    }
+
+    fun isRedirect(code: Int): Boolean = code in setOf(301, 302, 303, 307, 308)
+
+    /**
+     * Opens [url] following redirects manually under [policy]. The returned
+     * connection is positioned at the final response (caller reads status
+     * and body, then disconnects). Throws on policy violations.
+     */
+    fun open(
+        url: String,
+        headers: Map<String, String> = emptyMap(),
+        policy: Policy = Policy(),
+        method: String = "GET",
+    ): HttpURLConnection {
+        validateUrl(url, policy.allowHttp)?.let { throw IllegalStateException(it) }
+        var current = URL(url.trim())
+        var currentHeaders = headers
+        var redirects = 0
+        while (true) {
+            val conn = (current.openConnection() as HttpURLConnection).apply {
+                connectTimeout = policy.connectTimeoutMs
+                readTimeout = policy.readTimeoutMs
+                instanceFollowRedirects = false
+                requestMethod = method
+                setRequestProperty("User-Agent", policy.userAgent)
+                currentHeaders.forEach { (k, v) -> setRequestProperty(k, v) }
+            }
+            val code = conn.responseCode
+            if (!isRedirect(code)) return conn
+            val location = conn.getHeaderField("Location")
+            conn.disconnect()
+            if (location.isNullOrBlank()) {
+                throw IllegalStateException("Redirect without a Location header")
+            }
+            if (++redirects > policy.maxRedirects) {
+                throw IllegalStateException("Too many redirects")
+            }
+            val next = URL(current, location)
+            if (current.protocol == "https" && next.protocol == "http" &&
+                !policy.allowHttp
+            ) {
+                throw IllegalStateException("Refused https -> http redirect downgrade")
+            }
+            validateUrl(next.toString(), policy.allowHttp)
+                ?.let { throw IllegalStateException(it) }
+            currentHeaders = headersForRedirect(current, next, currentHeaders)
+            current = next
+        }
+    }
+
+    /** Reads at most [maxBytes] from [input]; throws when the cap is hit. */
+    fun readLimitedBytes(input: InputStream, maxBytes: Long): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(32 * 1024)
+        while (true) {
+            val n = input.read(buf)
+            if (n < 0) break
+            out.write(buf, 0, n)
+            if (out.size() > maxBytes) {
+                throw IllegalStateException("Response too large (over $maxBytes bytes)")
+            }
+        }
+        return out.toByteArray()
+    }
+
+    fun readLimitedText(input: InputStream, maxBytes: Long): String =
+        String(readLimitedBytes(input, maxBytes), Charsets.UTF_8)
+
+    fun sha256Hex(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes)
+            .joinToString("") { "%02x".format(it) }
+
+    fun sha256Hex(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buf = ByteArray(64 * 1024)
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                digest.update(buf, 0, n)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+}
 
 /**
  * In-app update check against GitHub Releases (MrtinMlr/pronet).
@@ -19,7 +162,9 @@ import java.net.URL
  * `pronet-1.0.0-<versionCode>.apk` or a `versionCode: N` line in the
  * release body) is greater than the installed one. When no versionCode
  * is published, the tag's version name is compared semver-style.
- * Nothing here fakes success: every failure is returned to the caller.
+ * Downloads are cancellable, checksum-verified when the release publishes
+ * a digest, and signature-verified against the installed app before the
+ * installer is invoked. Nothing here fakes success.
  */
 object Updater {
 
@@ -30,11 +175,14 @@ object Updater {
         val apkSize: Long,
         val notes: String,
         val tag: String,
+        // Appended fields (defaults keep existing construction working):
+        val sha256: String = "",        // expected APK digest, "" = unpublished
+        val checksumUrl: String = "",   // .sha256 asset URL, "" = none
     )
 
     private const val LATEST_URL =
         "https://api.github.com/repos/MrtinMlr/pronet/releases/latest"
-    private const val MAX_JSON_BYTES = 1_000_000
+    private const val MAX_JSON_BYTES = 1_000_000L
     private const val MAX_APK_BYTES = 300_000_000L
 
     fun currentVersionName(ctx: Context): String = runCatching {
@@ -49,26 +197,22 @@ object Updater {
 
     /** Returns the newer release, null when up to date; throws on failure. */
     suspend fun check(ctx: Context): Release? = withContext(Dispatchers.IO) {
-        val conn = (URL(LATEST_URL).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 15_000
-            readTimeout = 15_000
-            setRequestProperty("Accept", "application/vnd.github+json")
-            setRequestProperty("User-Agent", "ProNet/${currentVersionName(ctx)}")
-        }
+        currentCoroutineContext().ensureActive()
+        val conn = HttpPolicy.open(
+            LATEST_URL,
+            headers = mapOf("Accept" to "application/vnd.github+json"),
+            policy = HttpPolicy.Policy(
+                maxBytes = MAX_JSON_BYTES,
+                userAgent = "ProNet/${currentVersionName(ctx)}",
+            ),
+        )
         try {
             val code = conn.responseCode
             if (code != 200) throw IllegalStateException("GitHub returned HTTP $code")
-            val body = conn.inputStream.use { input ->
-                val buf = ByteArray(16 * 1024)
-                val out = java.io.ByteArrayOutputStream()
-                while (true) {
-                    val n = input.read(buf)
-                    if (n < 0) break
-                    out.write(buf, 0, n)
-                    if (out.size() > MAX_JSON_BYTES) throw IllegalStateException("Release data too large")
-                }
-                out.toString("UTF-8")
+            val body = conn.inputStream.use {
+                HttpPolicy.readLimitedText(it, MAX_JSON_BYTES)
             }
+            currentCoroutineContext().ensureActive()
             parseRelease(body, currentVersionCode(ctx), currentVersionName(ctx))
         } finally {
             conn.disconnect()
@@ -84,24 +228,43 @@ object Updater {
         val assets = root.optJSONArray("assets") ?: return null
         var apkUrl = ""
         var apkSize = 0L
+        var sha256 = ""
+        var checksumUrl = ""
         var codeFromAsset: Long? = null
         for (i in 0 until assets.length()) {
             val a = assets.optJSONObject(i) ?: continue
             val name = a.optString("name")
+            if (name.endsWith(".sha256", ignoreCase = true) ||
+                name.endsWith(".sha256sum", ignoreCase = true)
+            ) {
+                if (checksumUrl.isEmpty()) {
+                    checksumUrl = a.optString("browser_download_url")
+                }
+                continue
+            }
             if (!name.endsWith(".apk", ignoreCase = true)) continue
+            val digest = a.optString("digest")
+                .removePrefix("sha256:").trim().lowercase()
+                .takeIf { it.matches(Regex("[0-9a-f]{64}")) } ?: ""
             val m = Regex("""pronet-.+-(\d+)\.apk$""", RegexOption.IGNORE_CASE).find(name)
             if (m != null) {
                 codeFromAsset = m.groupValues[1].toLongOrNull()
                 apkUrl = a.optString("browser_download_url")
                 apkSize = a.optLong("size")
-                break
+                sha256 = digest
+                // Keep scanning: a .sha256 asset may follow the APK.
             }
             if (apkUrl.isEmpty()) {
                 apkUrl = a.optString("browser_download_url")
                 apkSize = a.optLong("size")
+                sha256 = digest
             }
         }
         if (apkUrl.isBlank()) return null
+        if (sha256.isEmpty()) {
+            sha256 = Regex("""(?i)sha256\s*[:=]\s*([0-9a-f]{64})""").find(body)
+                ?.groupValues?.get(1)?.lowercase() ?: ""
+        }
         val codeFromBody = Regex("""versionCode\s*[:=]\s*(\d+)""").find(body)
             ?.groupValues?.get(1)?.toLongOrNull()
         val releaseCode = codeFromAsset ?: codeFromBody ?: 0L
@@ -117,6 +280,8 @@ object Updater {
             apkSize = apkSize,
             notes = body.take(2_000),
             tag = tag,
+            sha256 = sha256,
+            checksumUrl = checksumUrl,
         )
     }
 
@@ -133,8 +298,10 @@ object Updater {
 
     /**
      * Downloads the APK into cacheDir/updates with progress (0f..1f, or
-     * -1f when the size is unknown). Verifies the final size against the
-     * release metadata when known; a partial file is deleted on failure.
+     * -1f when the size is unknown). Cooperative cancellation: cancelling
+     * the calling coroutine aborts the transfer and deletes the partial
+     * file. Verifies size, SHA-256 (when published, fetching the .sha256
+     * asset if needed) and the APK signing certificate before returning.
      */
     suspend fun download(
         ctx: Context,
@@ -147,26 +314,36 @@ object Updater {
         val dest = File(dir, safeName)
         val part = File(dir, "$safeName.part")
         part.delete()
-        val conn = (URL(release.apkUrl).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 20_000
-            readTimeout = 30_000
-            instanceFollowRedirects = true
-            setRequestProperty("User-Agent", "ProNet/${currentVersionName(ctx)}")
-        }
+        var conn: HttpURLConnection? = null
         try {
+            currentCoroutineContext().ensureActive()
+            conn = HttpPolicy.open(
+                release.apkUrl,
+                policy = HttpPolicy.Policy(
+                    connectTimeoutMs = 20_000,
+                    readTimeoutMs = 30_000,
+                    maxBytes = MAX_APK_BYTES,
+                    userAgent = "ProNet/${currentVersionName(ctx)}",
+                ),
+            )
             val code = conn.responseCode
             if (code !in 200..299) throw IllegalStateException("Download failed: HTTP $code")
             val total = conn.contentLengthLong.takeIf { it > 0 } ?: release.apkSize
             var done = 0L
+            val digest = MessageDigest.getInstance("SHA-256")
             conn.inputStream.use { input ->
                 part.outputStream().use { out ->
                     val buf = ByteArray(64 * 1024)
                     while (true) {
+                        currentCoroutineContext().ensureActive()
                         val n = input.read(buf)
                         if (n < 0) break
                         out.write(buf, 0, n)
+                        digest.update(buf, 0, n)
                         done += n
-                        if (done > MAX_APK_BYTES) throw IllegalStateException("Update file too large")
+                        if (done > MAX_APK_BYTES) {
+                            throw IllegalStateException("Update file too large")
+                        }
                         onProgress(if (total > 0) (done.toFloat() / total).coerceIn(0f, 1f) else -1f)
                     }
                 }
@@ -175,19 +352,108 @@ object Updater {
                 throw IllegalStateException("Download incomplete: $done of ${release.apkSize} bytes")
             }
             if (done == 0L) throw IllegalStateException("Download was empty")
+
+            val expectedSha = release.sha256.ifBlank {
+                fetchChecksum(ctx, release.checksumUrl)
+            }
+            if (expectedSha.isNotBlank()) {
+                val actual = digest.digest().joinToString("") { "%02x".format(it) }
+                if (!actual.equals(expectedSha, ignoreCase = true)) {
+                    throw IllegalStateException(
+                        "Update checksum mismatch (expected $expectedSha, got $actual)"
+                    )
+                }
+            }
+            verifyApkSignature(ctx, part)?.let { throw IllegalStateException(it) }
+
             dest.delete()
             if (!part.renameTo(dest)) {
                 part.copyTo(dest, overwrite = true); part.delete()
             }
             onProgress(1f)
             dest
+        } catch (e: CancellationException) {
+            part.delete()
+            throw e
         } catch (e: Exception) {
             part.delete()
             throw e
         } finally {
-            conn.disconnect()
+            conn?.disconnect()
         }
     }
+
+    /** Fetches a .sha256 asset and extracts the hex digest; "" on failure. */
+    private suspend fun fetchChecksum(ctx: Context, checksumUrl: String): String {
+        if (checksumUrl.isBlank()) return ""
+        return runCatching {
+            currentCoroutineContext().ensureActive()
+            val conn = HttpPolicy.open(
+                checksumUrl,
+                policy = HttpPolicy.Policy(
+                    maxBytes = 10_000L,
+                    userAgent = "ProNet/${currentVersionName(ctx)}",
+                ),
+            )
+            try {
+                if (conn.responseCode !in 200..299) return@runCatching ""
+                val text = conn.inputStream.use {
+                    HttpPolicy.readLimitedText(it, 10_000L)
+                }
+                Regex("[0-9a-fA-F]{64}").find(text)?.value?.lowercase() ?: ""
+            } finally {
+                conn.disconnect()
+            }
+        }.getOrDefault("")
+    }
+
+    /**
+     * Null when [apk] is signed with the same certificate as the installed
+     * app, else the reason it must not be installed. A different signer
+     * would be rejected by Android anyway; failing here gives a clear
+     * message instead of a cryptic installer error.
+     */
+    fun verifyApkSignature(ctx: Context, apk: File): String? {
+        val pm = ctx.packageManager
+        val installed = signingDigests { flags ->
+            pm.getPackageInfo(ctx.packageName, flags)
+        }
+        val archive = signingDigests { flags ->
+            @Suppress("DEPRECATION")
+            pm.getPackageArchiveInfo(apk.absolutePath, flags)
+        }
+        return when {
+            archive.isEmpty() -> "Downloaded file is not a readable APK"
+            installed.isEmpty() -> null // cannot compare; installer will decide
+            archive.intersect(installed).isEmpty() ->
+                "Update is signed with a different certificate than the installed app"
+            else -> null
+        }
+    }
+
+    private fun signingDigests(
+        load: (Int) -> android.content.pm.PackageInfo?,
+    ): Set<String> = runCatching {
+        val digests = mutableSetOf<String>()
+        if (Build.VERSION.SDK_INT >= 28) {
+            val info = load(PackageManager.GET_SIGNING_CERTIFICATES)
+            val signers = info?.signingInfo?.let {
+                if (it.hasMultipleSigners()) it.apkContentsSigners
+                else it.signingCertificateHistory
+            }
+            signers?.forEach { sig ->
+                digests += HttpPolicy.sha256Hex(sig.toByteArray())
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            val info = load(PackageManager.GET_SIGNATURES)
+            @Suppress("DEPRECATION")
+            info?.signatures?.forEach { sig ->
+                digests += HttpPolicy.sha256Hex(sig.toByteArray())
+            }
+        }
+        digests
+    }.getOrDefault(emptySet())
 
     fun canInstall(ctx: Context): Boolean =
         Build.VERSION.SDK_INT < 26 || ctx.packageManager.canRequestPackageInstalls()
@@ -206,9 +472,14 @@ object Updater {
         }
     }
 
-    /** Hands the downloaded APK to the system installer. */
+    /**
+     * Hands the downloaded APK to the system installer after re-verifying
+     * its signature. The FileProvider authority derives from the package
+     * name so a renamed applicationId cannot break (or spoof) it.
+     */
     fun install(ctx: Context, apk: File) {
-        val uri = FileProvider.getUriForFile(ctx, "com.pronet.android.fileprovider", apk)
+        verifyApkSignature(ctx, apk)?.let { throw IllegalStateException(it) }
+        val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", apk)
         val intent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, "application/vnd.android.package-archive")
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)

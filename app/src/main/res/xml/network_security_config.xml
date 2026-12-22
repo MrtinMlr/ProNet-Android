@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- No cleartext: subscriptions, updates and tools are https-only.
+     User VPN server traffic itself is handled by the Xray core, not here. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+</network-security-config>

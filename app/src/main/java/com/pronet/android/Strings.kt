@@ -50,7 +50,7 @@ object Strings {
         "notConnected" to "Not connected", "connecting" to "Connecting…", "connected" to "Connected",
         "reconnecting" to "Reconnecting…", "disconnecting" to "Disconnecting…",
         "failed" to "Connection failed", "retry" to "Retry",
-        "download" to "Download", "upload" to "Upload", "usage" to "Today's usage",
+        "download" to "Download", "upload" to "Upload", "usage" to "Today's local usage",
         "sessionUsage" to "Session", "neverOk" to "No successful connection yet",
         "noConfigHome" to "No config yet", "tapToAdd" to "Tap + in Servers to add one",
         "general" to "General", "language" to "Language", "languageSub" to "App language",
@@ -66,7 +66,7 @@ object Strings {
         "smartFast" to "Smart fastest server", "smartFastSub" to "Pick the fastest live server automatically",
         "failover" to "Auto failover", "failoverSub" to "Switch server if the connection drops",
         "network" to "Network", "dnsSub" to "Resolved inside the tunnel",
-        "dnsDialogText" to "Enter the DNS server used inside the tunnel.",
+        "dnsDialogText" to "Enter one or more DNS IPs separated by commas, and optionally one https:// DoH URL. The first IP is used by the current core.",
         "dnsInvalid" to "Enter a valid DNS address.",
         "ipVersion" to "IP version", "ipVersionSub" to "Address family for the tunnel",
         "update" to "Subscription update", "updateSub" to "Refresh servers silently",
@@ -83,7 +83,7 @@ object Strings {
         "connLog" to "Connection log", "connLogSub" to "Recent sessions on this device",
         "privacySec" to "Privacy & support", "privacy" to "Privacy",
         "privacySub" to "No account, configs stay on device",
-        "privacyText" to "ProNet needs no account and no email. Your configs and settings are stored on this device only. The project is open source, so anyone can read exactly what it does.",
+        "privacyText" to "ProNet needs no account and no email. Configs and settings stay on this device; there is no analytics or advertising SDK. Third parties only see what a feature you start sends them: your subscription provider and DNS resolver, the VPN server you choose, GitHub for update checks, ipify/ipapi for exit-IP checks, Cloudflare for speed tests, and Telegram/GitHub if you open those links. The project is open source.",
         "feedback" to "Feedback & support", "feedbackSub" to "Telegram channel",
         "diagnostics" to "Diagnostics", "diagnosticsSub" to "Service, DNS, route and network status",
         "exportSettings" to "Export settings", "exportSettingsSub" to "JSON file, no configs or secrets",
@@ -112,7 +112,7 @@ object Strings {
         "copyDiag" to "Copy diagnostics", "diagCopied" to "Diagnostics copied",
         "camDenied" to "Camera permission is needed to scan QR codes.",
         "invalidConfig" to "This config cannot be read.",
-        "capReached" to "Today's free limit (1 GB) is used up on this device.",
+        "capReached" to "Today's local 1 GB cap on this device is used up. It is not a provider balance.",
 
         "healthy" to "Healthy", "failedFilter" to "Failed", "untested" to "Untested",
         "searchServers" to "Search servers", "noResults" to "No servers match",
@@ -143,7 +143,7 @@ object Strings {
         "downloading" to "Downloading…", "currentVersion" to "Current version",
         "allowInstall" to "Allow installs from ProNet in system settings, then try again.",
         "backupPassword" to "Backup password (optional)",
-        "backupPasswordSub" to "Leave empty for a plain backup. With a password the file is encrypted (AES-GCM).",
+        "backupPasswordSub" to "Encrypted backup is recommended. A password encrypts the file with AES-GCM; a plain backup exposes config links and subscription URLs.",
         "restoreMerge" to "Merge with current", "restoreReplace" to "Replace everything",
         "restoreChoice" to "How should this backup be restored?",
         "restorePassword" to "Backup password", "restorePasswordSub" to "This backup is encrypted. Enter its password.",
@@ -155,6 +155,55 @@ object Strings {
         "errorStage" to "Stage",
         "pingProgress" to "Testing servers",
         "skippedRecent" to "skipped (tested in the last minute)",
+        "stageParser" to "Config", "stageDns" to "DNS", "stageTls" to "TLS",
+        "stageCore" to "Core", "stagePermission" to "VPN permission",
+        "stageNetwork" to "Network", "stageProbe" to "Tunnel check",
+        "trafficXray" to "measured by core", "trafficUid" to "estimated on device",
+        "trafficNone" to "no traffic data",
+        "probeFailed" to "Tunnel check failed on every test endpoint",
+        "probeWarning" to "Connected, but the tunnel check could not reach the test endpoints",
+        "probeOk" to "Tunnel check passed",
+        "connectTimeout" to "Connection timed out before the tunnel was ready",
+        "staleAttempt" to "A newer connection attempt replaced this one",
+        "httpSubRejected" to "Cleartext http:// subscriptions are rejected because they can expose your server list. Use the https:// link from your provider.",
+        "duplicateSubscription" to "That subscription is already added; refreshing it instead.",
+        "settingsSearch" to "Search settings", "noSettingsResults" to "No settings match",
+        "sortRecent" to "Sort by recent", "manualAdd" to "Add manually",
+        "manualAddSub" to "Fill protocol, transport and security fields",
+        "transport" to "Transport", "security" to "Security", "pathLabel" to "Path / service name",
+        "sniLabel" to "SNI / host", "publicKeyLabel" to "REALITY public key",
+        "shortIdLabel" to "REALITY short ID", "fingerprintLabel" to "Fingerprint",
+        "flowLabel" to "Flow", "passwordLabel" to "Password", "methodLabel" to "Method",
+        "privateKeyLabel" to "Private key", "peerKeyLabel" to "Peer public key",
+        "usernameLabel" to "Username (optional)", "manualInvalid" to "Check the manual fields: host, port and credential are required.",
+        "details" to "Details", "groupLabel" to "Group", "lastTest" to "Last test",
+        "lastUsed" to "Last used", "serverUsage" to "Used via this server",
+        "shareQr" to "Share QR image", "copyDetails" to "Copy details",
+        "select" to "Select", "selectedCount" to "selected", "selectAll" to "Select all",
+        "clearSelection" to "Clear selection", "deleteSelected" to "Delete selected",
+        "favoriteSelected" to "Favorite selected", "shareSelected" to "Share selected",
+        "switching" to "Switching server…", "expiryExpired" to "Expired",
+        "expirySoon" to "Expires soon", "trafficAlmostFull" to "Traffic almost used up",
+        "subDiffTitle" to "Subscription changes", "subAdded" to "new",
+        "subRemoved" to "removed", "subKept" to "kept with your names",
+        "applyUpdate" to "Apply update", "copyLog" to "Copy log",
+        "shareBackup" to "Share backup file", "plainBackupWarning" to "Plain backup is not encrypted. Anyone with the file can read your config links.",
+        "plainBackupConfirm" to "I understand, export plain backup",
+        "autoUpdate" to "Automatic update check", "autoUpdateSub" to "Check GitHub at most once a day",
+        "performanceMode" to "Performance mode", "performanceModeSub" to "Reduce glass blur and background effects",
+        "secureScreen" to "Block screenshots", "secureScreenSub" to "Protect config and QR screens; also applies app-wide when on",
+        "splitReverse" to "All apps except selected", "splitReverseSub" to "Reverse split mode needs core support and is not applied yet",
+        "splitSearch" to "Search apps", "dnsPreset" to "Presets",
+        "dnsMultipleNote" to "Extra DNS servers and DoH are saved here; the current core uses the first IP until core support lands.",
+        "toolTunnel" to "Through tunnel", "toolDirect" to "Direct (not connected)",
+        "toolFailed" to "Check failed", "exitIpViaTunnel" to "Exit IP through the tunnel",
+        "localCap" to "of 1 GB local daily cap", "localCapNote" to "This device only, not a provider balance",
+        "cancelDownload" to "Cancel download", "downloadCancelled" to "Download cancelled",
+        "clearAllDone" to "Disconnected and all local data cleared",
+        "settingsRestored" to "Settings restored", "deepLinkPreview" to "Review this imported config before adding it.",
+        "notificationNote" to "Notification permission is requested when you connect, not at startup.",
+        "thirdParties" to "Third-party services", "copySensitive" to "Copied as sensitive clipboard content",
+        "undoDelete" to "Deleted. Undo is available for a few seconds.",
     )
 
     private val fa = mapOf(
@@ -205,7 +254,7 @@ object Strings {
         "notConnected" to "وصل نیست", "connecting" to "در حال اتصال…", "connected" to "وصل شد",
         "reconnecting" to "در حال اتصال دوباره…", "disconnecting" to "در حال قطع اتصال…",
         "failed" to "اتصال ناموفق بود", "retry" to "تلاش دوباره",
-        "download" to "دانلود", "upload" to "آپلود", "usage" to "مصرف امروز",
+        "download" to "دانلود", "upload" to "آپلود", "usage" to "مصرف محلی امروز",
         "sessionUsage" to "این نشست", "neverOk" to "هنوز اتصال موفقی نبوده",
         "noConfigHome" to "هنوز کانفیگی نیست", "tapToAdd" to "از سرورها با + اضافه کن",
         "general" to "عمومی", "language" to "زبان", "languageSub" to "زبان برنامه",
@@ -221,7 +270,7 @@ object Strings {
         "smartFast" to "انتخاب هوشمند سریع‌ترین سرور", "smartFastSub" to "سریع‌ترین سرور زنده خودکار انتخاب می‌شود",
         "failover" to "جابه‌جایی خودکار", "failoverSub" to "اگر اتصال افتاد سرور عوض می‌شود",
         "network" to "شبکه", "dnsSub" to "داخل تونل حل می‌شود",
-        "dnsDialogText" to "سرور DNS داخل تونل را وارد کن.",
+        "dnsDialogText" to "یک یا چند IP برای DNS با کاما وارد کن و در صورت نیاز یک نشانی https:// برای DoH. هسته فعلی از اولین IP استفاده می‌کند.",
         "dnsInvalid" to "یک آدرس DNS معتبر وارد کن.",
         "ipVersion" to "نسخه IP", "ipVersionSub" to "خانواده آدرس تونل",
         "update" to "به‌روزرسانی اشتراک", "updateSub" to "سرورها بی‌صدا تازه می‌شوند",
@@ -238,7 +287,7 @@ object Strings {
         "connLog" to "گزارش اتصال", "connLogSub" to "نشست‌های اخیر روی این دستگاه",
         "privacySec" to "حریم خصوصی و پشتیبانی", "privacy" to "حریم خصوصی",
         "privacySub" to "بدون حساب، کانفیگ‌ها روی دستگاه می‌مانند",
-        "privacyText" to "پرونت حساب و ایمیل نمی‌خواهد. کانفیگ‌ها و تنظیماتت فقط روی همین دستگاه ذخیره می‌شوند. پروژه اوپن‌سورس است و هر کسی می‌تواند دقیقاً ببیند چه می‌کند.",
+        "privacyText" to "پرونت حساب و ایمیل نمی‌خواهد. کانفیگ‌ها و تنظیمات روی همین دستگاه می‌مانند و هیچ SDK تحلیلی یا تبلیغاتی نیست. اشخاص ثالث فقط چیزی را می‌بینند که قابلیتی که خودت شروع می‌کنی برایشان می‌فرستد: ارائه‌دهنده اشتراک و حل‌کننده DNS، سرور VPN انتخابی تو، GitHub برای بررسی به‌روزرسانی، ipify/ipapi برای بررسی IP خروجی، Cloudflare برای تست سرعت، و تلگرام/GitHub اگر آن لینک‌ها را باز کنی. پروژه اوپن‌سورس است.",
         "feedback" to "بازخورد و پشتیبانی", "feedbackSub" to "کانال تلگرام",
         "diagnostics" to "عیب‌یابی", "diagnosticsSub" to "وضعیت سرویس، DNS، مسیر و شبکه",
         "exportSettings" to "خروجی تنظیمات", "exportSettingsSub" to "فایل JSON، بدون کانفیگ و رمز",
@@ -267,7 +316,7 @@ object Strings {
         "copyDiag" to "کپی گزارش عیب‌یابی", "diagCopied" to "گزارش عیب‌یابی کپی شد",
         "camDenied" to "برای اسکن QR اجازه دوربین لازم است.",
         "invalidConfig" to "این کانفیگ قابل خواندن نیست.",
-        "capReached" to "سقف رایگان امروز (۱ گیگ) روی این دستگاه تمام شده.",
+        "capReached" to "سقف محلی ۱ گیگ امروز روی این دستگاه تمام شده؛ این موجودی ارائه‌دهنده نیست.",
 
         "healthy" to "سالم", "failedFilter" to "ناموفق", "untested" to "تست‌نشده",
         "searchServers" to "جستجوی سرورها", "noResults" to "سروری پیدا نشد",
@@ -299,7 +348,7 @@ object Strings {
         "downloading" to "در حال دانلود…", "currentVersion" to "نسخه فعلی",
         "allowInstall" to "در تنظیمات سیستم اجازه نصب از پرونت را بده و دوباره امتحان کن.",
         "backupPassword" to "رمز پشتیبان (اختیاری)",
-        "backupPasswordSub" to "خالی بگذار تا پشتیبان ساده باشد. با رمز، فایل رمزنگاری می‌شود (AES-GCM).",
+        "backupPasswordSub" to "پشتیبان رمزنگاری‌شده توصیه می‌شود. رمز فایل را با AES-GCM رمزنگاری می‌کند؛ پشتیبان ساده لینک کانفیگ‌ها و اشتراک‌ها را آشکار می‌کند.",
         "restoreMerge" to "ادغام با فعلی", "restoreReplace" to "جایگزینی همه",
         "restoreChoice" to "این پشتیبان چطور بازیابی شود؟",
         "restorePassword" to "رمز پشتیبان", "restorePasswordSub" to "این پشتیبان رمزنگاری شده است. رمزش را وارد کن.",
@@ -311,6 +360,55 @@ object Strings {
         "errorStage" to "مرحله",
         "pingProgress" to "در حال تست سرورها",
         "skippedRecent" to "رد شد (در یک دقیقه اخیر تست شده)",
+        "stageParser" to "کانفیگ", "stageDns" to "DNS", "stageTls" to "TLS",
+        "stageCore" to "هسته", "stagePermission" to "اجازه VPN",
+        "stageNetwork" to "شبکه", "stageProbe" to "بررسی تونل",
+        "trafficXray" to "اندازه‌گیری هسته", "trafficUid" to "برآورد روی دستگاه",
+        "trafficNone" to "داده ترافیکی نیست",
+        "probeFailed" to "بررسی تونل روی همه مقصدهای تست ناموفق بود",
+        "probeWarning" to "وصل شد، اما بررسی تونل به مقصدهای تست نرسید",
+        "probeOk" to "بررسی تونل موفق بود",
+        "connectTimeout" to "اتصال پیش از آماده شدن تونل زمان‌بر شد و متوقف شد",
+        "staleAttempt" to "یک تلاش اتصال جدیدتر جای این را گرفت",
+        "httpSubRejected" to "اشتراک http:// بدون رمزنگاری رد می‌شود چون می‌تواند لیست سرورهایت را آشکار کند. از لینک https:// ارائه‌دهنده استفاده کن.",
+        "duplicateSubscription" to "این اشتراک قبلاً اضافه شده؛ به‌جایش تازه‌سازی می‌شود.",
+        "settingsSearch" to "جستجوی تنظیمات", "noSettingsResults" to "تنظیمی پیدا نشد",
+        "sortRecent" to "مرتب‌سازی بر اساس اخیر", "manualAdd" to "افزودن دستی",
+        "manualAddSub" to "پروتکل، ترنسپورت و امنیت را پر کن",
+        "transport" to "ترنسپورت", "security" to "امنیت", "pathLabel" to "مسیر / نام سرویس",
+        "sniLabel" to "SNI / میزبان", "publicKeyLabel" to "کلید عمومی REALITY",
+        "shortIdLabel" to "شناسه کوتاه REALITY", "fingerprintLabel" to "اثر انگشت",
+        "flowLabel" to "Flow", "passwordLabel" to "رمز", "methodLabel" to "روش",
+        "privateKeyLabel" to "کلید خصوصی", "peerKeyLabel" to "کلید عمومی همتا",
+        "usernameLabel" to "نام کاربری (اختیاری)", "manualInvalid" to "فیلدهای دستی را چک کن: میزبان، پورت و اعتبار لازم است.",
+        "details" to "جزئیات", "groupLabel" to "گروه", "lastTest" to "آخرین تست",
+        "lastUsed" to "آخرین استفاده", "serverUsage" to "مصرف از این سرور",
+        "shareQr" to "اشتراک‌گذاری تصویر QR", "copyDetails" to "کپی جزئیات",
+        "select" to "انتخاب", "selectedCount" to "انتخاب شده", "selectAll" to "انتخاب همه",
+        "clearSelection" to "پاک کردن انتخاب", "deleteSelected" to "حذف انتخاب‌شده‌ها",
+        "favoriteSelected" to "محبوب کردن انتخاب‌شده‌ها", "shareSelected" to "اشتراک‌گذاری انتخاب‌شده‌ها",
+        "switching" to "در حال عوض کردن سرور…", "expiryExpired" to "منقضی شده",
+        "expirySoon" to "به‌زودی منقضی می‌شود", "trafficAlmostFull" to "ترافیک تقریباً تمام شده",
+        "subDiffTitle" to "تغییرات اشتراک", "subAdded" to "جدید",
+        "subRemoved" to "حذف‌شده", "subKept" to "با نام‌های تو نگه داشته می‌شود",
+        "applyUpdate" to "اعمال به‌روزرسانی", "copyLog" to "کپی گزارش",
+        "shareBackup" to "اشتراک‌گذاری فایل پشتیبان", "plainBackupWarning" to "پشتیبان ساده رمزنگاری نشده است. هر کس فایل را داشته باشد می‌تواند لینک کانفیگ‌هایت را بخواند.",
+        "plainBackupConfirm" to "می‌فهمم، پشتیبان ساده صادر کن",
+        "autoUpdate" to "بررسی خودکار به‌روزرسانی", "autoUpdateSub" to "GitHub حداکثر روزی یک بار بررسی می‌شود",
+        "performanceMode" to "حالت عملکرد", "performanceModeSub" to "تار شدن شیشه و افکت‌های پس‌زمینه کمتر می‌شود",
+        "secureScreen" to "جلوگیری از اسکرین‌شات", "secureScreenSub" to "از صفحه‌های کانفیگ و QR محافظت می‌کند؛ وقتی روشن است در کل برنامه اعمال می‌شود",
+        "splitReverse" to "همه برنامه‌ها به‌جز انتخاب‌شده‌ها", "splitReverseSub" to "حالت معکوس به پشتیبانی هسته نیاز دارد و هنوز اعمال نمی‌شود",
+        "splitSearch" to "جستجوی برنامه‌ها", "dnsPreset" to "پیش‌فرض‌ها",
+        "dnsMultipleNote" to "DNSهای اضافه و DoH اینجا ذخیره می‌شوند؛ هسته فعلی تا پشتیبانی کامل از اولین IP استفاده می‌کند.",
+        "toolTunnel" to "از داخل تونل", "toolDirect" to "مستقیم (وصل نیست)",
+        "toolFailed" to "بررسی ناموفق بود", "exitIpViaTunnel" to "IP خروجی از داخل تونل",
+        "localCap" to "از سقف محلی روزانه ۱ گیگ", "localCapNote" to "فقط همین دستگاه، نه موجودی ارائه‌دهنده",
+        "cancelDownload" to "لغو دانلود", "downloadCancelled" to "دانلود لغو شد",
+        "clearAllDone" to "اتصال قطع و همه داده‌های محلی پاک شد",
+        "settingsRestored" to "تنظیمات بازیابی شد", "deepLinkPreview" to "پیش از افزودن، این کانفیگ واردشده را بررسی کن.",
+        "notificationNote" to "اجازه اعلان هنگام اتصال خواسته می‌شود، نه هنگام شروع برنامه.",
+        "thirdParties" to "سرویس‌های شخص ثالث", "copySensitive" to "به‌صورت محتوای حساس کلیپ‌بورد کپی شد",
+        "undoDelete" to "حذف شد. چند ثانیه فرصت برگرداندن داری.",
     )
 
     fun t(lang: String, key: String): String =
@@ -318,4 +416,24 @@ object Strings {
 
     fun faNum(n: Any): String = n.toString().replace(Regex("\\d")) { "۰۱۲۳۴۵۶۷۸۹"[it.value.toInt()].toString() }
     fun num(lang: String, n: Any): String = if (lang == "fa") faNum(n) else n.toString()
+}
+
+/** Localized labels for core-reported stages and traffic sources. */
+fun Strings.stageLabel(lang: String, stage: String?): String = when (stage?.lowercase()) {
+    "parser", "config" -> t(lang, "stageParser")
+    "dns" -> t(lang, "stageDns")
+    "tls", "ssl" -> t(lang, "stageTls")
+    "core" -> t(lang, "stageCore")
+    "permission" -> t(lang, "stagePermission")
+    "network" -> t(lang, "stageNetwork")
+    "probe" -> t(lang, "stageProbe")
+    null, "" -> ""
+    else -> stage
+}
+
+fun Strings.trafficSourceLabel(lang: String, source: String?): String = when (source) {
+    "xray" -> t(lang, "trafficXray")
+    "uid-estimate" -> t(lang, "trafficUid")
+    "none", null, "" -> t(lang, "trafficNone")
+    else -> source
 }

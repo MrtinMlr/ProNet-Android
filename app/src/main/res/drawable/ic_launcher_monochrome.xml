@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- ProNet mark: the header P + orbit arc/dot, inside the adaptive safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path
+        android:pathData="M39,80 L39,31 C39,28.8 40.8,27 43,27 L55.5,27 C63.8,27 70.5,33.2 70.5,41.5 C70.5,49.8 63.8,56 55.5,56 L39,56"
+        android:strokeWidth="8.5" android:strokeColor="#000000"
+        android:strokeLineCap="round" android:fillColor="#00000000" />
+    <path
+        android:pathData="M55,83 C62,75.5 69,71.5 78,70"
+        android:strokeWidth="7" android:strokeColor="#000000"
+        android:strokeLineCap="round" android:fillColor="#00000000" />
+    <path
+        android:pathData="M79,76.5 m-5.5,0 a5.5,5.5 0 1,0 11,0 a5.5,5.5 0 1,0 -11,0"
+        android:fillColor="#000000" />
+</vector>

@@ -24,6 +24,9 @@ data class ImportReport(
     val invalid: Int,
     val duplicates: Int,
     val errors: List<String>,
+    /** Named entries skipped because the core cannot run them
+     *  (e.g. "hysteria2 (config 'Tokyo')"), a subset of [invalid]. */
+    val unsupported: List<String> = emptyList(),
 )
 
 /**
@@ -42,26 +45,88 @@ data class ImportReport(
 object ImportEngine {
 
     private const val MAX_ERRORS = 50
+    private const val MAX_INPUT_CHARS = 5_000_000
     private const val MAX_BASE64_DEPTH = 2
 
     fun parse(input: String, existingLinks: Set<String> = emptySet()): ImportReport {
         val collector = Collector(existingLinks)
+        if (input.length > MAX_INPUT_CHARS) {
+            collector.reject("Input is too large (${input.length} chars, max $MAX_INPUT_CHARS)")
+            return ImportReport("unknown", emptyList(), collector.invalid, 0,
+                collector.errors.toList())
+        }
         val format = parseInto(input, collector, depth = 0)
         return ImportReport(
             format = format,
-            candidates = collector.candidates,
+            candidates = collector.candidates.toList(),
             invalid = collector.invalid,
             duplicates = collector.duplicates,
-            errors = collector.errors,
+            errors = collector.errors.toList(),
+            unsupported = collector.unsupported.toList(),
         )
+    }
+
+    /**
+     * True when pasted text is a subscription URL rather than a config:
+     * a single http(s) URL with a path or query (a bare host is more
+     * likely an HTTP proxy link). Share-link schemes never match.
+     */
+    fun looksLikeSubscriptionUrl(text: String): Boolean {
+        val t = text.trim()
+        if (t.isEmpty() || t.contains('\n') || t.contains(' ')) return false
+        if (ConfigParser.isSupportedLink(t) &&
+            !t.startsWith("http://") && !t.startsWith("https://")
+        ) {
+            return false
+        }
+        val url = runCatching { java.net.URL(t) }.getOrNull() ?: return false
+        if (url.protocol != "http" && url.protocol != "https") return false
+        if (url.host.isNullOrBlank()) return false
+        // userinfo + explicit port + no path/query reads as an HTTP proxy.
+        val hasPath = url.path.isNotBlank() && url.path != "/"
+        return hasPath || url.query != null
+    }
+
+    /** Parsed `subscription-userinfo` response header. -1/0 = not reported. */
+    data class SubscriptionUserInfo(
+        val uploadBytes: Long = -1L,
+        val downloadBytes: Long = -1L,
+        val totalBytes: Long = -1L,
+        val expiresAtMillis: Long = 0L,
+    ) {
+        val usedBytes: Long
+            get() = if (uploadBytes < 0 && downloadBytes < 0) -1L
+            else maxOf(uploadBytes, 0L) + maxOf(downloadBytes, 0L)
+    }
+
+    fun parseSubscriptionUserInfo(header: String?): SubscriptionUserInfo {
+        if (header.isNullOrBlank()) return SubscriptionUserInfo()
+        var up = -1L; var down = -1L; var total = -1L; var expire = 0L
+        header.split(';').forEach { part ->
+            val kv = part.trim().split('=', limit = 2)
+            if (kv.size != 2) return@forEach
+            val value = kv[1].trim().toLongOrNull() ?: return@forEach
+            when (kv[0].trim().lowercase()) {
+                "upload" -> up = value
+                "download" -> down = value
+                "total" -> total = value
+                // Providers send epoch seconds; tolerate millis.
+                "expire" -> expire = if (value in 1..9_999_999_999L) value * 1000 else value
+            }
+        }
+        return SubscriptionUserInfo(up, down, total, expire)
     }
 
     private class Collector(existingLinks: Set<String>) {
         val candidates = mutableListOf<ImportCandidate>()
         val errors = mutableListOf<String>()
+        val unsupported = mutableListOf<String>()
         var invalid = 0
         var duplicates = 0
         private val seen = existingLinks.map { it.trim() }.toMutableSet()
+        // Same outbound under a different name/order is still a duplicate.
+        private val seenIdentities = existingLinks
+            .map { ConfigParser.identityKey(it) }.toMutableSet()
 
         fun add(link: String, nameHint: String? = null, context: String? = null) {
             val t = link.trim()
@@ -72,10 +137,19 @@ object ImportEngine {
             val error = ConfigParser.validate(t)
             if (error != null) {
                 invalid++
+                if (error.startsWith("Unsupported") || "is not supported" in error) {
+                    unsupported += (if (context != null) "$context: $error" else error)
+                }
                 addError(if (context != null) "$context: $error" else error)
                 return
             }
+            val identity = ConfigParser.identityKey(t)
+            if (identity in seenIdentities) {
+                duplicates++
+                return
+            }
             seen += t
+            seenIdentities += identity
             val host = ConfigParser.hostOf(t)
             val protocol = ConfigParser.protocolOf(t)
             val name = nameHint?.takeIf { it.isNotBlank() }
@@ -86,6 +160,15 @@ object ImportEngine {
         fun reject(reason: String, context: String? = null) {
             invalid++
             addError(if (context != null) "$context: $reason" else reason)
+        }
+
+        /** Rejection for a protocol/feature the core cannot run, named. */
+        fun rejectUnsupported(what: String, name: String?, context: String? = null) {
+            invalid++
+            val label = if (name.isNullOrBlank()) what else "$what (config '$name')"
+            unsupported += label
+            addError(if (context != null) "$context: Unsupported $label"
+            else "Unsupported $label")
         }
 
         private fun addError(message: String) {
@@ -112,6 +195,12 @@ object ImportEngine {
                 c.reject("Invalid JSON")
                 return "JSON"
             }
+        }
+
+        // 1b. Clash YAML (proxies: list).
+        if (isClashYaml(text)) {
+            processClashYaml(text, c)
+            return "Clash YAML"
         }
 
         // 2. WireGuard .conf file.
@@ -141,8 +230,8 @@ object ImportEngine {
         // 5. Unknown.
         c.invalid += maxOf(lines.size, 1)
         c.errors += "Unrecognized input: expected share links (vless/vmess/trojan/ss/" +
-            "wireguard/http/https/socks), a JSON Xray config or outbound, a WireGuard " +
-            ".conf file, or a Base64 subscription"
+            "wireguard/http/https/socks), a JSON Xray config or outbound, a Clash " +
+            "YAML proxies list, a WireGuard .conf file, or a Base64 subscription"
         return "unknown"
     }
 
@@ -211,6 +300,14 @@ object ImportEngine {
                 c.add("vmess://" + ConfigParser.b64Encode(obj.toString()),
                     nameHint = remarks, context = context)
                 "JSON config"
+            }
+            // sing-box style typed outbound: named, not silently dropped.
+            obj.optString("type").isNotBlank() -> {
+                c.rejectUnsupported(
+                    "sing-box outbound type '${obj.optString("type")}'",
+                    remarks, context,
+                )
+                "JSON"
             }
             // Wrapper object holding a list of configs.
             else -> {
@@ -338,5 +435,456 @@ object ImportEngine {
             trimmed.contains("[Interface]", ignoreCase = true) ||
             trimmed.lines().any { ConfigParser.isSupportedLink(it.trim()) }
         return if (looksKnown) decoded else null
+    }
+
+    // ------------------------------------------------------------ Clash YAML
+
+    private fun isClashYaml(text: String): Boolean =
+        text.lines().any { it.trim() == "proxies:" || it.trim().startsWith("proxies: [") }
+
+    /**
+     * Clash/Mihomo YAML: only the `proxies:` list is imported (proxy-groups
+     * and rules are client policy, not servers). Supported types convert to
+     * Xray outbounds; anything the core cannot run (hysteria2, tuic, snell,
+     * ss plugins, ...) is rejected by name in the report.
+     */
+    private fun processClashYaml(text: String, c: Collector) {
+        val proxies = runCatching { parseClashProxies(text) }.getOrNull()
+        if (proxies.isNullOrEmpty()) {
+            c.reject("Clash YAML has no readable proxies list")
+            return
+        }
+        proxies.forEachIndexed { index, proxy ->
+            val context = "Proxy ${index + 1}"
+            val name = clashStr(proxy, "name")
+            val type = clashStr(proxy, "type").lowercase()
+            when {
+                type.isBlank() -> c.reject("Clash proxy has no type", context)
+                type in CLASH_UNSUPPORTED ->
+                    c.rejectUnsupported("protocol '$type'", name, context)
+                type == "ss" && clashStr(proxy, "plugin").isNotBlank() ->
+                    c.rejectUnsupported(
+                        "Shadowsocks plugin '${clashStr(proxy, "plugin")}'", name, context)
+                else -> {
+                    val link = clashToLink(proxy)
+                    if (link == null) {
+                        c.reject("Clash proxy '$type' is missing server/port or credentials",
+                            context)
+                    } else {
+                        c.add(link, nameHint = name.ifBlank { null }, context = context)
+                    }
+                }
+            }
+        }
+    }
+
+    private val CLASH_UNSUPPORTED = setOf(
+        "hysteria", "hysteria2", "tuic", "snell", "ssr", "anytls", "mieru",
+        "direct", "reject", "pass", "dns", "selector", "url-test", "fallback",
+        "load-balance", "relay", "ssh",
+    )
+
+    private fun clashStr(map: Map<String, Any?>, key: String): String =
+        (map[key] as? String)?.trim() ?: map[key]?.toString()?.trim() ?: ""
+
+    private fun clashInt(map: Map<String, Any?>, key: String): Int? =
+        (map[key] as? Number)?.toInt() ?: clashStr(map, key).toIntOrNull()
+
+    private fun clashBool(map: Map<String, Any?>, key: String): Boolean =
+        map[key] == true || clashStr(map, key).equals("true", ignoreCase = true)
+
+    @Suppress("UNCHECKED_CAST")
+    private fun clashMap(map: Map<String, Any?>, key: String): Map<String, Any?> =
+        (map[key] as? Map<String, Any?>) ?: emptyMap()
+
+    private fun clashList(map: Map<String, Any?>, key: String): List<String> =
+        when (val value = map[key]) {
+            is List<*> -> value.map { it.toString().trim() }.filter { it.isNotEmpty() }
+            is String -> value.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+            else -> emptyList()
+        }
+
+    /** Converts one Clash proxy map to a stored link, or null if incomplete. */
+    private fun clashToLink(proxy: Map<String, Any?>): String? {
+        val type = clashStr(proxy, "type").lowercase()
+        val server = clashStr(proxy, "server")
+        val port = clashInt(proxy, "port")
+        if (server.isBlank() || port == null || port !in 1..65535) return null
+
+        if (type == "wireguard") {
+            val privateKey = clashStr(proxy, "private-key")
+            val publicKey = clashStr(proxy, "public-key")
+            if (privateKey.isBlank() || publicKey.isBlank()) return null
+            val hostPart = if (server.contains(':')) "[$server]:$port" else "$server:$port"
+            val params = mutableListOf("publickey=" + ConfigParser.urlEncode(publicKey))
+            clashStr(proxy, "pre-shared-key").takeIf { it.isNotBlank() }?.let {
+                params += "presharedkey=" + ConfigParser.urlEncode(it)
+            }
+            val addresses = listOf(clashStr(proxy, "ip"), clashStr(proxy, "ipv6"))
+                .filter { it.isNotBlank() }
+            if (addresses.isNotEmpty()) {
+                params += "address=" + ConfigParser.urlEncode(addresses.joinToString(","))
+            }
+            val dns = clashList(proxy, "dns")
+            if (dns.isNotEmpty()) {
+                params += "dns=" + ConfigParser.urlEncode(dns.joinToString(","))
+            }
+            clashInt(proxy, "mtu")?.let { params += "mtu=$it" }
+            val allowed = clashList(proxy, "allowed-ips")
+            if (allowed.isNotEmpty()) {
+                params += "allowedips=" + ConfigParser.urlEncode(allowed.joinToString(","))
+            }
+            clashInt(proxy, "persistent-keepalive")?.let { params += "keepalive=$it" }
+            return "wireguard://" + ConfigParser.urlEncode(privateKey) +
+                "@" + hostPart + "?" + params.joinToString("&")
+        }
+
+        val settings = JSONObject()
+        when (type) {
+            "ss" -> {
+                val cipher = clashStr(proxy, "cipher")
+                val password = clashStr(proxy, "password")
+                if (cipher.isBlank() || password.isBlank()) return null
+                settings.put("servers", JSONArray().put(JSONObject().apply {
+                    put("address", server); put("port", port)
+                    put("method", cipher); put("password", password)
+                }))
+            }
+            "vmess", "vless" -> {
+                val uuid = clashStr(proxy, "uuid")
+                if (uuid.isBlank()) return null
+                val user = JSONObject().put("id", uuid)
+                if (type == "vless") {
+                    user.put("encryption", "none")
+                    clashStr(proxy, "flow").takeIf { it.isNotBlank() }
+                        ?.let { user.put("flow", it) }
+                } else {
+                    user.put("alterId", clashInt(proxy, "alterId") ?: 0)
+                    user.put("security",
+                        clashStr(proxy, "cipher").ifBlank { "auto" })
+                }
+                settings.put("vnext", JSONArray().put(JSONObject().apply {
+                    put("address", server); put("port", port)
+                    put("users", JSONArray().put(user))
+                }))
+            }
+            "trojan" -> {
+                val password = clashStr(proxy, "password")
+                if (password.isBlank()) return null
+                settings.put("servers", JSONArray().put(JSONObject().apply {
+                    put("address", server); put("port", port); put("password", password)
+                }))
+            }
+            "http", "https", "socks5", "socks" -> {
+                val serverObj = JSONObject().apply {
+                    put("address", server); put("port", port)
+                }
+                val username = clashStr(proxy, "username")
+                if (username.isNotBlank()) {
+                    serverObj.put("users", JSONArray().put(JSONObject().apply {
+                        put("user", username)
+                        put("pass", clashStr(proxy, "password"))
+                    }))
+                }
+                settings.put("servers", JSONArray().put(serverObj))
+            }
+            else -> return null
+        }
+
+        val protocol = when (type) {
+            "ss" -> "shadowsocks"
+            "https" -> "http"
+            "socks5" -> "socks"
+            else -> type
+        }
+        val outbound = JSONObject().apply {
+            put("tag", "proxy")
+            put("protocol", protocol)
+            put("settings", settings)
+            clashStreamSettings(proxy, server, type)?.let { put("streamSettings", it) }
+            if (clashBool(clashMap(proxy, "smux"), "enabled")) {
+                put("mux", JSONObject().put("enabled", true).put("concurrency", 8))
+            }
+        }
+        return ConfigParser.RAW_PREFIX + outbound.toString()
+    }
+
+    private fun clashStreamSettings(
+        proxy: Map<String, Any?>,
+        server: String,
+        type: String,
+    ): JSONObject? {
+        val network = clashStr(proxy, "network").ifBlank { "tcp" }.lowercase()
+        val reality = clashMap(proxy, "reality-opts")
+        val security = when {
+            reality.isNotEmpty() -> "reality"
+            type == "trojan" || type == "https" || clashBool(proxy, "tls") -> "tls"
+            else -> "none"
+        }
+        if (network == "tcp" && security == "none") return null
+        val sni = clashStr(proxy, "sni")
+            .ifBlank { clashStr(proxy, "servername") }
+            .ifBlank { server }
+        return JSONObject().apply {
+            put("network", network)
+            put("security", security)
+            when (security) {
+                "tls" -> put("tlsSettings", JSONObject().apply {
+                    put("serverName", sni)
+                    if (clashBool(proxy, "skip-cert-verify")) put("allowInsecure", true)
+                    val alpn = clashList(proxy, "alpn")
+                    if (alpn.isNotEmpty()) put("alpn", JSONArray(alpn))
+                    clashStr(proxy, "client-fingerprint")
+                        .ifBlank { clashStr(proxy, "fingerprint") }
+                        .takeIf { it.isNotBlank() }?.let { put("fingerprint", it) }
+                })
+                "reality" -> put("realitySettings", JSONObject().apply {
+                    put("serverName", sni)
+                    put("publicKey", clashStr(reality, "public-key"))
+                    put("shortId", clashStr(reality, "short-id"))
+                    put("fingerprint", clashStr(proxy, "client-fingerprint")
+                        .ifBlank { "chrome" })
+                })
+            }
+            when (network) {
+                "ws" -> {
+                    val ws = clashMap(proxy, "ws-opts")
+                    put("wsSettings", JSONObject().apply {
+                        put("path", clashStr(ws, "path").ifBlank { "/" })
+                        val host = clashStr(clashMap(ws, "headers"), "Host")
+                            .ifBlank { clashStr(clashMap(ws, "headers"), "host") }
+                        if (host.isNotBlank()) {
+                            put("headers", JSONObject().put("Host", host))
+                        }
+                    })
+                }
+                "grpc" -> put("grpcSettings", JSONObject().apply {
+                    put("serviceName",
+                        clashStr(clashMap(proxy, "grpc-opts"), "grpc-service-name"))
+                })
+                "h2" -> {
+                    val h2 = clashMap(proxy, "h2-opts")
+                    put("httpSettings", JSONObject().apply {
+                        put("path", clashStr(h2, "path").ifBlank { "/" })
+                        val hosts = clashList(h2, "host")
+                        if (hosts.isNotEmpty()) put("host", JSONArray(hosts))
+                    })
+                }
+                "http" -> {
+                    val http = clashMap(proxy, "http-opts")
+                    put("tcpSettings", JSONObject().apply {
+                        put("header", JSONObject().apply {
+                            put("type", "http")
+                            put("request", JSONObject().apply {
+                                put("path", JSONArray().put(
+                                    clashStr(http, "path").ifBlank { "/" }))
+                                val hosts = clashList(http, "host")
+                                if (hosts.isNotEmpty()) {
+                                    put("headers", JSONObject().put(
+                                        "Host", JSONArray(hosts)))
+                                }
+                            })
+                        })
+                    })
+                }
+            }
+        }
+    }
+
+    // Minimal YAML subset: block maps/lists, inline [..]/{..}, quoted and
+    // plain scalars. Enough for Clash proxy entries; not a general parser.
+    private data class YamlLine(val indent: Int, val content: String)
+
+    private fun parseClashProxies(text: String): List<Map<String, Any?>> {
+        val all = text.lines().mapNotNull { raw ->
+            val noComment = stripYamlComment(raw)
+            if (noComment.isBlank()) return@mapNotNull null
+            YamlLine(noComment.length - noComment.trimStart().length, noComment.trim())
+        }
+        val start = all.indexOfFirst { it.content == "proxies:" }
+        if (start < 0) return emptyList()
+        val section = mutableListOf<YamlLine>()
+        for (i in start + 1 until all.size) {
+            val line = all[i]
+            // A new top-level key ends the proxies section.
+            if (line.indent == 0 && !line.content.startsWith("-")) break
+            section += line
+        }
+        if (section.isEmpty()) return emptyList()
+        val parser = YamlParser(section)
+        val parsed = parser.parseNode(section.first().indent)
+        @Suppress("UNCHECKED_CAST")
+        return (parsed as? List<*>)?.mapNotNull { it as? Map<String, Any?> }
+            ?: emptyList()
+    }
+
+    private fun stripYamlComment(raw: String): String {
+        var inSingle = false
+        var inDouble = false
+        for (i in raw.indices) {
+            when (raw[i]) {
+                '\'' -> if (!inDouble) inSingle = !inSingle
+                '"' -> if (!inSingle) inDouble = !inDouble
+                '#' -> if (!inSingle && !inDouble &&
+                    (i == 0 || raw[i - 1] == ' ' || raw[i - 1] == '\t')
+                ) {
+                    return raw.substring(0, i).trimEnd()
+                }
+            }
+        }
+        return raw.trimEnd()
+    }
+
+    private class YamlParser(private val lines: MutableList<YamlLine>) {
+        private var pos = 0
+
+        fun parseNode(indent: Int): Any? {
+            if (pos >= lines.size) return null
+            val line = lines[pos]
+            return if (line.content.startsWith("- ") || line.content == "-") {
+                parseList(indent)
+            } else {
+                parseMap(indent)
+            }
+        }
+
+        private fun parseList(indent: Int): List<Any?> {
+            val out = mutableListOf<Any?>()
+            while (pos < lines.size) {
+                val line = lines[pos]
+                if (line.indent != indent ||
+                    !(line.content.startsWith("- ") || line.content == "-")
+                ) {
+                    break
+                }
+                val rest = line.content.removePrefix("-").trim()
+                if (rest.isEmpty()) {
+                    pos++
+                    out += if (pos < lines.size && lines[pos].indent > indent) {
+                        parseNode(lines[pos].indent)
+                    } else {
+                        null
+                    }
+                } else if (isKeyLine(rest)) {
+                    // "- name: x" starts a map whose keys align after "- ".
+                    lines[pos] = YamlLine(indent + 2, rest)
+                    out += parseMap(indent + 2)
+                } else {
+                    pos++
+                    out += parseScalar(rest)
+                }
+            }
+            return out
+        }
+
+        private fun parseMap(indent: Int): Map<String, Any?> {
+            val out = LinkedHashMap<String, Any?>()
+            while (pos < lines.size) {
+                val line = lines[pos]
+                if (line.indent != indent || !isKeyLine(line.content)) break
+                val (key, rawValue) = splitKey(line.content)
+                pos++
+                out[key] = when {
+                    rawValue.isNotEmpty() -> parseScalar(rawValue)
+                    pos < lines.size && lines[pos].indent > indent ->
+                        parseNode(lines[pos].indent)
+                    // Block list at the same indent as its key (YAML allows).
+                    pos < lines.size && lines[pos].indent == indent &&
+                        (lines[pos].content.startsWith("- ") || lines[pos].content == "-") ->
+                        parseList(indent)
+                    else -> null
+                }
+            }
+            return out
+        }
+
+        private fun isKeyLine(content: String): Boolean {
+            val colon = keyColon(content)
+            return colon > 0
+        }
+
+        private fun keyColon(content: String): Int {
+            var inSingle = false
+            var inDouble = false
+            for (i in content.indices) {
+                when (content[i]) {
+                    '\'' -> if (!inDouble) inSingle = !inSingle
+                    '"' -> if (!inSingle) inDouble = !inDouble
+                    ':' -> if (!inSingle && !inDouble &&
+                        (i == content.lastIndex || content[i + 1] == ' ')
+                    ) {
+                        return i
+                    }
+                }
+            }
+            return -1
+        }
+
+        private fun splitKey(content: String): Pair<String, String> {
+            val colon = keyColon(content)
+            val key = unquote(content.substring(0, colon).trim())
+            val value = content.substring(colon + 1).trim()
+            return key to value
+        }
+
+        private fun parseScalar(raw: String): Any? {
+            val value = raw.trim()
+            return when {
+                value.startsWith("[") && value.endsWith("]") ->
+                    splitInline(value.substring(1, value.length - 1))
+                        .map { parseScalar(it) }
+                value.startsWith("{") && value.endsWith("}") -> {
+                    val map = LinkedHashMap<String, Any?>()
+                    splitInline(value.substring(1, value.length - 1)).forEach { part ->
+                        if (isKeyLine(part)) {
+                            val (k, v) = splitKey(part)
+                            map[k] = parseScalar(v)
+                        }
+                    }
+                    map
+                }
+                value == "true" || value == "True" -> true
+                value == "false" || value == "False" -> false
+                value == "null" || value == "~" -> null
+                else -> value.toIntOrNull() ?: unquote(value)
+            }
+        }
+
+        private fun splitInline(inner: String): List<String> {
+            if (inner.isBlank()) return emptyList()
+            val parts = mutableListOf<String>()
+            var depth = 0
+            var inSingle = false
+            var inDouble = false
+            var current = StringBuilder()
+            for (ch in inner) {
+                when {
+                    ch == '\'' && !inDouble -> { inSingle = !inSingle; current.append(ch) }
+                    ch == '"' && !inSingle -> { inDouble = !inDouble; current.append(ch) }
+                    !inSingle && !inDouble && (ch == '[' || ch == '{') -> {
+                        depth++; current.append(ch)
+                    }
+                    !inSingle && !inDouble && (ch == ']' || ch == '}') -> {
+                        depth--; current.append(ch)
+                    }
+                    ch == ',' && !inSingle && !inDouble && depth == 0 -> {
+                        parts += current.toString().trim()
+                        current = StringBuilder()
+                    }
+                    else -> current.append(ch)
+                }
+            }
+            if (current.isNotBlank()) parts += current.toString().trim()
+            return parts
+        }
+
+        private fun unquote(value: String): String = when {
+            value.length >= 2 && value.first() == '"' && value.last() == '"' ->
+                value.substring(1, value.length - 1)
+                    .replace("\\\"", "\"").replace("\\\\", "\\")
+            value.length >= 2 && value.first() == '\'' && value.last() == '\'' ->
+                value.substring(1, value.length - 1).replace("''", "'")
+            else -> value
+        }
     }
 }

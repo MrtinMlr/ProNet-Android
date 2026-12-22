@@ -2,6 +2,8 @@ package com.pronet.android
 
 import android.Manifest
 import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ContextWrapper
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -10,9 +12,12 @@ import android.net.Uri
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
+import android.os.PersistableBundle
+import android.view.WindowManager
 import android.provider.Settings as AndroidSettings
 import android.view.HapticFeedbackConstants
 import androidx.activity.ComponentActivity
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -29,7 +34,11 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.indication
+import androidx.compose.material3.ripple
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -41,7 +50,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -50,6 +62,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
@@ -62,6 +75,10 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -71,6 +88,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -86,7 +105,17 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -96,6 +125,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -103,17 +135,33 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import libv2ray.Libv2ray
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.File
+import java.io.InputStreamReader
+import java.net.Authenticator
+import java.net.ConnectException
 import java.net.HttpURLConnection
+import java.net.InetAddress
+import java.net.PasswordAuthentication
+import java.net.Proxy
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
+import javax.net.ssl.SSLHandshakeException
+import javax.net.ssl.SSLSocketFactory
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.io.ByteArrayOutputStream
@@ -132,20 +180,65 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
+    private val incomingText = mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (Build.VERSION.SDK_INT >= 33 &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
-            != PackageManager.PERMISSION_GRANTED
-        ) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
-        setContent { ProNetApp() }
+        enableEdgeToEdge()
+        // Notification permission is requested when the user connects,
+        // not at startup (see toggleConnection).
+        incomingText.value = extractIncomingText(intent)
+        setContent {
+            ProNetApp(incomingText.value) { incomingText.value = null }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        incomingText.value = extractIncomingText(intent)
+    }
+
+    /** Share/deep-link payload. Only ever opens the import preview. */
+    private fun extractIncomingText(intent: Intent?): String? {
+        if (intent == null) return null
+        return when (intent.action) {
+            Intent.ACTION_SEND ->
+                intent.getStringExtra(Intent.EXTRA_TEXT)?.takeIf { it.isNotBlank() }
+            Intent.ACTION_VIEW -> {
+                val uri = intent.data ?: return null
+                if (uri.scheme == "pronet") {
+                    uri.getQueryParameter("data")
+                        ?: uri.getQueryParameter("text")
+                        ?: uri.getQueryParameter("link")
+                } else uri.toString()
+            }
+            else -> null
+        }
     }
 }
 
+internal fun Context.findActivity(): ComponentActivity? {
+    var ctx: Context? = this
+    while (ctx is ContextWrapper) {
+        if (ctx is ComponentActivity) return ctx
+        ctx = ctx.baseContext
+    }
+    return ctx as? ComponentActivity
+}
+
 @Composable
-fun ProNetApp() {
+fun ProNetApp(incomingText: String? = null, onIncomingConsumed: () -> Unit = {}) {
     val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
     var settings by remember { mutableStateOf(Store.loadSettings(ctx)) }
+    var performanceMode by remember {
+        mutableStateOf(Store.prefs(ctx).getBoolean("performanceMode", false))
+    }
+    var secureScreen by remember {
+        mutableStateOf(Store.prefs(ctx).getBoolean("secureScreen", false))
+    }
+    val settingsSeq = remember { AtomicLong(0) }
     val dark = when (settings.theme) {
         "dark" -> true
         "light" -> false
@@ -158,14 +251,46 @@ fun ProNetApp() {
             if (sys == "fa" || sys == "en") sys else "fa"
         }
     }
+    SideEffect {
+        val window = ctx.findActivity()?.window ?: return@SideEffect
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        val controller = WindowInsetsControllerCompat(window, window.decorView)
+        controller.isAppearanceLightStatusBars = !dark
+        controller.isAppearanceLightNavigationBars = !dark
+    }
     CompositionLocalProvider(
         LocalTokens provides tokens(dark),
+        LocalPerformanceMode provides performanceMode,
+        LocalIndication provides ripple(),
         LocalLayoutDirection provides if (lang == "fa") LayoutDirection.Rtl else LayoutDirection.Ltr,
     ) {
         ProNetBackground {
-            MainScreen(settings, lang) { s ->
+            MainScreen(
+                settings, lang,
+                performanceMode = performanceMode,
+                onPerformanceMode = { v ->
+                    performanceMode = v
+                    Store.prefs(ctx).edit().putBoolean("performanceMode", v).apply()
+                },
+                secureScreen = secureScreen,
+                onSecureScreen = { v ->
+                    secureScreen = v
+                    Store.prefs(ctx).edit().putBoolean("secureScreen", v).apply()
+                },
+                incomingText = incomingText,
+                onIncomingConsumed = onIncomingConsumed,
+                onSettingsCleared = {
+                    settingsSeq.incrementAndGet()
+                    settings = Settings()
+                    performanceMode = false
+                    secureScreen = false
+                },
+            ) { s ->
                 settings = s
-                Store.saveSettings(ctx, s)
+                val seq = settingsSeq.incrementAndGet()
+                scope.launch(Dispatchers.IO) {
+                    if (settingsSeq.get() == seq) Store.saveSettings(ctx, s)
+                }
             }
         }
     }
@@ -192,6 +317,15 @@ internal class Actions(
     val onFileImport: () -> Unit,
     val onFileExport: (String) -> Unit,
     val onGoServers: () -> Unit,
+    val onToastUndo: (String, () -> Unit) -> Unit = { _, _ -> },
+    val onClearAll: () -> Unit = {},
+    val onResetSettings: () -> Unit = {},
+    val onServerTap: (ServerConfig) -> Unit = {},
+    val onFetchAllSubs: () -> Unit = {},
+    val onShareBackup: (String?) -> Unit = {},
+    val onPerformanceMode: (Boolean) -> Unit = {},
+    val onSecureScreen: (Boolean) -> Unit = {},
+    val onApplySubDiff: (SubscriptionGroup, ImportReport, String?) -> Unit = { _, _, _ -> },
 )
 
 internal sealed class Sheet {
@@ -204,7 +338,8 @@ internal sealed class Sheet {
         val current: String,
         val onPick: (String) -> Unit,
     ) : Sheet()
-    data class Info(val title: String, val body: String) : Sheet()
+    data class Info(val title: String, val body: String, val copyable: Boolean = true) : Sheet()
+    data class ConfigDetails(val cfg: ServerConfig) : Sheet()
     data object QrScan : Sheet()
     data class QrShow(val cfg: ServerConfig) : Sheet()
     data object SplitApps : Sheet()
@@ -228,11 +363,30 @@ internal sealed class Dlg {
     data class RestoreChoice(val text: String, val summary: String) : Dlg()
     data class RestorePassword(val text: String) : Dlg()
     data object BackupExport : Dlg()
+    data class SubscriptionDiff(
+        val sub: SubscriptionGroup,
+        val report: ImportReport,
+        val addedNames: List<String>,
+        val removedNames: List<String>,
+        val keptCount: Int,
+        val userInfo: String?,
+    ) : Dlg()
 }
 
 @OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun MainScreen(settings: Settings, lang: String, onSettings: (Settings) -> Unit) {
+private fun MainScreen(
+    settings: Settings,
+    lang: String,
+    performanceMode: Boolean = false,
+    onPerformanceMode: (Boolean) -> Unit = {},
+    secureScreen: Boolean = false,
+    onSecureScreen: (Boolean) -> Unit = {},
+    incomingText: String? = null,
+    onIncomingConsumed: () -> Unit = {},
+    onSettingsCleared: () -> Unit = {},
+    onSettings: (Settings) -> Unit,
+) {
     val ctx = LocalContext.current
     val view = LocalView.current
     val scope = rememberCoroutineScope()
@@ -245,7 +399,7 @@ private fun MainScreen(settings: Settings, lang: String, onSettings: (Settings) 
     }
     var selectedId by remember { mutableStateOf(Store.getSelectedId(ctx)) }
     var usage by remember { mutableStateOf(Store.todayUsageBytes(ctx)) }
-    var chip by remember { mutableStateOf("all") }
+    var chip by rememberSaveable { mutableStateOf("all") }
     var toast by remember { mutableStateOf<Pair<String, (() -> Unit)?>?>(null) }
     var sheet by remember { mutableStateOf<Sheet?>(null) }
     var dialog by remember { mutableStateOf<Dlg?>(null) }
@@ -256,6 +410,14 @@ private fun MainScreen(settings: Settings, lang: String, onSettings: (Settings) 
     var updateRelease by remember { mutableStateOf<Updater.Release?>(null) }
     var updateProgress by remember { mutableStateOf<Float?>(null) }
     var updateBusy by remember { mutableStateOf(false) }
+    var updateJob by remember { mutableStateOf<Job?>(null) }
+    var switchJob by remember { mutableStateOf<Job?>(null) }
+    var lastProbe by remember { mutableStateOf<String?>(null) }
+    var settingsResetTick by remember { mutableStateOf(0) }
+    val attemptGeneration = remember { AtomicLong(0) }
+    val persistSeq = remember { AtomicLong(0) }
+    val persistMutex = remember { Mutex() }
+    var persistJob by remember { mutableStateOf<Job?>(null) }
 
     val connState by VpnState.state.collectAsState()
     val activeId by VpnState.activeConfigId.collectAsState()
@@ -272,7 +434,21 @@ private fun MainScreen(settings: Settings, lang: String, onSettings: (Settings) 
     fun haptic() {
         if (settings.haptic) view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
     }
-    fun persist() { Store.saveConfigs(ctx, configs); Store.saveSubscriptions(ctx, subscriptions) }
+    fun persist() {
+        val seq = persistSeq.incrementAndGet()
+        val cfgSnapshot = configs.map { it.copy() }
+        val subSnapshot = subscriptions.map { it.copy() }
+        persistJob = scope.launch {
+            persistMutex.withLock {
+                withContext(Dispatchers.IO) {
+                    if (persistSeq.get() == seq) {
+                        Store.saveConfigs(ctx, cfgSnapshot)
+                        Store.saveSubscriptions(ctx, subSnapshot)
+                    }
+                }
+            }
+        }
+    }
     fun updateSettings(block: Settings.() -> Unit) {
         val copy = settings.copy(splitApps = settings.splitApps.toMutableSet())
         copy.block(); onSettings(copy)
@@ -281,51 +457,99 @@ private fun MainScreen(settings: Settings, lang: String, onSettings: (Settings) 
         it.groupId == sub.id || (it.groupId.isEmpty() && sub.id.isNotEmpty() && it.group == sub.name)
     }
 
+    val sensitiveScreen = secureScreen || sheet is Sheet.QrShow ||
+        sheet is Sheet.ConfigDetails || dialog is Dlg.BackupExport ||
+        dialog is Dlg.RestorePassword
+    DisposableEffect(sensitiveScreen) {
+        val window = ctx.findActivity()?.window
+        if (sensitiveScreen) {
+            window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+        onDispose {
+            if (!secureScreen) {
+                window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
+        }
+    }
+
     /* ----- subscription fetch ----- */
     class SubFetch(
         val body: String?, val userInfo: String?, val error: String?,
     )
 
     suspend fun fetchSubBody(sub: SubscriptionGroup): SubFetch = withContext(Dispatchers.IO) {
-        var conn: HttpURLConnection? = null
-        try {
-            conn = (URL(sub.url).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 15_000; readTimeout = 20_000
-                instanceFollowRedirects = true
-                setRequestProperty(
-                    "User-Agent",
-                    sub.userAgent.ifBlank { "ProNet/${Updater.currentVersionName(ctx)}" },
-                )
-                if (sub.headersJson.isNotBlank()) {
-                    runCatching {
-                        val h = JSONObject(sub.headersJson)
-                        h.keys().forEach { k -> setRequestProperty(k, h.optString(k)) }
-                    }
-                }
-            }
-            val code = conn.responseCode
-            if (code !in 200..299) {
-                return@withContext SubFetch(null, null, "${t(lang, "subHttpError")} (HTTP $code)")
-            }
-            val userInfo = conn.getHeaderField("subscription-userinfo")
-            val out = ByteArrayOutputStream()
-            conn.inputStream.use { input ->
-                val buf = ByteArray(32 * 1024)
-                while (true) {
-                    val n = input.read(buf)
-                    if (n < 0) break
-                    out.write(buf, 0, n)
-                    if (out.size() > 5_000_000) {
-                        return@withContext SubFetch(null, null, t(lang, "subTooLarge"))
-                    }
-                }
-            }
-            SubFetch(out.toString("UTF-8"), userInfo, null)
-        } catch (e: Exception) {
-            SubFetch(null, null, e.message ?: t(lang, "subFailed"))
-        } finally {
-            conn?.disconnect()
+        val rawUrl = sub.url.trim()
+        if (rawUrl.startsWith("http://", ignoreCase = true)) {
+            return@withContext SubFetch(null, null, t(lang, "httpSubRejected"))
         }
+        if (!rawUrl.startsWith("https://", ignoreCase = true)) {
+            return@withContext SubFetch(null, null, t(lang, "invalidUrl"))
+        }
+        var current = rawUrl
+        var redirects = 0
+        while (true) {
+            var conn: HttpURLConnection? = null
+            try {
+                conn = (URL(current).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 15_000; readTimeout = 20_000
+                    // Manual redirects: never follow an https -> http downgrade.
+                    instanceFollowRedirects = false
+                    setRequestProperty(
+                        "User-Agent",
+                        sub.userAgent.ifBlank { "ProNet/${Updater.currentVersionName(ctx)}" },
+                    )
+                    if (sub.headersJson.isNotBlank()) {
+                        runCatching {
+                            val h = JSONObject(sub.headersJson)
+                            h.keys().forEach { k -> setRequestProperty(k, h.optString(k)) }
+                        }
+                    }
+                }
+                val code = conn.responseCode
+                if (code in 300..399) {
+                    val location = conn.getHeaderField("Location")
+                    if (location.isNullOrBlank() || redirects >= 5) {
+                        return@withContext SubFetch(
+                            null, null, "${t(lang, "subHttpError")} (HTTP $code)",
+                        )
+                    }
+                    val next = URL(URL(current), location)
+                    if (next.protocol != "https") {
+                        return@withContext SubFetch(null, null, t(lang, "httpSubRejected"))
+                    }
+                    current = next.toString()
+                    redirects++
+                    continue
+                }
+                if (code !in 200..299) {
+                    return@withContext SubFetch(
+                        null, null, "${t(lang, "subHttpError")} (HTTP $code)",
+                    )
+                }
+                val userInfo = conn.getHeaderField("subscription-userinfo")
+                val out = ByteArrayOutputStream()
+                conn.inputStream.use { input ->
+                    val buf = ByteArray(32 * 1024)
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        out.write(buf, 0, n)
+                        if (out.size() > 5_000_000) {
+                            return@withContext SubFetch(null, null, t(lang, "subTooLarge"))
+                        }
+                    }
+                }
+                return@withContext SubFetch(out.toString("UTF-8"), userInfo, null)
+            } catch (e: Exception) {
+                return@withContext SubFetch(null, null, e.message ?: t(lang, "subFailed"))
+            } finally {
+                conn?.disconnect()
+            }
+        }
+        @Suppress("UNREACHABLE_CODE")
+        SubFetch(null, null, t(lang, "subFailed"))
     }
 
     fun applyUserInfo(sub: SubscriptionGroup, userInfo: String?) {
@@ -352,7 +576,10 @@ private fun MainScreen(settings: Settings, lang: String, onSettings: (Settings) 
             showToast(fetched.error ?: t(lang, "subFailed")); return
         }
         applyUserInfo(sub, fetched.userInfo)
-        val report = ImportEngine.parse(fetched.body, configs.map { it.link }.toSet())
+        val existingLinks = configs.map { it.link }.toSet()
+        val report = withContext(Dispatchers.IO) {
+            ImportEngine.parse(fetched.body, existingLinks)
+        }
         dialog = Dlg.ImportPreview(report, sub.id, sub.name, pendingSub = sub)
     }
 
@@ -366,13 +593,22 @@ private fun MainScreen(settings: Settings, lang: String, onSettings: (Settings) 
             !trimmed.contains('\n') &&
             ((asUrl.path.isNotBlank() && asUrl.path != "/") || asUrl.query != null)
         if (groupId.isEmpty() && looksLikeSubscription) {
+            if (asUrl.protocol == "http") {
+                showToast(t(lang, "httpSubRejected"))
+                return
+            }
             showToast(t(lang, "subDetected"))
             val sub = SubscriptionGroup(name = hostLabel(trimmed), url = trimmed)
             scope.launch { fetchForPreview(sub) }
             return
         }
-        val report = ImportEngine.parse(input, configs.map { it.link }.toSet())
-        dialog = Dlg.ImportPreview(report, groupId, groupName)
+        val existingLinks = configs.map { it.link }.toSet()
+        scope.launch {
+            val report = withContext(Dispatchers.IO) {
+                ImportEngine.parse(input, existingLinks)
+            }
+            dialog = Dlg.ImportPreview(report, groupId, groupName)
+        }
     }
 
     fun confirmImport(
@@ -398,56 +634,116 @@ private fun MainScreen(settings: Settings, lang: String, onSettings: (Settings) 
         showToast(importResultToast(lang, added, report.invalid, report.duplicates))
     }
 
-    /** Refresh an existing group in place, matched by groupId (not name). */
-    suspend fun fetchSubscription(sub: SubscriptionGroup): String {
+    /**
+     * Applies a fetched subscription list as a diff: kept servers keep
+     * their id, user-chosen name, favorite, ping and usage history; only
+     * genuinely new links are added and vanished links removed.
+     */
+    fun applySubscriptionDiff(
+        sub: SubscriptionGroup, report: ImportReport, userInfo: String?,
+    ): String {
+        applyUserInfo(sub, userInfo)
+        val existing = groupConfigs(sub)
+        val existingByLink = existing.associateBy { it.link }
+        val candidateLinks = report.candidates.map { it.link }.toSet()
+        val removed = existing.filter { it.link !in candidateLinks }
+        val kept = existing.filter { it.link in candidateLinks }
+        configs.removeAll { cfg -> removed.any { it.id == cfg.id } }
+        var added = 0
+        report.candidates.forEach { c ->
+            val old = existingByLink[c.link]
+            if (old != null) {
+                val idx = configs.indexOfFirst { it.id == old.id }
+                if (idx >= 0) {
+                    // Preserve name/favorite/ping/lastUsed; refresh grouping.
+                    configs[idx] = configs[idx].copy(
+                        protocol = c.protocol, group = sub.name, groupId = sub.id,
+                    )
+                }
+            } else if (configs.none { it.link == c.link }) {
+                configs.add(
+                    ServerConfig(
+                        name = c.name.ifBlank { sub.name },
+                        link = c.link, protocol = c.protocol,
+                        group = sub.name, groupId = sub.id,
+                    )
+                )
+                added++
+            }
+        }
+        sub.lastUpdateAt = System.currentTimeMillis()
+        persist()
+        return "${t(lang, "subUpdated")} · " +
+            "${Strings.num(lang, added)} ${t(lang, "subAdded")} · " +
+            "${Strings.num(lang, removed.size)} ${t(lang, "subRemoved")} · " +
+            "${Strings.num(lang, kept.size)} ${t(lang, "subKept")}" +
+            if (report.invalid > 0) {
+                " · ${Strings.num(lang, report.invalid)} ${t(lang, "invalidCount")}"
+            } else ""
+    }
+
+    /**
+     * Refresh an existing group, matched by groupId (not name).
+     * Manual refreshes show a diff preview first; automatic ones apply
+     * directly. Returns a toast message, or "" when a dialog was shown.
+     */
+    suspend fun fetchSubscription(
+        sub: SubscriptionGroup, preview: Boolean = false,
+    ): String {
         val fetched = fetchSubBody(sub)
         val body = fetched.body ?: return fetched.error ?: t(lang, "subFailed")
-        applyUserInfo(sub, fetched.userInfo)
         val existing = groupConfigs(sub)
-        val report = ImportEngine.parse(body, emptySet())
+        val report = withContext(Dispatchers.IO) { ImportEngine.parse(body, emptySet()) }
         if (report.candidates.isEmpty()) {
+            applyUserInfo(sub, fetched.userInfo)
             persist()
             return if (report.invalid > 0) t(lang, "subKeptOld") else t(lang, "subFailed")
         }
         // Partial safety: a shorter, partly-invalid list never silently
         // replaces the servers the user already has.
         if (report.candidates.size < existing.size && report.invalid > 0) {
+            applyUserInfo(sub, fetched.userInfo)
             persist()
             return t(lang, "subKeptOld")
         }
-        val favLinks = existing.filter { it.favorite }.map { it.link }.toSet()
-        val pingByLink = existing.associate { it.link to it.pingMs }
-        val testByLink = existing.associate { it.link to it.lastTestAt }
-        configs.removeAll { it in existing }
-        var added = 0
-        report.candidates.forEach { c ->
-            configs.add(
-                ServerConfig(
-                    name = c.name.ifBlank { sub.name },
-                    link = c.link, protocol = c.protocol,
-                    group = sub.name, groupId = sub.id,
-                    favorite = c.link in favLinks,
-                    pingMs = pingByLink[c.link],
-                    lastTestAt = testByLink[c.link] ?: 0L,
-                )
-            )
-            added++
+        if (!preview) return applySubscriptionDiff(sub, report, fetched.userInfo)
+        val existingLinks = existing.map { it.link }.toSet()
+        val candidateLinks = report.candidates.map { it.link }.toSet()
+        val addedNames = report.candidates
+            .filter { it.link !in existingLinks }
+            .map { it.name.ifBlank { it.host } }
+        val removedNames = existing
+            .filter { it.link !in candidateLinks }
+            .map { it.name }
+        val keptCount = existing.count { it.link in candidateLinks }
+        if (addedNames.isEmpty() && removedNames.isEmpty()) {
+            return applySubscriptionDiff(sub, report, fetched.userInfo)
         }
-        sub.lastUpdateAt = System.currentTimeMillis()
-        persist()
-        return importResultToast(lang, added, report.invalid, report.duplicates)
+        dialog = Dlg.SubscriptionDiff(
+            sub, report, addedNames, removedNames, keptCount, fetched.userInfo,
+        )
+        return ""
     }
 
     /* ----- ping ----- */
     suspend fun pingOne(cfg: ServerConfig): Long? {
-        val outbound = ConfigParser.toOutbound(cfg.link)
-        val ms = if (outbound == null) null else withContext(Dispatchers.IO) {
-            runCatching {
-                Libv2ray.measureOutboundDelay(
-                    XrayConfig.probeConfig(outbound),
-                    "https://www.gstatic.com/generate_204",
-                )
-            }.getOrNull()?.takeIf { it > 0 }
+        // Several endpoints: one blocked generate_204 host must not mark
+        // a healthy server as dead.
+        val ms = withContext(Dispatchers.IO) {
+            val outbound = ConfigParser.toOutbound(cfg.link) ?: return@withContext null
+            val probe = XrayConfig.probeConfig(outbound)
+            var result: Long? = null
+            for (url in listOf(
+                "https://www.gstatic.com/generate_204",
+                "https://cp.cloudflare.com/generate_204",
+                "https://captive.apple.com/hotspot-detect.html",
+            )) {
+                result = runCatching {
+                    Libv2ray.measureOutboundDelay(probe, url)
+                }.getOrNull()?.takeIf { it > 0 }
+                if (result != null) break
+            }
+            result
         }
         val idx = configs.indexOfFirst { it.id == cfg.id }
         if (idx >= 0) configs[idx] = configs[idx].copy(
@@ -501,12 +797,17 @@ private fun MainScreen(settings: Settings, lang: String, onSettings: (Settings) 
     }
 
     /* ----- connect / failover ----- */
-    fun candidates(): List<ServerConfig> {
+    fun candidates(preferredId: String? = null): List<ServerConfig> {
         var list = configs.filter { it.link.isNotBlank() }
         if (settings.protocol == "wireguard") list = list.filter { it.protocol == "WireGuard" }
+        val preferred = list.firstOrNull { it.id == preferredId }
         val selected = list.firstOrNull { it.id == selectedId }
         val sorted = list.sortedBy { it.pingMs ?: Long.MAX_VALUE }
         return when {
+            // One-tap switch: the tapped server goes first even in
+            // smart-fastest mode; the rest stay as failover candidates.
+            preferred != null ->
+                listOf(preferred) + sorted.filter { it.id != preferred.id }
             settings.smartFast -> sorted
             selected != null -> listOf(selected) + sorted.filter { it.id != selected.id }
             else -> sorted
@@ -519,44 +820,128 @@ private fun MainScreen(settings: Settings, lang: String, onSettings: (Settings) 
         })
     }
 
-    suspend fun attemptConnect(cfg: ServerConfig): Boolean {
-        val outbound = ConfigParser.toOutbound(cfg.link) ?: return false
-        val json = XrayConfig.build(
-            outbound, settings.customDns,
-            ipv6 = settings.ipVersion != "ipv4",
-            sniffing = settings.sniffing, mux = settings.mux, fragment = settings.fragment,
-            bypassLan = settings.routingMode == "bypassLan",
-        )
+    /**
+     * One connection attempt. Stale-state guard: the attempt carries a
+     * local generation + request id (sent as an intent extra and compared
+     * with VpnState.requestId when the core exposes it); a superseded
+     * attempt never stops or fails the newer one. A CONNECTED core is
+     * verified through the tunnel's SOCKS inbound against several
+     * endpoints; failing that probe only triggers failover when another
+     * candidate remains, otherwise the connection stays up with a
+     * precise warning instead of being torn down on one check.
+     */
+    suspend fun attemptConnect(
+        cfg: ServerConfig, generation: Long, isLast: Boolean,
+    ): Boolean {
+        val requestId = java.util.UUID.randomUUID().toString()
+        val json = withContext(Dispatchers.IO) {
+            XrayConfig.buildForLink(
+                cfg.link, settings.customDns,
+                ipv6 = settings.ipVersion != "ipv4",
+                sniffing = settings.sniffing, mux = settings.mux, fragment = settings.fragment,
+                bypassLan = settings.routingMode == "bypassLan",
+            )
+        } ?: run {
+            lastProbe = t(lang, "invalidConfig")
+            return false
+        }
+        if (attemptGeneration.get() != generation) return false
+        val initialError = VpnState.errorMessage.value
         val intent = Intent(ctx, ProNetVpnService::class.java).apply {
             action = ProNetVpnService.ACTION_START
             putExtra(ProNetVpnService.EXTRA_CONFIG, json)
             putExtra(ProNetVpnService.EXTRA_NAME, cfg.name)
             putExtra(ProNetVpnService.EXTRA_ID, cfg.id)
+            putExtra(QuickConnect.EXTRA_REQUEST_ID, requestId)
+            putExtra(ProNetVpnService.EXTRA_LINK, cfg.link)
         }
         ContextCompat.startForegroundService(ctx, intent)
-        val result = withTimeoutOrNull(20_000) {
-            VpnState.state.first { it == ConnState.CONNECTED || it == ConnState.ERROR }
+
+        var seenConnecting = false
+        var result: ConnState? = null
+        val deadline = System.currentTimeMillis() + 20_000
+        while (System.currentTimeMillis() < deadline) {
+            if (attemptGeneration.get() != generation) return false
+            val coreRequest = vpnStateField("requestId") as? String
+            val requestMatches = coreRequest == null || coreRequest == requestId
+            val state = VpnState.state.value
+            if (state == ConnState.CONNECTING || state == ConnState.RECONNECTING) {
+                seenConnecting = true
+            }
+            val activeMatches = VpnState.activeConfigId.value == cfg.id
+            when {
+                state == ConnState.CONNECTED && requestMatches &&
+                    (activeMatches || VpnState.activeConfigId.value == null) -> {
+                    result = state; break
+                }
+                state == ConnState.ERROR && requestMatches &&
+                    (seenConnecting || VpnState.errorMessage.value != initialError) -> {
+                    result = state; break
+                }
+                state == ConnState.CONNECTED && !requestMatches -> {
+                    // A newer attempt owns the tunnel now.
+                    return false
+                }
+            }
+            delay(100)
         }
+        if (attemptGeneration.get() != generation) return false
         if (result == null) {
-            // Timeout cancels the attempt instead of leaving it hanging.
-            stopService()
+            lastProbe = t(lang, "connectTimeout")
+            // Timeout cancels this attempt only, never a newer one.
+            if (VpnState.activeConfigId.value == cfg.id ||
+                VpnState.state.value == ConnState.CONNECTING
+            ) stopService()
             return false
         }
-        if (result != ConnState.CONNECTED) return false
-        // Real-traffic probe: the core must actually carry a request.
-        // Exit-IP is best effort only (app traffic bypasses the tunnel),
-        // so a probe failure is decided by the outbound delay check.
-        val probe = pingOne(cfg)
-        if (probe == null) return false
+        if (result != ConnState.CONNECTED) {
+            val stage = Strings.stageLabel(lang, VpnState.errorStage.value)
+            lastProbe = listOf(stage, VpnState.errorMessage.value)
+                .filter { !it.isNullOrBlank() }.joinToString(": ")
+            return false
+        }
+
+        val probe = probeTunnel(lang)
+        if (attemptGeneration.get() != generation) return false
+        if (VpnState.state.value != ConnState.CONNECTED ||
+            (VpnState.activeConfigId.value != null &&
+                VpnState.activeConfigId.value != cfg.id)
+        ) return false
         val idx = configs.indexOfFirst { it.id == cfg.id }
-        if (idx >= 0) configs[idx] = configs[idx].copy(lastUsedAt = System.currentTimeMillis())
+        if (probe.ok) {
+            lastProbe = "${t(lang, "probeOk")} · ${probe.endpoint} · " +
+                "${Strings.num(lang, probe.latencyMs ?: 0)} ms"
+            if (idx >= 0) configs[idx] = configs[idx].copy(
+                pingMs = probe.latencyMs ?: configs[idx].pingMs,
+                lastTestAt = System.currentTimeMillis(),
+                lastUsedAt = System.currentTimeMillis(),
+            )
+            persist()
+            return true
+        }
+        lastProbe = "${t(lang, "probeFailed")}: ${probe.error}"
+        if (idx >= 0) configs[idx] = configs[idx].copy(
+            lastUsedAt = System.currentTimeMillis(),
+        )
         persist()
-        return true
+        if (isLast) {
+            // Keep the healthy-looking tunnel; warn precisely instead of
+            // disconnecting because test endpoints were unreachable.
+            showToast("${t(lang, "probeWarning")} (${probe.error})")
+            return true
+        }
+        stopService()
+        withTimeoutOrNull(3_000) {
+            VpnState.state.first {
+                it == ConnState.DISCONNECTED || it == ConnState.ERROR
+            }
+        }
+        return false
     }
 
-    fun connect() {
+    fun connect(preferredId: String? = null) {
         if (connectJob?.isActive == true) return
-        if (candidates().isEmpty()) {
+        if (candidates(preferredId).isEmpty()) {
             scope.launch { pager.animateScrollToPage(0) }
             showToast(t(lang, "emptyMineTitle"))
             return
@@ -565,9 +950,10 @@ private fun MainScreen(settings: Settings, lang: String, onSettings: (Settings) 
             showToast(t(lang, "capReached"))
             return
         }
+        val generation = attemptGeneration.incrementAndGet()
         connectJob = scope.launch {
             try {
-                if (settings.smartFast && candidates().size > 1) {
+                if (preferredId == null && settings.smartFast && candidates().size > 1) {
                     val now = System.currentTimeMillis()
                     val stale = candidates().filter {
                         val age = now - it.lastTestAt
@@ -583,24 +969,32 @@ private fun MainScreen(settings: Settings, lang: String, onSettings: (Settings) 
                     }
                 }
                 var connected = false
-                val list = candidates()
+                val list = candidates(preferredId)
                 for ((i, cfg) in list.withIndex()) {
                     ensureActive()
-                    if (attemptConnect(cfg)) { connected = true; break }
-                    if (!settings.failover || i == list.lastIndex) break
+                    if (attemptGeneration.get() != generation) break
+                    val isLast = !settings.failover || i == list.lastIndex
+                    if (attemptConnect(cfg, generation, isLast)) {
+                        connected = true; break
+                    }
+                    if (isLast) break
                     VpnState.state.value = ConnState.RECONNECTING
-                    stopService()
-                    delay(700)
+                    delay(500)
                 }
                 if (connected) haptic()
-                else if (VpnState.state.value == ConnState.RECONNECTING) {
-                    VpnState.state.value = ConnState.ERROR
+                else if (attemptGeneration.get() == generation) {
+                    if (VpnState.state.value == ConnState.RECONNECTING ||
+                        VpnState.state.value == ConnState.CONNECTING
+                    ) {
+                        VpnState.state.value = ConnState.ERROR
+                    }
+                    lastProbe?.takeIf { it.isNotBlank() }?.let { showToast(it) }
                 }
             } catch (e: CancellationException) {
-                stopService()
+                if (attemptGeneration.get() == generation) stopService()
                 throw e
             } finally {
-                connectJob = null
+                if (attemptGeneration.get() == generation) connectJob = null
             }
         }
     }
@@ -609,23 +1003,81 @@ private fun MainScreen(settings: Settings, lang: String, onSettings: (Settings) 
         ActivityResultContracts.StartActivityForResult()
     ) { if (it.resultCode == android.app.Activity.RESULT_OK) connect() }
 
+    fun connectWithVpnPermission(preferredId: String? = null) {
+        val prepare = VpnService.prepare(ctx)
+        if (prepare != null) vpnPermission.launch(prepare) else connect(preferredId)
+    }
+
+    // Notification permission is asked here, at first connect, never at
+    // startup; declining it does not block the VPN itself.
+    val notificationPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { connectWithVpnPermission() }
+
     fun toggleConnection() {
         haptic()
         when (connState) {
             // Taps during CONNECTING / RECONNECTING cancel; during
             // DISCONNECTING they are ignored (no concurrent attempts).
             ConnState.CONNECTING, ConnState.RECONNECTING -> {
+                attemptGeneration.incrementAndGet()
+                switchJob?.cancel()
                 connectJob?.cancel()
                 stopService()
                 showToast(t(lang, "cancelled"))
             }
             ConnState.DISCONNECTING -> Unit
-            ConnState.CONNECTED -> stopService()
+            ConnState.CONNECTED -> {
+                attemptGeneration.incrementAndGet()
+                stopService()
+            }
             else -> {
                 if (connectJob?.isActive == true) return
-                val prepare = VpnService.prepare(ctx)
-                if (prepare != null) vpnPermission.launch(prepare) else connect()
+                if (Build.VERSION.SDK_INT >= 33 &&
+                    ContextCompat.checkSelfPermission(
+                        ctx, Manifest.permission.POST_NOTIFICATIONS,
+                    ) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                    connectWithVpnPermission()
+                }
             }
+        }
+    }
+
+    /** One-tap server switch: tapping another server while connected
+     *  reconnects to it immediately instead of only selecting it. */
+    fun onServerTap(cfg: ServerConfig) {
+        val active = VpnState.activeConfigId.value
+        val busyOrConnected = connState == ConnState.CONNECTED ||
+            connState == ConnState.CONNECTING || connState == ConnState.RECONNECTING
+        if (busyOrConnected && cfg.id != active) {
+            selectedId = cfg.id
+            Store.setSelectedId(ctx, cfg.id)
+            showToast(t(lang, "switching"))
+            val oldJob = connectJob
+            switchJob?.cancel()
+            switchJob = scope.launch {
+                attemptGeneration.incrementAndGet()
+                oldJob?.cancel()
+                runCatching { oldJob?.join() }
+                stopService()
+                withTimeoutOrNull(3_000) {
+                    VpnState.state.first {
+                        it == ConnState.DISCONNECTED || it == ConnState.ERROR
+                    }
+                }
+                delay(250)
+                connectWithVpnPermission(preferredId = cfg.id)
+            }
+        } else if (busyOrConnected) {
+            selectedId = cfg.id
+            Store.setSelectedId(ctx, cfg.id)
+        } else {
+            val next = if (selectedId == cfg.id) null else cfg.id
+            selectedId = next
+            Store.setSelectedId(ctx, next)
         }
     }
 
@@ -664,9 +1116,16 @@ private fun MainScreen(settings: Settings, lang: String, onSettings: (Settings) 
             System.currentTimeMillis() - it.lastUpdateAt >
                 settings.updateIntervalHours.coerceAtLeast(1) * 3_600_000L
         }.forEach { fetchSubscription(it) }
-        // Auto update-check at most once per 24 h.
+        // Auto update-check at most once per 24 h, when enabled.
+        val autoUpdate = Store.prefs(ctx).getBoolean("autoUpdateCheck", true)
         val lastCheck = Store.prefs(ctx).getLong("lastUpdateCheck", 0L)
-        if (System.currentTimeMillis() - lastCheck > 24 * 3_600_000L) checkUpdate(manual = false)
+        if (autoUpdate &&
+            System.currentTimeMillis() - lastCheck > 24 * 3_600_000L
+        ) checkUpdate(manual = false)
+        // Surface the first expiry/traffic warning once per launch.
+        subscriptions.firstNotNullOfOrNull { sub ->
+            subscriptionWarning(lang, sub)?.let { sub.name to it }
+        }?.let { (name, warning) -> showToast("$name · $warning") }
         if (settings.autoConnect && configs.isNotEmpty() &&
             VpnState.state.value == ConnState.DISCONNECTED &&
             VpnService.prepare(ctx) == null
@@ -679,7 +1138,11 @@ private fun MainScreen(settings: Settings, lang: String, onSettings: (Settings) 
         }
     }
     LaunchedEffect(toast) {
-        if (toast != null) { delay(3_600); toast = null }
+        // Undo toasts stay longer so the action is actually reachable.
+        if (toast != null) {
+            delay(if (toast?.second != null) 7_000 else 3_600)
+            toast = null
+        }
     }
 
     /* ----- files: import / backup / restore ----- */
@@ -694,25 +1157,134 @@ private fun MainScreen(settings: Settings, lang: String, onSettings: (Settings) 
         }
     }
 
+    LaunchedEffect(incomingText) {
+        val text = incomingText?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+        onIncomingConsumed()
+        showToast(t(lang, "deepLinkPreview"))
+        handleImportedText(text)
+    }
+
     fun doRestore(text: String, replace: Boolean, password: String?) {
-        val plain = if (isEncryptedBackup(text)) {
-            if (password.isNullOrEmpty()) {
-                dialog = Dlg.RestorePassword(text); return
+        scope.launch {
+            val plain = withContext(Dispatchers.IO) {
+                if (isEncryptedBackup(text)) {
+                    if (password.isNullOrEmpty()) null
+                    else BackupCrypto.decrypt(text, password)
+                } else text
             }
-            decryptBackup(text, password) ?: run {
-                showToast(t(lang, "wrongPassword")); return
+            if (plain == null) {
+                if (password.isNullOrEmpty()) dialog = Dlg.RestorePassword(text)
+                else showToast(t(lang, "wrongPassword"))
+                return@launch
             }
-        } else text
-        if (!isBackup(plain)) {
-            showToast(t(lang, "invalidBackup")); return
+            if (!isBackup(plain)) {
+                showToast(t(lang, "invalidBackup")); return@launch
+            }
+            val cfgSnapshot: MutableList<ServerConfig> =
+                if (replace) mutableListOf() else configs.toMutableList()
+            val subSnapshot: MutableList<SubscriptionGroup> =
+                if (replace) mutableListOf() else subscriptions.toMutableList()
+            val ok = withContext(Dispatchers.IO) {
+                restoreBackup(plain, cfgSnapshot, subSnapshot)
+            }
+            if (ok) {
+                configs.clear(); configs.addAll(cfgSnapshot)
+                subscriptions.clear(); subscriptions.addAll(subSnapshot)
+                if (replace) {
+                    selectedId = null
+                    Store.setSelectedId(ctx, null)
+                }
+            }
+            // Restore settings too (previously parsed but never applied),
+            // including UI-only preferences carried in the backup.
+            val restoredSettings = settingsFromBackup(plain)
+            if (restoredSettings != null) {
+                onSettings(restoredSettings)
+                applyUiPrefsFromBackup(ctx, plain)
+                onPerformanceMode(Store.prefs(ctx).getBoolean("performanceMode", false))
+                onSecureScreen(Store.prefs(ctx).getBoolean("secureScreen", false))
+                settingsResetTick++
+            }
+            persist()
+            showToast(
+                when {
+                    !ok -> t(lang, "invalidBackup")
+                    restoredSettings != null ->
+                        "${t(lang, "restored")} · ${t(lang, "settingsRestored")}"
+                    else -> t(lang, "restored")
+                }
+            )
         }
-        if (replace) {
-            configs.clear(); subscriptions.clear(); selectedId = null
-            Store.setSelectedId(ctx, null)
+    }
+
+    fun clearAllData() {
+        attemptGeneration.incrementAndGet()
+        switchJob?.cancel()
+        connectJob?.cancel()
+        pingJob?.cancel()
+        updateJob?.cancel()
+        stopService()
+        configs.clear()
+        subscriptions.clear()
+        selectedId = null
+        usage = 0
+        chip = "all"
+        sheet = null
+        dialog = null
+        updateRelease = null
+        updateProgress = null
+        lastProbe = null
+        onSettingsCleared()
+        settingsResetTick++
+        val seq = persistSeq.incrementAndGet()
+        persistJob?.cancel()
+        scope.launch {
+            persistMutex.withLock {
+                withContext(Dispatchers.IO) { Store.clearAll(ctx) }
+            }
+            if (persistSeq.get() == seq) showToast(t(lang, "clearAllDone"))
         }
-        val ok = restoreBackup(plain, configs, subscriptions)
-        persist()
-        showToast(if (ok) t(lang, "restored") else t(lang, "invalidBackup"))
+    }
+
+    fun resetSettings() {
+        onSettings(Settings())
+        Store.prefs(ctx).edit()
+            .remove("autoUpdateCheck").remove("dnsServers")
+            .remove("splitReverse").apply()
+        onPerformanceMode(false)
+        onSecureScreen(false)
+        settingsResetTick++
+        showToast(t(lang, "resetDone"))
+    }
+
+    fun shareBackup(password: String?) {
+        val cfgSnapshot = configs.map { it.copy() }
+        val subSnapshot = subscriptions.map { it.copy() }
+        scope.launch {
+            val uri = withContext(Dispatchers.IO) {
+                runCatching {
+                    val plain = backupJson(cfgSnapshot, subSnapshot, settings, uiPrefsJson(ctx))
+                    val content = password?.takeIf { it.isNotEmpty() }
+                        ?.let { BackupCrypto.encrypt(plain, it) } ?: plain
+                    val dir = File(ctx.cacheDir, "backups").apply { mkdirs() }
+                    val file = File(dir, "pronet-backup.json")
+                    file.writeText(content)
+                    FileProvider.getUriForFile(
+                        ctx, "${ctx.packageName}.fileprovider", file,
+                    )
+                }.getOrNull()
+            }
+            if (uri == null) {
+                showToast(t(lang, "copyFailed"))
+            } else {
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = "application/json"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                ctx.startActivity(Intent.createChooser(send, t(lang, "shareBackup")))
+            }
+        }
     }
 
     val fileImport = rememberLauncherForActivityResult(
@@ -746,10 +1318,16 @@ private fun MainScreen(settings: Settings, lang: String, onSettings: (Settings) 
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch(Dispatchers.IO) {
-            val plain = if (exportKind == "settings") settingsJson(settings)
-            else backupJson(configs, subscriptions, settings)
+            val plain = if (exportKind == "settings") {
+                settingsJson(settings, uiPrefsJson(ctx))
+            } else {
+                backupJson(
+                    configs.map { it.copy() }, subscriptions.map { it.copy() },
+                    settings, uiPrefsJson(ctx),
+                )
+            }
             val content = exportPassword?.takeIf { it.isNotEmpty() }
-                ?.let { encryptBackup(plain, it) } ?: plain
+                ?.let { BackupCrypto.encrypt(plain, it) } ?: plain
             val ok = runCatching {
                 ctx.contentResolver.openOutputStream(uri)?.use { it.write(content.toByteArray()) }
                 true
@@ -768,11 +1346,22 @@ private fun MainScreen(settings: Settings, lang: String, onSettings: (Settings) 
         onConfirmImport = { report, gid, gname, pending ->
             confirmImport(report, gid, gname, pending)
         },
-        onFetchSub = { sub -> scope.launch { showToast(fetchSubscription(sub)) } },
+        onFetchSub = { sub ->
+            scope.launch {
+                val msg = fetchSubscription(sub, preview = true)
+                if (msg.isNotBlank()) showToast(msg)
+            }
+        },
         onAddSubscription = { sub ->
-            val existing = subscriptions.firstOrNull { it.url == sub.url }
+            val existing = subscriptions.firstOrNull {
+                it.url.trim().trimEnd('/') == sub.url.trim().trimEnd('/')
+            }
             if (existing != null) {
-                scope.launch { showToast(fetchSubscription(existing)) }
+                showToast(t(lang, "duplicateSubscription"))
+                scope.launch {
+                    val msg = fetchSubscription(existing, preview = true)
+                    if (msg.isNotBlank()) showToast(msg)
+                }
             } else {
                 scope.launch { fetchForPreview(sub) }
             }
@@ -796,9 +1385,32 @@ private fun MainScreen(settings: Settings, lang: String, onSettings: (Settings) 
             )
         },
         onGoServers = { scope.launch { pager.animateScrollToPage(0) } },
+        onToastUndo = { msg, undo -> showToast(msg, undo) },
+        onClearAll = { clearAllData() },
+        onResetSettings = { resetSettings() },
+        onServerTap = { cfg -> onServerTap(cfg) },
+        onFetchAllSubs = {
+            scope.launch {
+                if (subscriptions.isEmpty()) {
+                    showToast(t(lang, "noSub"))
+                } else {
+                    val messages = subscriptions.map { fetchSubscription(it) }
+                    showToast(messages.filter { it.isNotBlank() }.joinToString(" · "))
+                }
+            }
+        },
+        onShareBackup = { password -> shareBackup(password) },
+        onPerformanceMode = onPerformanceMode,
+        onSecureScreen = onSecureScreen,
+        onApplySubDiff = { sub, report, userInfo ->
+            showToast(applySubscriptionDiff(sub, report, userInfo))
+        },
     )
 
-    Column(Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 14.dp)) {
+    Column(
+        Modifier.fillMaxSize().statusBarsPadding().displayCutoutPadding()
+            .padding(horizontal = 14.dp)
+    ) {
         HeaderBubble(lang)
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
             HorizontalPager(state = pager, modifier = Modifier.weight(1f)) { page ->
@@ -817,17 +1429,23 @@ private fun MainScreen(settings: Settings, lang: String, onSettings: (Settings) 
                                 ?: candidates().firstOrNull(),
                             usage = usage, session = sessionRx + sessionTx,
                             speedDown = speedDown, speedUp = speedUp,
+                            probeNote = lastProbe,
                             onToggle = { toggleConnection() },
                             onServerCard = { scope.launch { pager.animateScrollToPage(0) } },
                         )
-                        else -> SettingsScreen(lang, settings, subscriptions, actions)
+                        else -> SettingsScreen(
+                            lang, settings, subscriptions, actions,
+                            performanceMode = performanceMode,
+                            secureScreen = secureScreen,
+                            resetTick = settingsResetTick,
+                        )
                     }
                 }
             }
         }
     }
 
-    Box(Modifier.fillMaxSize().navigationBarsPadding()) {
+    Box(Modifier.fillMaxSize().navigationBarsPadding().displayCutoutPadding()) {
         TabBar(
             lang = lang,
             page = pager.currentPage,
@@ -843,17 +1461,26 @@ private fun MainScreen(settings: Settings, lang: String, onSettings: (Settings) 
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 Text(msg, color = tk.label, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
-                if (undo != null) Text(
-                    t(lang, "undo"), color = tk.accent, fontSize = 14.5.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    modifier = Modifier.clickable { undo(); toast = null },
-                )
+                if (undo != null) Box(
+                    Modifier.minTouchTarget()
+                        .semantics {
+                            contentDescription = t(lang, "undo")
+                            role = Role.Button
+                        }
+                        .clickable { undo(); toast = null },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        t(lang, "undo"), color = tk.accent, fontSize = 14.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                }
             }
         }
     }
 
     pingProgress?.let { (done, total) ->
-        Box(Modifier.fillMaxSize().navigationBarsPadding()) {
+        Box(Modifier.fillMaxSize().navigationBarsPadding().displayCutoutPadding()) {
             Row(
                 Modifier.align(Alignment.BottomCenter).padding(bottom = 104.dp)
                     .solidCard(RoundedCornerShape(999.dp))
@@ -865,17 +1492,34 @@ private fun MainScreen(settings: Settings, lang: String, onSettings: (Settings) 
                     "${t(lang, "pingProgress")} ${Strings.num(lang, done)}/${Strings.num(lang, total)}",
                     color = tk.label, fontSize = 14.sp, fontWeight = FontWeight.Bold,
                 )
-                Text(
-                    t(lang, "cancel"), color = tk.red, fontSize = 14.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    modifier = Modifier.clickable { pingJob?.cancel() },
-                )
+                Box(
+                    Modifier.minTouchTarget()
+                        .semantics {
+                            contentDescription = t(lang, "cancel")
+                            role = Role.Button
+                        }
+                        .clickable { pingJob?.cancel() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        t(lang, "cancel"), color = tk.red, fontSize = 14.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                }
             }
         }
     }
 
     updateRelease?.let { release ->
-        Dialog(onDismissRequest = { if (updateProgress == null) updateRelease = null }) {
+        Dialog(onDismissRequest = {
+            // Dismissing during a download cancels it.
+            if (updateProgress != null) {
+                updateJob?.cancel()
+                updateProgress = null
+                showToast(t(lang, "downloadCancelled"))
+            }
+            updateRelease = null
+        }) {
             Column(
                 Modifier.fillMaxWidth()
                     .liquidGlass(RoundedCornerShape(30.dp), surface = tk.sheetBg)
@@ -922,7 +1566,7 @@ private fun MainScreen(settings: Settings, lang: String, onSettings: (Settings) 
                             showToast(t(lang, "allowInstall"))
                         } else {
                             updateProgress = -1f
-                            scope.launch {
+                            updateJob = scope.launch {
                                 try {
                                     val apk = Updater.download(ctx, release) { f ->
                                         updateProgress = f
@@ -930,9 +1574,15 @@ private fun MainScreen(settings: Settings, lang: String, onSettings: (Settings) 
                                     updateProgress = null
                                     updateRelease = null
                                     Updater.install(ctx, apk)
+                                } catch (e: CancellationException) {
+                                    updateProgress = null
+                                    showToast(t(lang, "downloadCancelled"))
+                                    throw e
                                 } catch (e: Exception) {
                                     updateProgress = null
                                     showToast("${t(lang, "updateFailed")}: ${e.message}")
+                                } finally {
+                                    updateJob = null
                                 }
                             }
                         }
@@ -945,6 +1595,28 @@ private fun MainScreen(settings: Settings, lang: String, onSettings: (Settings) 
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(t(lang, "cancel"), color = tk.label, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
+                    }
+                } else {
+                    Box(
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(tk.fieldBg)
+                            .semantics {
+                                contentDescription = t(lang, "cancelDownload")
+                                role = Role.Button
+                            }
+                            .clickable {
+                                updateJob?.cancel()
+                                updateProgress = null
+                                updateRelease = null
+                            }
+                            .padding(vertical = 14.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            t(lang, "cancelDownload"), color = tk.red,
+                            fontSize = 15.5.sp, fontWeight = FontWeight.Bold,
+                        )
                     }
                 }
             }
@@ -1021,16 +1693,21 @@ internal fun HeaderBubble(lang: String) {
 private fun HeaderButton(kind: String, onClick: () -> Unit) {
     val tk = LocalTokens.current
     Box(
-        Modifier.size(43.dp)
-            .liquidGlass(
-                CircleShape,
-                surface = if (tk.dark) Color(0xFF7896D2).copy(alpha = 0.20f)
-                else Color.White.copy(alpha = 0.38f),
-                lensHeight = 10.dp, lensAmount = 20.dp,
-            )
+        Modifier.size(48.dp)
+            .semantics { contentDescription = kind; role = Role.Button }
             .clickable { onClick() },
         contentAlignment = Alignment.Center,
     ) {
+        Box(
+            Modifier.size(43.dp)
+                .liquidGlass(
+                    CircleShape,
+                    surface = if (tk.dark) Color(0xFF7896D2).copy(alpha = 0.20f)
+                    else Color.White.copy(alpha = 0.38f),
+                    lensHeight = 10.dp, lensAmount = 20.dp,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
         if (kind == "Telegram") {
             StrokeIcon(
                 listOf("M21.9 4.6 18.8 19.3c-.2 1-.8 1.3-1.7.8l-4.7-3.5-2.3 2.2c-.3.3-.5.5-1 .5l.4-4.9 8.9-8c.4-.3-.1-.5-.6-.2L6.8 13 2.1 11.5c-1-.3-1-1 .2-1.5L20.6 3c.9-.3 1.6.2 1.3 1.6Z"),
@@ -1041,6 +1718,7 @@ private fun HeaderButton(kind: String, onClick: () -> Unit) {
                 listOf("M12 2a10 10 0 0 0-3.2 19.5c.5.1.7-.2.7-.5v-1.7c-2.8.6-3.4-1.3-3.4-1.3-.4-1.2-1.1-1.5-1.1-1.5-.9-.6.1-.6.1-.6 1 .1 1.5 1 1.5 1 .9 1.6 2.4 1.1 3 .9.1-.7.4-1.1.6-1.4-2.2-.2-4.6-1.1-4.6-4.9 0-1.1.4-2 1-2.7-.1-.2-.4-1.2.1-2.6 0 0 .8-.3 2.7 1a9.4 9.4 0 0 1 5 0c1.9-1.3 2.7-1 2.7-1 .5 1.4.2 2.4.1 2.6.6.7 1 1.6 1 2.7 0 3.8-2.4 4.7-4.6 4.9.4.3.7.9.7 1.9V21c0 .3.2.6.7.5A10 10 0 0 0 12 2Z"),
                 tk.label, 21.dp, filled = true,
             )
+        }
         }
     }
 }
@@ -1089,6 +1767,12 @@ internal fun TabBar(lang: String, page: Int, onSelect: (Int) -> Unit, modifier: 
                 val color = if (active) Color(0xFF0A6CFF) else tk.label2
                 Column(
                     Modifier.weight(1f).height(52.dp)
+                        .semantics {
+                            contentDescription = label
+                            role = Role.Tab
+                            selected = active
+                            onClick(label) { onSelect(index); true }
+                        }
                         .clip(RoundedCornerShape(999.dp))
                         .pointerInput(index) {
                             detectTapGestures { onSelect(index) }
@@ -1120,7 +1804,11 @@ internal fun TabBar(lang: String, page: Int, onSelect: (Int) -> Unit, modifier: 
                     verticalArrangement = Arrangement.Center,
                 ) {
                     StrokeIcon(icon, color, 23.dp, strokeWidth = 2f)
-                    Text(label, color = color, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        label, color = color, fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }
@@ -1141,6 +1829,7 @@ internal fun HomeScreen(
     session: Long,
     speedDown: Long,
     speedUp: Long,
+    probeNote: String? = null,
     onToggle: () -> Unit,
     onServerCard: () -> Unit,
 ) {
@@ -1182,6 +1871,8 @@ internal fun HomeScreen(
         ConnState.DISCONNECTED -> t(lang, "notConnected")
     }
     val statusSub = when {
+        connected && !probeNote.isNullOrBlank() &&
+            probeNote.contains(t(lang, "probeFailed")) -> probeNote
         connected && connectedSince > 0 -> {
             val sec = ((now - connectedSince) / 1000).coerceAtLeast(0)
             val dur = String.format(Locale.US, "%02d:%02d:%02d", sec / 3600, sec % 3600 / 60, sec % 60)
@@ -1189,22 +1880,31 @@ internal fun HomeScreen(
         }
         failed -> listOfNotNull(
             errorStage?.takeIf { it.isNotBlank() }
-                ?.let { "${t(lang, "errorStage")}: $it" },
+                ?.let { "${t(lang, "errorStage")}: ${Strings.stageLabel(lang, it)}" },
             errorMsg?.takeIf { it.isNotBlank() },
+            probeNote?.takeIf { it.isNotBlank() },
         ).joinToString(" · ")
         connecting || reconnecting -> listOfNotNull(
-            errorStage?.takeIf { it.isNotBlank() },
+            errorStage?.takeIf { it.isNotBlank() }
+                ?.let { Strings.stageLabel(lang, it) },
             t(lang, "tapToCancel"),
         ).joinToString(" · ")
         lastOk > 0 -> {
-            val fmt = SimpleDateFormat("HH:mm", Locale.US).format(Date(lastOk))
-            if (lang == "fa") "آخرین اتصال موفق ${Strings.faNum(fmt)}" else "Last connected $fmt"
+            val fmt = SimpleDateFormat(
+                "HH:mm", if (lang == "fa") Locale("fa") else Locale.US,
+            ).format(Date(lastOk))
+            if (lang == "fa") "آخرین اتصال موفق ${Strings.faNum(fmt)}"
+            else "Last connected $fmt"
         }
         else -> t(lang, "neverOk")
     }
 
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+    val tallEnough = maxHeight > 640.dp
     Column(
-        Modifier.fillMaxSize().padding(horizontal = 4.dp, vertical = 6.dp)
+        Modifier.fillMaxSize()
+            .then(if (tallEnough) Modifier else Modifier.verticalScroll(rememberScrollState()))
+            .padding(horizontal = 4.dp, vertical = 6.dp)
             .padding(bottom = 104.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -1235,6 +1935,11 @@ internal fun HomeScreen(
                         },
                         lensHeight = 26.dp, lensAmount = 52.dp,
                     )
+                    .semantics {
+                        contentDescription = statusTitle
+                        role = Role.Button
+                        stateDescription = statusSub
+                    }
                     .clickable { onToggle() },
                 contentAlignment = Alignment.Center,
             ) {
@@ -1281,19 +1986,25 @@ internal fun HomeScreen(
         if (failed) {
             Spacer(Modifier.height(10.dp))
             Box(
-                Modifier.clip(RoundedCornerShape(999.dp))
+                Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(999.dp))
                     .background(Brush.linearGradient(listOf(Color(0xFFF0564F), Color(0xFFD92D20))))
+                    .semantics { contentDescription = t(lang, "retry"); role = Role.Button }
                     .clickable { onToggle() }
                     .padding(horizontal = 26.dp, vertical = 11.dp),
+                contentAlignment = Alignment.Center,
             ) {
                 Text(t(lang, "retry"), color = Color.White, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
             }
         }
-        Spacer(Modifier.weight(1f))
+        if (tallEnough) Spacer(Modifier.weight(1f)) else Spacer(Modifier.height(24.dp))
         // Selected server card
         Row(
             Modifier.fillMaxWidth()
                 .solidCard(RoundedCornerShape(26.dp))
+                .semantics {
+                    contentDescription = current?.name ?: t(lang, "noConfigHome")
+                    role = Role.Button
+                }
                 .clickable { onServerCard() }
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -1308,7 +2019,7 @@ internal fun HomeScreen(
                 )
                 Text(
                     current?.let {
-                        it.protocol + (ConfigParser.hostOf(it.link).takeIf { h -> h.isNotBlank() }
+                        it.protocol + (cachedHost(it.link).takeIf { h -> h.isNotBlank() }
                             ?.let { h -> " · $h" } ?: "")
                     } ?: t(lang, "tapToAdd"),
                     color = tk.label2, fontSize = 13.5.sp, fontWeight = FontWeight.Medium,
@@ -1339,6 +2050,7 @@ internal fun HomeScreen(
         }
         Spacer(Modifier.height(12.dp))
         UsageCard(lang, usage, session, trafficSource)
+    }
     }
 }
 
@@ -1401,14 +2113,16 @@ private fun UsageCard(lang: String, usage: Long, session: Long, trafficSource: S
             Text(t(lang, "usage"), color = tk.label, fontSize = 16.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(3.dp))
             Text(
-                if (lang == "fa")
-                    "${formatBytesFa(usage)} از ۱ گیگ رایگان"
-                else "${formatBytes(usage)} of 1 GB free",
+                "${fmtBytes(lang, usage)} ${t(lang, "localCap")}",
                 color = tk.label2, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold,
             )
             Text(
-                "${t(lang, "sessionUsage")}: ${if (lang == "fa") formatBytesFa(session) else formatBytes(session)}" +
-                    (trafficSource?.takeIf { it.isNotBlank() && it != "none" }?.let { " · $it" } ?: ""),
+                t(lang, "localCapNote"),
+                color = tk.label3, fontSize = 12.sp, fontWeight = FontWeight.Medium,
+            )
+            Text(
+                "${t(lang, "sessionUsage")}: ${fmtBytes(lang, session)}" +
+                    " · ${Strings.trafficSourceLabel(lang, trafficSource)}",
                 color = tk.label2, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
             )
             Spacer(Modifier.height(10.dp))
@@ -1453,7 +2167,7 @@ internal fun formatBytesFa(b: Long): String {
 @Composable
 internal fun FlagBadge(cfg: ServerConfig?, size: androidx.compose.ui.unit.Dp = 40.dp) {
     val tk = LocalTokens.current
-    val code = cfg?.let { countryCodeOf(it.name) }
+    val code = cfg?.let { cachedCountry(it.name) }
     Box(
         Modifier.size(size).clip(CircleShape)
             .background(
@@ -1510,6 +2224,7 @@ internal fun countryCodeOf(name: String): String? {
     return map.firstOrNull { lower.contains(it.first) }?.second
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 internal fun ServersScreen(
     lang: String,
@@ -1520,337 +2235,612 @@ internal fun ServersScreen(
     onChip: (String) -> Unit,
     actions: Actions,
 ) {
+    val ctx = LocalContext.current
     val tk = LocalTokens.current
-    var query by remember { mutableStateOf("") }
-    var sort by remember { mutableStateOf("ping") }
-    val chips = buildList {
-        add("all" to t(lang, "all"))
-        add("favorites" to t(lang, "favorites"))
-        add("recent" to t(lang, "recent"))
-        add("healthy" to t(lang, "healthy"))
-        add("failed" to t(lang, "failedFilter"))
-        add("untested" to t(lang, "untested"))
-        add("mine" to t(lang, "myConfigs"))
-        subscriptions.forEach { add("sub:${it.id}" to it.name) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var sort by rememberSaveable { mutableStateOf("ping") }
+    var selectionMode by rememberSaveable { mutableStateOf(false) }
+    val checkedIds = remember { mutableStateListOf<String>() }
+
+    val chips by remember(lang, subscriptions.map { it.id to it.name }) {
+        derivedStateOf {
+            buildList {
+                add("all" to t(lang, "all"))
+                add("favorites" to t(lang, "favorites"))
+                add("recent" to t(lang, "recent"))
+                add("healthy" to t(lang, "healthy"))
+                add("failed" to t(lang, "failedFilter"))
+                add("untested" to t(lang, "untested"))
+                add("mine" to t(lang, "myConfigs"))
+                subscriptions.forEach { add("sub:${it.id}" to it.name) }
+            }
+        }
     }
     fun inGroup(cfg: ServerConfig, sub: SubscriptionGroup) =
         cfg.groupId == sub.id || (cfg.groupId.isEmpty() && cfg.group == sub.name)
-    val filtered = when {
-        chip == "favorites" -> configs.filter { it.favorite }
-        chip == "recent" -> configs.filter { it.lastUsedAt > 0 }
-        chip == "healthy" -> configs.filter { it.pingMs != null }
-        chip == "failed" -> configs.filter { it.pingMs == null && it.lastTestAt > 0 }
-        chip == "untested" -> configs.filter { it.lastTestAt == 0L }
-        chip == "mine" -> configs.filter { it.groupId.isEmpty() && it.group.isEmpty() }
-        chip.startsWith("sub:") -> {
-            val sub = subscriptions.firstOrNull { it.id == chip.removePrefix("sub:") }
-            if (sub == null) emptyList() else configs.filter { inGroup(it, sub) }
-        }
-        else -> configs.toList()
-    }
-    val searched = if (query.isBlank()) filtered else {
-        val q = query.trim().lowercase()
-        filtered.filter {
-            it.name.lowercase().contains(q) || it.protocol.lowercase().contains(q) ||
-                it.group.lowercase().contains(q) ||
-                ConfigParser.hostOf(it.link).lowercase().contains(q)
-        }
-    }
-    val visible = when (sort) {
-        "name" -> searched.sortedBy { it.name.lowercase() }
-        "protocol" -> searched.sortedWith(compareBy({ it.protocol }, { it.name.lowercase() }))
-        "lastTest" -> searched.sortedByDescending { it.lastTestAt }
-        "recent" -> searched.sortedByDescending { it.lastUsedAt }
-        else -> searched.sortedBy { it.pingMs ?: Long.MAX_VALUE }
-    }
-    val grouped = visible.groupBy { it.groupId.ifEmpty { it.group } }
 
-    LazyColumn(
-        Modifier.fillMaxSize().padding(horizontal = 4.dp)
-            .padding(bottom = 118.dp),
-    ) {
-        item {
-            Row(
-                Modifier.fillMaxWidth().padding(top = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    t(lang, "servers"), color = tk.label, fontSize = 34.sp,
-                    fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f),
+    val visible by remember(chip, query, sort) {
+        derivedStateOf {
+            val filtered = when {
+                chip == "favorites" -> configs.filter { it.favorite }
+                chip == "recent" -> configs.filter { it.lastUsedAt > 0 }
+                chip == "healthy" -> configs.filter { it.pingMs != null }
+                chip == "failed" -> configs.filter { it.pingMs == null && it.lastTestAt > 0 }
+                chip == "untested" -> configs.filter { it.lastTestAt == 0L }
+                chip == "mine" -> configs.filter { it.groupId.isEmpty() && it.group.isEmpty() }
+                chip.startsWith("sub:") -> {
+                    val sub = subscriptions.firstOrNull { it.id == chip.removePrefix("sub:") }
+                    if (sub == null) emptyList() else configs.filter { inGroup(it, sub) }
+                }
+                else -> configs.toList()
+            }
+            val searched = if (query.isBlank()) filtered else {
+                val q = query.trim().lowercase()
+                filtered.filter {
+                    it.name.lowercase().contains(q) || it.protocol.lowercase().contains(q) ||
+                        it.group.lowercase().contains(q) ||
+                        cachedHost(it.link).lowercase().contains(q)
+                }
+            }
+            when (sort) {
+                "name" -> searched.sortedBy { it.name.lowercase() }
+                "protocol" -> searched.sortedWith(
+                    compareBy({ it.protocol }, { it.name.lowercase() })
                 )
-                GlassCircleButton(Icons.sort) {
-                    actions.onSheet(
-                        Sheet.Select(
-                            t(lang, "sortBy"),
-                            listOf(
-                                "ping" to t(lang, "sortPing"),
-                                "name" to t(lang, "sortName"),
-                                "protocol" to t(lang, "sortProtocol"),
-                                "lastTest" to t(lang, "sortLastTest"),
-                            ),
-                            sort,
-                        ) { v -> sort = v }
-                    )
-                }
-                Spacer(Modifier.width(9.dp))
-                GlassCircleButton(Icons.plus) { actions.onSheet(Sheet.Add) }
-                Spacer(Modifier.width(9.dp))
-                GlassCircleButton(Icons.dots) { actions.onSheet(Sheet.More) }
+                "lastTest" -> searched.sortedByDescending { it.lastTestAt }
+                "recent" -> searched.sortedByDescending { it.lastUsedAt }
+                else -> searched.sortedBy { it.pingMs ?: Long.MAX_VALUE }
             }
-            Spacer(Modifier.height(12.dp))
-            Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
-                    .background(tk.fieldBg)
-                    .padding(horizontal = 14.dp, vertical = 11.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(9.dp),
-            ) {
-                StrokeIcon(Icons.search, tk.label3, 18.dp, strokeWidth = 2.2f)
-                Box(Modifier.weight(1f)) {
-                    if (query.isEmpty()) Text(
-                        t(lang, "searchServers"), color = tk.label3, fontSize = 15.sp,
-                        fontWeight = FontWeight.Medium,
-                    )
-                    BasicTextField(
-                        value = query, onValueChange = { query = it },
-                        textStyle = TextStyle(
-                            color = tk.label, fontSize = 15.sp, fontWeight = FontWeight.Medium,
-                        ),
-                        singleLine = true, modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                if (query.isNotEmpty()) Box(
-                    Modifier.size(26.dp).clip(CircleShape).clickable { query = "" },
-                    contentAlignment = Alignment.Center,
-                ) { StrokeIcon(Icons.close, tk.label2, 15.dp, strokeWidth = 2.4f) }
-            }
-            Spacer(Modifier.height(12.dp))
-            Row(
-                Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                chips.forEach { (id, label) ->
-                    val count = when {
-                        id == "all" -> configs.size
-                        id == "favorites" -> configs.count { it.favorite }
-                        id == "recent" -> configs.count { it.lastUsedAt > 0 }
-                        id == "healthy" -> configs.count { it.pingMs != null }
-                        id == "failed" -> configs.count { it.pingMs == null && it.lastTestAt > 0 }
-                        id == "untested" -> configs.count { it.lastTestAt == 0L }
-                        id == "mine" -> configs.count { it.groupId.isEmpty() && it.group.isEmpty() }
-                        else -> subscriptions.firstOrNull { it.id == id.removePrefix("sub:") }
-                            ?.let { sub -> configs.count { inGroup(it, sub) } } ?: 0
-                    }
-                    val on = chip == id
-                    Row(
-                        Modifier.clip(RoundedCornerShape(999.dp))
-                            .background(
-                                if (on) Brush.linearGradient(
-                                    listOf(Color(0xFF2F9DF0), Color(0xFF0A63D8))
-                                ) else Brush.linearGradient(listOf(tk.fieldBg, tk.fieldBg))
-                            )
-                            .clickable { onChip(id) }
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            label,
-                            color = if (on) Color.White else tk.label2,
-                            fontSize = 14.sp, fontWeight = FontWeight.Bold,
-                        )
-                        Text(
-                            Strings.num(lang, count),
-                            color = if (on) Color.White.copy(alpha = 0.75f) else tk.label3,
-                            fontSize = 12.sp, fontWeight = FontWeight.Bold,
-                        )
-                    }
-                }
-            }
-            Spacer(Modifier.height(14.dp))
         }
-        if (visible.isEmpty()) {
-            item {
-                Column(
-                    Modifier.fillMaxWidth()
-                        .solidCard(RoundedCornerShape(32.dp))
-                        .padding(horizontal = 24.dp, vertical = 34.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Box(
-                        Modifier.size(64.dp).clip(CircleShape).background(tk.fieldBg),
-                        contentAlignment = Alignment.Center,
-                    ) { StrokeIcon(Icons.globe, tk.accent, 30.dp, strokeWidth = 1.9f) }
-                    Spacer(Modifier.height(14.dp))
-                    Text(
-                        when {
-                            query.isNotBlank() -> t(lang, "noResults")
-                            chip == "favorites" -> t(lang, "emptyFavTitle")
-                            chip == "recent" -> t(lang, "emptyRecentTitle")
-                            chip in listOf("healthy", "failed", "untested") -> t(lang, "noResults")
-                            else -> t(lang, "emptyMineTitle")
-                        },
-                        color = tk.label, fontSize = 18.sp, fontWeight = FontWeight.Bold,
-                        textAlign = TextAlign.Center,
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        when {
-                            query.isNotBlank() -> t(lang, "noResultsSub")
-                            chip == "favorites" -> t(lang, "emptyFavSub")
-                            chip == "recent" -> t(lang, "emptyRecentSub")
-                            chip in listOf("healthy", "failed", "untested") -> t(lang, "noResultsSub")
-                            chip == "mine" || chip == "all" -> t(lang, "emptyMineSub")
-                            else -> t(lang, "emptyGroupSub")
-                        },
-                        color = tk.label2, fontSize = 14.5.sp, fontWeight = FontWeight.Medium,
-                        textAlign = TextAlign.Center,
-                    )
-                    Spacer(Modifier.height(18.dp))
-                    Row(
-                        Modifier.clip(RoundedCornerShape(999.dp))
-                            .background(Brush.linearGradient(listOf(Color(0xFF2F9DF0), Color(0xFF0A63D8))))
-                            .clickable { actions.onSheet(Sheet.Add) }
-                            .padding(horizontal = 22.dp, vertical = 13.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        StrokeIcon(Icons.plus, Color.White, 18.dp, strokeWidth = 2.6f)
-                        Text(t(lang, "addConfig"), color = Color.White, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
-                    }
+    }
+    val grouped by remember(visible) {
+        derivedStateOf { visible.groupBy { it.groupId.ifEmpty { it.group } } }
+    }
+    val chipCounts by remember(chips) {
+        derivedStateOf {
+            chips.associate { (id, _) ->
+                id to when {
+                    id == "all" -> configs.size
+                    id == "favorites" -> configs.count { it.favorite }
+                    id == "recent" -> configs.count { it.lastUsedAt > 0 }
+                    id == "healthy" -> configs.count { it.pingMs != null }
+                    id == "failed" -> configs.count { it.pingMs == null && it.lastTestAt > 0 }
+                    id == "untested" -> configs.count { it.lastTestAt == 0L }
+                    id == "mine" -> configs.count { it.groupId.isEmpty() && it.group.isEmpty() }
+                    else -> subscriptions.firstOrNull { it.id == id.removePrefix("sub:") }
+                        ?.let { sub -> configs.count { inGroup(it, sub) } } ?: 0
                 }
             }
         }
-        grouped.forEach { (groupKey, list) ->
-            val sub = subscriptions.firstOrNull { it.id == groupKey }
-            val title = when {
-                sub != null -> sub.name
-                list.firstOrNull()?.group?.isNotEmpty() == true -> list.first().group
-                else -> t(lang, "myConfigs")
-            }
-            item(key = "head-$groupKey") {
+    }
+
+    fun exitSelection() {
+        selectionMode = false
+        checkedIds.clear()
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        LazyColumn(
+            Modifier.fillMaxSize().padding(horizontal = 4.dp)
+                .padding(bottom = if (selectionMode) 190.dp else 118.dp),
+        ) {
+            item(key = "servers-header") {
                 Row(
-                    Modifier.fillMaxWidth().padding(start = 6.dp, top = 16.dp, bottom = 8.dp),
+                    Modifier.fillMaxWidth().padding(top = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        title, color = tk.section, fontSize = 14.5.sp,
-                        fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f),
-                    )
-                    Text(
-                        Strings.num(lang, list.size), color = tk.label3,
-                        fontSize = 12.5.sp, fontWeight = FontWeight.Bold,
-                    )
-                    if (sub != null) {
-                        Spacer(Modifier.width(10.dp))
+                    if (selectionMode) {
+                        Text(
+                            "${Strings.num(lang, checkedIds.size)} ${t(lang, "selectedCount")}",
+                            color = tk.label, fontSize = 24.sp,
+                            fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f),
+                        )
+                        GlassCircleButton(Icons.check, t(lang, "selectAll")) {
+                            checkedIds.clear()
+                            checkedIds.addAll(visible.map { it.id })
+                        }
+                        Spacer(Modifier.width(9.dp))
+                        GlassCircleButton(Icons.close, t(lang, "clearSelection")) {
+                            exitSelection()
+                        }
+                    } else {
+                        Text(
+                            t(lang, "servers"), color = tk.label, fontSize = 34.sp,
+                            fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f),
+                        )
+                        GlassCircleButton(Icons.sort, t(lang, "sortBy")) {
+                            actions.onSheet(
+                                Sheet.Select(
+                                    t(lang, "sortBy"),
+                                    listOf(
+                                        "ping" to t(lang, "sortPing"),
+                                        "recent" to t(lang, "sortRecent"),
+                                        "name" to t(lang, "sortName"),
+                                        "protocol" to t(lang, "sortProtocol"),
+                                        "lastTest" to t(lang, "sortLastTest"),
+                                    ),
+                                    sort,
+                                ) { v -> sort = v }
+                            )
+                        }
+                        Spacer(Modifier.width(9.dp))
+                        GlassCircleButton(Icons.plus, t(lang, "addConfig")) {
+                            actions.onSheet(Sheet.Add)
+                        }
+                        Spacer(Modifier.width(9.dp))
+                        GlassCircleButton(Icons.dots, t(lang, "moreActions")) {
+                            actions.onSheet(Sheet.More)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(tk.fieldBg)
+                        .padding(horizontal = 14.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(9.dp),
+                ) {
+                    StrokeIcon(Icons.search, tk.label3, 18.dp, strokeWidth = 2.2f)
+                    Box(Modifier.weight(1f)) {
+                        if (query.isEmpty()) Text(
+                            t(lang, "searchServers"), color = tk.label3, fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        BasicTextField(
+                            value = query, onValueChange = { query = it },
+                            textStyle = TextStyle(
+                                color = tk.label, fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium,
+                            ),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().semantics {
+                                contentDescription = t(lang, "searchServers")
+                            },
+                        )
+                    }
+                    if (query.isNotEmpty()) Box(
+                        Modifier.size(48.dp)
+                            .semantics {
+                                contentDescription = t(lang, "cancel")
+                                role = Role.Button
+                            }
+                            .clickable { query = "" },
+                        contentAlignment = Alignment.Center,
+                    ) { StrokeIcon(Icons.close, tk.label2, 15.dp, strokeWidth = 2.4f) }
+                }
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    chips.forEach { (id, label) ->
+                        val count = chipCounts[id] ?: 0
+                        val on = chip == id
+                        // 48dp invisible target, approved visual height inside.
                         Box(
-                            Modifier.size(30.dp).clip(CircleShape)
-                                .clickable { actions.onFetchSub(sub) },
+                            Modifier.height(48.dp)
+                                .semantics {
+                                    contentDescription = label
+                                    role = Role.Tab
+                                    selected = on
+                                }
+                                .clickable { onChip(id) },
                             contentAlignment = Alignment.Center,
-                        ) { StrokeIcon(Icons.refresh, tk.accent, 16.dp, strokeWidth = 2.2f) }
+                        ) {
+                            Row(
+                                Modifier.clip(RoundedCornerShape(999.dp))
+                                    .background(
+                                        if (on) Brush.linearGradient(
+                                            listOf(Color(0xFF2F9DF0), Color(0xFF0A63D8))
+                                        ) else Brush.linearGradient(
+                                            listOf(tk.fieldBg, tk.fieldBg)
+                                        )
+                                    )
+                                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    label,
+                                    color = if (on) Color.White else tk.label2,
+                                    fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                )
+                                Text(
+                                    Strings.num(lang, count),
+                                    color = if (on) Color.White.copy(alpha = 0.75f) else tk.label3,
+                                    fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+            }
+            if (visible.isEmpty()) {
+                item(key = "servers-empty") {
+                    Column(
+                        Modifier.fillMaxWidth()
+                            .solidCard(RoundedCornerShape(32.dp))
+                            .padding(horizontal = 24.dp, vertical = 34.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Box(
+                            Modifier.size(64.dp).clip(CircleShape).background(tk.fieldBg),
+                            contentAlignment = Alignment.Center,
+                        ) { StrokeIcon(Icons.globe, tk.accent, 30.dp, strokeWidth = 1.9f) }
+                        Spacer(Modifier.height(14.dp))
+                        Text(
+                            when {
+                                query.isNotBlank() -> t(lang, "noResults")
+                                chip == "favorites" -> t(lang, "emptyFavTitle")
+                                chip == "recent" -> t(lang, "emptyRecentTitle")
+                                chip in listOf("healthy", "failed", "untested") ->
+                                    t(lang, "noResults")
+                                else -> t(lang, "emptyMineTitle")
+                            },
+                            color = tk.label, fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            when {
+                                query.isNotBlank() -> t(lang, "noResultsSub")
+                                chip == "favorites" -> t(lang, "emptyFavSub")
+                                chip == "recent" -> t(lang, "emptyRecentSub")
+                                chip in listOf("healthy", "failed", "untested") ->
+                                    t(lang, "noResultsSub")
+                                chip == "mine" || chip == "all" -> t(lang, "emptyMineSub")
+                                else -> t(lang, "emptyGroupSub")
+                            },
+                            color = tk.label2, fontSize = 14.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            textAlign = TextAlign.Center,
+                        )
+                        Spacer(Modifier.height(18.dp))
+                        Row(
+                            Modifier.heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(
+                                    Brush.linearGradient(
+                                        listOf(Color(0xFF2F9DF0), Color(0xFF0A63D8))
+                                    )
+                                )
+                                .semantics {
+                                    contentDescription = t(lang, "addConfig")
+                                    role = Role.Button
+                                }
+                                .clickable { actions.onSheet(Sheet.Add) }
+                                .padding(horizontal = 22.dp, vertical = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            StrokeIcon(Icons.plus, Color.White, 18.dp, strokeWidth = 2.6f)
+                            Text(
+                                t(lang, "addConfig"), color = Color.White,
+                                fontSize = 15.5.sp, fontWeight = FontWeight.Bold,
+                            )
+                        }
                     }
                 }
             }
-            item(key = "group-$groupKey") {
-                Column(
-                    Modifier.fillMaxWidth()
-                        .solidCard(RoundedCornerShape(28.dp))
-                        .padding(vertical = 4.dp),
-                ) {
-                    list.forEachIndexed { i, cfg ->
-                        if (i > 0) Box(
-                            Modifier.fillMaxWidth().padding(start = 64.dp, end = 16.dp)
-                                .height(0.5.dp).background(tk.hairline)
+            grouped.forEach { (groupKey, list) ->
+                val sub = subscriptions.firstOrNull { it.id == groupKey }
+                val title = when {
+                    sub != null -> sub.name
+                    list.firstOrNull()?.group?.isNotEmpty() == true -> list.first().group
+                    else -> t(lang, "myConfigs")
+                }
+                val warning = sub?.let { subscriptionWarning(lang, it) }
+                item(key = "head-$groupKey") {
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .padding(start = 6.dp, top = 16.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                title, color = tk.section, fontSize = 14.5.sp,
+                                fontWeight = FontWeight.Bold, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (warning != null) Text(
+                                warning, color = tk.red, fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                        Text(
+                            Strings.num(lang, list.size), color = tk.label3,
+                            fontSize = 12.5.sp, fontWeight = FontWeight.Bold,
                         )
-                        ServerRow(lang, cfg, selected = cfg.id == selectedId, actions)
+                        if (sub != null) {
+                            Box(
+                                Modifier.size(48.dp)
+                                    .semantics {
+                                        contentDescription = t(lang, "updateSubAction")
+                                        role = Role.Button
+                                    }
+                                    .clickable { actions.onFetchSub(sub) },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                StrokeIcon(
+                                    Icons.refresh, tk.accent, 16.dp, strokeWidth = 2.2f,
+                                )
+                            }
+                        }
+                    }
+                }
+                itemsIndexed(list, key = { _, cfg -> cfg.id }) { index, cfg ->
+                    ServerRow(
+                        lang, cfg,
+                        selected = cfg.id == selectedId,
+                        selectionMode = selectionMode,
+                        checked = cfg.id in checkedIds,
+                        isFirst = index == 0,
+                        isLast = index == list.lastIndex,
+                        actions = actions,
+                        onTap = {
+                            if (selectionMode) {
+                                if (cfg.id in checkedIds) checkedIds.remove(cfg.id)
+                                else checkedIds.add(cfg.id)
+                            } else {
+                                actions.onServerTap(cfg)
+                            }
+                        },
+                        onLongPress = {
+                            if (!selectionMode) {
+                                selectionMode = true
+                                checkedIds.clear()
+                                checkedIds.add(cfg.id)
+                            }
+                        },
+                    )
+                }
+            }
+            item(key = "servers-end") { Spacer(Modifier.height(20.dp)) }
+        }
+
+        if (selectionMode) {
+            Row(
+                Modifier.align(Alignment.BottomCenter)
+                    .padding(bottom = 104.dp, start = 8.dp, end = 8.dp)
+                    .fillMaxWidth()
+                    .liquidGlass(RoundedCornerShape(999.dp), surface = tk.sheetBg)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceEvenly,
+            ) {
+                SelectionAction(Icons.star, t(lang, "favoriteSelected"), tk) {
+                    checkedIds.forEach { id ->
+                        val idx = configs.indexOfFirst { it.id == id }
+                        if (idx >= 0) configs[idx] = configs[idx].copy(favorite = true)
+                    }
+                    actions.onPersist()
+                    exitSelection()
+                }
+                SelectionAction(Icons.share, t(lang, "shareSelected"), tk) {
+                    val links = configs.filter { it.id in checkedIds }
+                        .joinToString("\n") { it.link }
+                    if (links.isNotBlank()) {
+                        val send = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, links)
+                        }
+                        ctx.startActivity(
+                            Intent.createChooser(send, t(lang, "shareSelected"))
+                        )
+                    }
+                    exitSelection()
+                }
+                SelectionAction(Icons.copy, t(lang, "exportClip"), tk) {
+                    copyToClipboard(
+                        ctx,
+                        configs.filter { it.id in checkedIds }
+                            .joinToString("\n") { it.link },
+                    )
+                    actions.onToast(t(lang, "exported"))
+                    exitSelection()
+                }
+                SelectionAction(Icons.trash, t(lang, "deleteSelected"), tk, danger = true) {
+                    val snapshot = configs.toList()
+                    val removedIds = checkedIds.toSet()
+                    configs.removeAll { it.id in removedIds }
+                    actions.onPersist()
+                    exitSelection()
+                    actions.onToastUndo(t(lang, "deletedOne")) {
+                        configs.clear()
+                        configs.addAll(snapshot)
+                        actions.onPersist()
                     }
                 }
             }
         }
-        item { Spacer(Modifier.height(20.dp)) }
     }
 }
 
 @Composable
-private fun GlassCircleButton(icon: List<String>, onClick: () -> Unit) {
-    val tk = LocalTokens.current
+private fun SelectionAction(
+    icon: List<String>, label: String, tk: Tokens,
+    danger: Boolean = false, onClick: () -> Unit,
+) {
     Box(
-        Modifier.size(43.dp)
-            .liquidGlass(
-                CircleShape,
-                surface = if (tk.dark) Color(0xFF344262).copy(alpha = 0.42f)
-                else Color.White.copy(alpha = 0.36f),
-                lensHeight = 10.dp, lensAmount = 20.dp,
-            )
+        Modifier.size(48.dp)
+            .semantics { contentDescription = label; role = Role.Button }
             .clickable { onClick() },
         contentAlignment = Alignment.Center,
-    ) { StrokeIcon(icon, tk.label, 21.dp, strokeWidth = 2.5f) }
+    ) {
+        StrokeIcon(icon, if (danger) tk.red else tk.accent, 21.dp, strokeWidth = 2.3f)
+    }
 }
 
 @Composable
-private fun ServerRow(lang: String, cfg: ServerConfig, selected: Boolean, actions: Actions) {
+private fun GlassCircleButton(
+    icon: List<String>, label: String = "", onClick: () -> Unit,
+) {
     val tk = LocalTokens.current
-    Row(
-        Modifier.fillMaxWidth()
-            .background(if (selected) tk.rowSelected else Color.Transparent)
-            .clickable { actions.onSelect(if (selected) null else cfg.id) }
-            .padding(horizontal = 12.dp, vertical = 9.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Box {
-            FlagBadge(cfg, 38.dp)
-            Box(
-                Modifier.size(12.dp).align(Alignment.BottomEnd).clip(CircleShape)
-                    .background(
-                        when {
-                            cfg.pingMs != null && cfg.pingMs!! < 350 -> tk.green
-                            cfg.pingMs != null -> tk.amber
-                            cfg.lastTestAt > 0 -> tk.red
-                            else -> tk.label3
-                        }
-                    )
-                    .border(2.5.dp, tk.sheetBg, CircleShape)
-            )
-        }
-        Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    cfg.name, color = tk.label, fontSize = 15.5.sp, fontWeight = FontWeight.Bold,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                if (cfg.favorite) {
-                    Spacer(Modifier.width(5.dp))
-                    StrokeIcon(Icons.star, tk.amber, 14.dp, strokeWidth = 2.2f, filled = true)
-                }
+    Box(
+        Modifier.size(48.dp)
+            .semantics {
+                if (label.isNotBlank()) contentDescription = label
+                role = Role.Button
             }
-            Text(
-                cfg.protocol + (ConfigParser.hostOf(cfg.link).takeIf { it.isNotBlank() }
-                    ?.let { " · $it" } ?: "") + when {
-                    cfg.pingMs == null && cfg.lastTestAt > 0 -> " · ${t(lang, "pingFailed")}"
-                    cfg.lastTestAt == 0L -> " · ${t(lang, "neverTested")}"
-                    else -> ""
-                },
-                color = if (cfg.pingMs == null && cfg.lastTestAt > 0) tk.red else tk.label2,
-                fontSize = 12.5.sp, fontWeight = FontWeight.Medium,
-                maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
-        }
-        if (selected) StrokeIcon(Icons.check, tk.accent, 20.dp, strokeWidth = 2.6f)
-        Text(
-            cfg.pingMs?.let { "\u2066${Strings.num(lang, it)} ms\u2069" } ?: "—",
-            color = cfg.pingMs?.let { pingColor(tk, it) }
-                ?: if (cfg.lastTestAt > 0) tk.red else tk.label3,
-            fontSize = 14.5.sp, fontWeight = FontWeight.Bold,
-        )
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center,
+    ) {
         Box(
-            Modifier.size(width = 36.dp, height = 44.dp).clip(RoundedCornerShape(14.dp))
-                .clickable { actions.onSheet(Sheet.ConfigMenu(cfg)) },
+            Modifier.size(43.dp)
+                .liquidGlass(
+                    CircleShape,
+                    surface = if (tk.dark) Color(0xFF344262).copy(alpha = 0.42f)
+                    else Color.White.copy(alpha = 0.36f),
+                    lensHeight = 10.dp, lensAmount = 20.dp,
+                ),
             contentAlignment = Alignment.Center,
-        ) { StrokeIcon(Icons.dots, tk.label2, 20.dp, strokeWidth = 2.6f) }
+        ) { StrokeIcon(icon, tk.label, 21.dp, strokeWidth = 2.5f) }
     }
 }
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun ServerRow(
+    lang: String,
+    cfg: ServerConfig,
+    selected: Boolean,
+    actions: Actions,
+    selectionMode: Boolean = false,
+    checked: Boolean = false,
+    isFirst: Boolean = true,
+    isLast: Boolean = true,
+    onTap: () -> Unit = { actions.onServerTap(cfg) },
+    onLongPress: () -> Unit = {},
+) {
+    val tk = LocalTokens.current
+    val shape = RoundedCornerShape(
+        topStart = if (isFirst) 28.dp else 0.dp,
+        topEnd = if (isFirst) 28.dp else 0.dp,
+        bottomStart = if (isLast) 28.dp else 0.dp,
+        bottomEnd = if (isLast) 28.dp else 0.dp,
+    )
+    val host = remember(cfg.link) { cachedHost(cfg.link) }
+    Column(
+        Modifier.fillMaxWidth().clip(shape).background(tk.cardSurface)
+    ) {
+        Row(
+            Modifier.fillMaxWidth()
+                .background(
+                    when {
+                        selectionMode && checked -> tk.rowSelected
+                        selected -> tk.rowSelected
+                        else -> Color.Transparent
+                    }
+                )
+                .semantics {
+                    contentDescription = listOf(
+                        cfg.name, cfg.protocol, host,
+                        cfg.pingMs?.let { "$it ms" } ?: "",
+                    ).filter { it.isNotBlank() }.joinToString(", ")
+                    role = if (selectionMode) Role.Checkbox else Role.Button
+                    this.selected = if (selectionMode) checked else false
+                }
+                .combinedClickable(
+                    onClick = onTap,
+                    onLongClick = onLongPress,
+                )
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (selectionMode) {
+                Box(
+                    Modifier.size(28.dp).clip(CircleShape)
+                        .background(if (checked) tk.accent else tk.fieldBg),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (checked) {
+                        StrokeIcon(Icons.check, Color.White, 16.dp, strokeWidth = 2.8f)
+                    }
+                }
+            } else {
+                Box {
+                    FlagBadge(cfg, 38.dp)
+                    Box(
+                        Modifier.size(12.dp).align(Alignment.BottomEnd).clip(CircleShape)
+                            .background(
+                                when {
+                                    cfg.pingMs != null && cfg.pingMs!! < 350 -> tk.green
+                                    cfg.pingMs != null -> tk.amber
+                                    cfg.lastTestAt > 0 -> tk.red
+                                    else -> tk.label3
+                                }
+                            )
+                            .border(2.5.dp, tk.sheetBg, CircleShape)
+                    )
+                }
+            }
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        cfg.name, color = tk.label, fontSize = 15.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (cfg.favorite) {
+                        Spacer(Modifier.width(5.dp))
+                        StrokeIcon(
+                            Icons.star, tk.amber, 14.dp,
+                            strokeWidth = 2.2f, filled = true,
+                        )
+                    }
+                }
+                Text(
+                    cfg.protocol + (host.takeIf { it.isNotBlank() }
+                        ?.let { " · $it" } ?: "") + when {
+                        cfg.pingMs == null && cfg.lastTestAt > 0 ->
+                            " · ${t(lang, "pingFailed")}"
+                        cfg.lastTestAt == 0L -> " · ${t(lang, "neverTested")}"
+                        else -> ""
+                    },
+                    color = if (cfg.pingMs == null && cfg.lastTestAt > 0) {
+                        tk.red
+                    } else tk.label2,
+                    fontSize = 12.5.sp, fontWeight = FontWeight.Medium,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (selected && !selectionMode) {
+                StrokeIcon(Icons.check, tk.accent, 20.dp, strokeWidth = 2.6f)
+            }
+            Text(
+                cfg.pingMs?.let { "\u2066${Strings.num(lang, it)} ms\u2069" } ?: "—",
+                color = cfg.pingMs?.let { pingColor(tk, it) }
+                    ?: if (cfg.lastTestAt > 0) tk.red else tk.label3,
+                fontSize = 14.5.sp, fontWeight = FontWeight.Bold,
+            )
+            if (!selectionMode) {
+                Box(
+                    Modifier.size(48.dp)
+                        .semantics {
+                            contentDescription = t(lang, "moreActions")
+                            role = Role.Button
+                        }
+                        .clickable { actions.onSheet(Sheet.ConfigMenu(cfg)) },
+                    contentAlignment = Alignment.Center,
+                ) { StrokeIcon(Icons.dots, tk.label2, 20.dp, strokeWidth = 2.6f) }
+            }
+        }
+        if (!isLast) {
+            Box(
+                Modifier.fillMaxWidth().padding(start = 64.dp, end = 16.dp)
+                    .height(0.5.dp).background(tk.hairline)
+            )
+        }
+    }
+}
+
+internal val LocalSettingsQuery = staticCompositionLocalOf { "" }
 
 @Composable
 internal fun SettingsScreen(
@@ -1858,12 +2848,20 @@ internal fun SettingsScreen(
     settings: Settings,
     subscriptions: MutableList<SubscriptionGroup>,
     actions: Actions,
+    performanceMode: Boolean = false,
+    secureScreen: Boolean = false,
+    resetTick: Int = 0,
 ) {
     val ctx = LocalContext.current
     val tk = LocalTokens.current
     val scope = rememberCoroutineScope()
     fun upd(block: Settings.() -> Unit) = actions.onUpdateSettings(block)
+    var settingsQuery by rememberSaveable { mutableStateOf("") }
+    var autoUpdate by remember(resetTick) {
+        mutableStateOf(Store.prefs(ctx).getBoolean("autoUpdateCheck", true))
+    }
 
+    CompositionLocalProvider(LocalSettingsQuery provides settingsQuery.trim().lowercase()) {
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState())
             .padding(horizontal = 4.dp).padding(bottom = 118.dp),
@@ -1872,6 +2870,41 @@ internal fun SettingsScreen(
             t(lang, "settings"), color = tk.label, fontSize = 34.sp,
             fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(top = 8.dp),
         )
+        Spacer(Modifier.height(12.dp))
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(18.dp)).background(tk.fieldBg)
+                .padding(horizontal = 14.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(9.dp),
+        ) {
+            StrokeIcon(Icons.search, tk.label3, 18.dp, strokeWidth = 2.2f)
+            Box(Modifier.weight(1f)) {
+                if (settingsQuery.isEmpty()) Text(
+                    t(lang, "settingsSearch"), color = tk.label3, fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+                BasicTextField(
+                    value = settingsQuery, onValueChange = { settingsQuery = it },
+                    textStyle = TextStyle(
+                        color = tk.label, fontSize = 15.sp, fontWeight = FontWeight.Medium,
+                    ),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().semantics {
+                        contentDescription = t(lang, "settingsSearch")
+                    },
+                )
+            }
+            if (settingsQuery.isNotEmpty()) Box(
+                Modifier.size(48.dp)
+                    .semantics {
+                        contentDescription = t(lang, "cancel")
+                        role = Role.Button
+                    }
+                    .clickable { settingsQuery = "" },
+                contentAlignment = Alignment.Center,
+            ) { StrokeIcon(Icons.close, tk.label2, 15.dp, strokeWidth = 2.4f) }
+        }
 
         /* ----- Connection ----- */
         SectionLabel(t(lang, "connection"))
@@ -1885,13 +2918,13 @@ internal fun SettingsScreen(
                         t(lang, "protocol"),
                         listOf(
                             "auto" to t(lang, "auto"),
-                            "tor" to "Tor",
-                            "psiphon" to "Psiphon",
+                            "tor" to "Tor · ${t(lang, "soon")}",
+                            "psiphon" to "Psiphon · ${t(lang, "soon")}",
                             "wireguard" to "WireGuard",
-                            "masque" to "Masque",
-                            "masque-h2" to "Masque H2",
-                            "masque-h3" to "Masque H3",
-                            "warp" to "Warp in Warp",
+                            "masque" to "Masque · ${t(lang, "soon")}",
+                            "masque-h2" to "Masque H2 · ${t(lang, "soon")}",
+                            "masque-h3" to "Masque H3 · ${t(lang, "soon")}",
+                            "warp" to "Warp in Warp · ${t(lang, "soon")}",
                         ),
                         settings.protocol,
                     ) { v ->
@@ -1927,7 +2960,8 @@ internal fun SettingsScreen(
             ) { v -> upd { failover = v } }
             SettingRow(
                 Icons.globe, Color(0xFF0AA5C4), "DNS", t(lang, "dnsSub"),
-                value = settings.customDns,
+                value = Store.prefs(ctx).getString("dnsServers", null)
+                    ?.takeIf { it.isNotBlank() } ?: settings.customDns,
             ) { actions.onDialog(Dlg.Dns) }
             SettingRow(
                 Icons.bars, Color(0xFF5E5CE6), t(lang, "ipVersion"), t(lang, "ipVersionSub"),
@@ -2017,11 +3051,14 @@ internal fun SettingsScreen(
                             SimpleDateFormat("MM-dd HH:mm", Locale.US).format(Date(sub.lastUpdateAt)),
                         )
                     } else ""
+                    val warning = subscriptionWarning(lang, sub)
                     SettingRow(
                         Icons.refresh, Color(0xFF30B0C7), sub.name,
-                        listOf(traffic, expiry, updated).filter { it.isNotBlank() }
+                        listOf(warning ?: "", traffic, expiry, updated)
+                            .filter { it.isNotBlank() }
                             .joinToString(" · "),
                         value = "",
+                        warning = warning != null,
                     ) { actions.onFetchSub(sub) }
                 }
                 SettingRow(
@@ -2037,7 +3074,9 @@ internal fun SettingsScreen(
         /* ----- Appearance ----- */
         SectionLabel(t(lang, "appearance"))
         SettingsGroup {
-            Column(Modifier.padding(horizontal = 20.dp, vertical = 15.dp)) {
+            if (settingsQuery.isBlank() ||
+                "theme appearance تم ظاهر".contains(settingsQuery.trim().lowercase())
+            ) Column(Modifier.padding(horizontal = 20.dp, vertical = 15.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
                         Modifier.size(36.dp).clip(RoundedCornerShape(11.dp))
@@ -2082,6 +3121,14 @@ internal fun SettingsScreen(
                 Icons.haptic, Color(0xFFE8890C), t(lang, "haptic"), t(lang, "hapticSub"),
                 settings.haptic,
             ) { v -> upd { haptic = v } }
+            SettingToggleRow(
+                Icons.gauge, Color(0xFF34C759), t(lang, "performanceMode"),
+                t(lang, "performanceModeSub"), performanceMode,
+            ) { v -> actions.onPerformanceMode(v) }
+            SettingToggleRow(
+                Icons.lock, Color(0xFF5E5CE6), t(lang, "secureScreen"),
+                t(lang, "secureScreenSub"), secureScreen,
+            ) { v -> actions.onSecureScreen(v) }
         }
 
         /* ----- Tools ----- */
@@ -2089,62 +3136,73 @@ internal fun SettingsScreen(
         SettingsGroup {
             SettingRow(Icons.globe, Color(0xFF0A63D8), t(lang, "exitIp"), t(lang, "exitIpSub"), "") {
                 scope.launch {
-                    actions.onSheet(Sheet.Info(t(lang, "exitIp"), t(lang, "running")))
-                    val body = runTool { exitIpText() }
+                    actions.onSheet(
+                        Sheet.Info(t(lang, "exitIp"), t(lang, "running"), copyable = false)
+                    )
+                    val body = runTool(lang) { exitIpText(lang) }
                     actions.onSheet(Sheet.Info(t(lang, "exitIp"), body))
                 }
             }
             SettingRow(Icons.shieldCheck, Color(0xFF34C759), t(lang, "leakCheck"), t(lang, "leakCheckSub"), "") {
                 scope.launch {
-                    actions.onSheet(Sheet.Info(t(lang, "leakCheck"), t(lang, "running")))
-                    val body = runTool { leakText(lang, settings) }
+                    actions.onSheet(
+                        Sheet.Info(t(lang, "leakCheck"), t(lang, "running"), copyable = false)
+                    )
+                    val body = runTool(lang) { leakText(lang, settings) }
                     actions.onSheet(Sheet.Info(t(lang, "leakCheck"), body))
                 }
             }
             SettingRow(Icons.gauge, Color(0xFFE8890C), t(lang, "speedTest"), t(lang, "speedTestSub"), "") {
                 scope.launch {
-                    actions.onSheet(Sheet.Info(t(lang, "speedTest"), t(lang, "running")))
-                    val body = runTool { speedText(lang) }
+                    actions.onSheet(
+                        Sheet.Info(t(lang, "speedTest"), t(lang, "running"), copyable = false)
+                    )
+                    val body = runTool(lang) { speedText(lang) }
                     actions.onSheet(Sheet.Info(t(lang, "speedTest"), body))
                 }
             }
             SettingRow(Icons.pulse, Color(0xFF30B0C7), t(lang, "pingTest"), t(lang, "pingTestSub"), "") {
                 scope.launch {
-                    actions.onSheet(Sheet.Info(t(lang, "pingTest"), t(lang, "running")))
-                    val body = runTool { pingText(lang) }
+                    actions.onSheet(
+                        Sheet.Info(t(lang, "pingTest"), t(lang, "running"), copyable = false)
+                    )
+                    val body = runTool(lang) { pingText(lang) }
                     actions.onSheet(Sheet.Info(t(lang, "pingTest"), body))
                 }
             }
             SettingRow(Icons.listIcon, Color(0xFF7D5AE0), t(lang, "connLog"), t(lang, "connLogSub"), "") {
-                val sessions = Store.loadSessions(ctx)
-                val history = Store.usageHistory(ctx).filter { it.second > 0 }.takeLast(7)
-                val body = buildList {
-                    if (sessions.isEmpty()) add(t(lang, "logEmpty"))
-                    else sessions.forEach { (name, at) ->
-                        val when_ = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(at))
-                        add("$name · ${Strings.num(lang, when_)}")
+                scope.launch {
+                    val body = withContext(Dispatchers.IO) {
+                        val sessions = Store.loadSessions(ctx)
+                        val history = Store.usageHistory(ctx)
+                            .filter { it.second > 0 }.takeLast(7)
+                        buildList {
+                            if (sessions.isEmpty()) add(t(lang, "logEmpty"))
+                            else sessions.forEach { (name, at) ->
+                                val when_ = SimpleDateFormat(
+                                    "yyyy-MM-dd HH:mm",
+                                    if (lang == "fa") Locale("fa") else Locale.US,
+                                ).format(Date(at))
+                                add("$name · ${Strings.num(lang, when_)}")
+                            }
+                            if (history.isNotEmpty()) {
+                                add("")
+                                history.forEach { (day, bytes) ->
+                                    add("${Strings.num(lang, day)} · ${fmtBytes(lang, bytes)}")
+                                }
+                            }
+                        }.joinToString("\n")
                     }
-                    if (history.isNotEmpty()) {
-                        add("")
-                        history.forEach { (day, bytes) ->
-                            add("${Strings.num(lang, day)} · ${fmtBytes(lang, bytes)}")
-                        }
-                    }
-                }.joinToString("\n")
-                actions.onSheet(Sheet.Info(t(lang, "connLog"), body))
+                    actions.onSheet(Sheet.Info(t(lang, "connLog"), body))
+                }
             }
             SettingRow(Icons.pulse, Color(0xFF30B0C7), t(lang, "diagnostics"), t(lang, "diagnosticsSub"), "") {
-                val connected = VpnState.state.value == ConnState.CONNECTED
-                val body = listOf(
-                    "${t(lang, "diagApp")}: ${Updater.currentVersionName(ctx)} (${Updater.currentVersionCode(ctx)})",
-                    "${t(lang, "diagCore")}: Xray-core",
-                    "${t(lang, "diagService")}: ${VpnState.state.value}" +
-                        (VpnState.errorStage.value?.let { " · ${t(lang, "errorStage")}: $it" } ?: ""),
-                    "${t(lang, "diagDns")}: ${settings.customDns} · ${if (connected) t(lang, "diagTunnel") else t(lang, "diagDirect")}",
-                    "${t(lang, "diagRoute")}: ${settings.routingMode}",
-                    "${t(lang, "diagNet")}: ${settings.ipVersion}",
-                ).joinToString("\n")
-                actions.onSheet(Sheet.Info(t(lang, "diagnostics"), body))
+                scope.launch {
+                    val body = withContext(Dispatchers.IO) {
+                        diagnosticsText(ctx, lang, settings, subscriptions)
+                    }
+                    actions.onSheet(Sheet.Info(t(lang, "diagnostics"), body))
+                }
             }
         }
 
@@ -2163,18 +3221,7 @@ internal fun SettingsScreen(
             SettingRow(Icons.refresh, Color(0xFF8E8E93), t(lang, "resetSettings"), t(lang, "resetSettingsSub"), "") {
                 actions.onDialog(
                     Dlg.Confirm(t(lang, "resetTitle"), t(lang, "resetText"), t(lang, "resetSettings")) {
-                        upd {
-                            val keepTheme = theme; val keepLang = language
-                            val d = Settings()
-                            protocol = d.protocol; autoConnect = d.autoConnect
-                            killSwitch = d.killSwitch; splitTunneling = d.splitTunneling
-                            splitApps = mutableSetOf(); smartFast = d.smartFast
-                            failover = d.failover; haptic = d.haptic; customDns = d.customDns
-                            ipVersion = d.ipVersion; updateIntervalHours = d.updateIntervalHours
-                            sniffing = d.sniffing; mux = d.mux; fragment = d.fragment
-                            routingMode = d.routingMode; theme = keepTheme; language = keepLang
-                        }
-                        actions.onToast(t(lang, "resetDone"))
+                        actions.onResetSettings()
                     }
                 )
             }
@@ -2184,8 +3231,7 @@ internal fun SettingsScreen(
             ) {
                 actions.onDialog(
                     Dlg.Confirm(t(lang, "clearTitle"), t(lang, "clearText"), t(lang, "clearData")) {
-                        Store.clearAll(ctx)
-                        actions.onToast(t(lang, "cleared"))
+                        actions.onClearAll()
                     }
                 )
             }
@@ -2206,14 +3252,51 @@ internal fun SettingsScreen(
                 Icons.refresh, Color(0xFF34C759), t(lang, "checkUpdate"),
                 "GitHub · MrtinMlr/pronet", "",
             ) { actions.onCheckUpdate() }
+            SettingToggleRow(
+                Icons.refresh, Color(0xFF30B0C7), t(lang, "autoUpdate"),
+                t(lang, "autoUpdateSub"), autoUpdate,
+            ) { v ->
+                autoUpdate = v
+                Store.prefs(ctx).edit().putBoolean("autoUpdateCheck", v).apply()
+            }
             SettingRow(Icons.lock, Color(0xFF5E5CE6), t(lang, "privacy"), t(lang, "privacySub"), "") {
                 actions.onSheet(Sheet.Info(t(lang, "privacy"), t(lang, "privacyText")))
+            }
+            SettingRow(
+                Icons.globe, Color(0xFF0AA5C4), t(lang, "thirdParties"),
+                "GitHub · ipify/ipapi · Cloudflare · DNS", "",
+            ) {
+                actions.onSheet(Sheet.Info(t(lang, "thirdParties"), t(lang, "privacyText")))
             }
             SettingRow(Icons.chat, Color(0xFF0AA5C4), t(lang, "feedback"), t(lang, "feedbackSub"), "") {
                 ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/ProNety")))
             }
-            SettingRow(Icons.pulse, Color(0xFF8E8E93), t(lang, "backendStatus"), t(lang, "backendSub"), "") {
+            SettingRow(
+                Icons.pulse, Color(0xFF8E8E93), t(lang, "backendStatus"),
+                "${t(lang, "backendSub")} · ${t(lang, "soon")}", t(lang, "soon"),
+            ) {
                 actions.onSheet(Sheet.Info(t(lang, "backendStatus"), t(lang, "backendSub")))
+            }
+        }
+        if (settingsQuery.isNotBlank()) {
+            val searchable = listOf(
+                "protocol", "autoConnect", "killSwitch", "split", "smartFast",
+                "failover", "dnsSub", "ipVersion", "sniffing", "mux", "fragment",
+                "routing", "update", "subStatus", "theme", "language", "haptic",
+                "performanceMode", "secureScreen", "exitIp", "leakCheck",
+                "speedTest", "pingTest", "connLog", "diagnostics",
+                "exportSettings", "backup", "restore", "resetSettings",
+                "clearData", "aboutRow", "checkUpdate", "autoUpdate",
+                "privacy", "thirdParties", "feedback", "backendStatus",
+            ).joinToString(" ") { t(lang, it) } +
+                " DNS " + subscriptions.joinToString(" ") { it.name }
+            if (!searchable.lowercase().contains(settingsQuery.trim().lowercase())) {
+                Text(
+                    t(lang, "noSettingsResults"), color = tk.label2,
+                    fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 28.dp),
+                )
             }
         }
         Spacer(Modifier.height(28.dp))
@@ -2223,6 +3306,7 @@ internal fun SettingsScreen(
             textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth(),
         )
     }
+    }
 }
 
 internal fun fmtBytes(lang: String, b: Long): String =
@@ -2231,11 +3315,12 @@ internal fun fmtBytes(lang: String, b: Long): String =
 private fun protocolLabel(lang: String, v: String): String = when (v) {
     "auto" -> t(lang, "auto")
     "wireguard" -> "WireGuard"
-    else -> v
+    else -> "$v · ${t(lang, "soon")}"
 }
 
 @Composable
 internal fun SectionLabel(text: String) {
+    if (LocalSettingsQuery.current.isNotEmpty()) return
     val tk = LocalTokens.current
     Text(
         text, color = tk.section, fontSize = 15.sp, fontWeight = FontWeight.Bold,
@@ -2245,22 +3330,35 @@ internal fun SectionLabel(text: String) {
 
 @Composable
 internal fun SettingsGroup(content: @Composable () -> Unit) {
-    val tk = LocalTokens.current
+    val searching = LocalSettingsQuery.current.isNotEmpty()
     Column(
         Modifier.fillMaxWidth()
-            .solidCard(RoundedCornerShape(28.dp))
-            .padding(vertical = 6.dp),
+            .then(
+                if (searching) Modifier
+                else Modifier.solidCard(RoundedCornerShape(28.dp))
+            )
+            .padding(vertical = if (searching) 0.dp else 6.dp),
     ) { content() }
 }
 
 @Composable
 internal fun SettingRow(
     icon: List<String>, iconBg: Color, name: String, sub: String, value: String,
-    danger: Boolean = false, onClick: () -> Unit,
+    danger: Boolean = false, warning: Boolean = false, onClick: () -> Unit,
 ) {
+    val query = LocalSettingsQuery.current
+    if (query.isNotEmpty() &&
+        !"$name $sub $value".lowercase().contains(query)
+    ) return
     val tk = LocalTokens.current
     Row(
-        Modifier.fillMaxWidth().clickable { onClick() }
+        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .semantics {
+                contentDescription = listOf(name, value)
+                    .filter { it.isNotBlank() }.joinToString(", ")
+                role = Role.Button
+            }
+            .clickable { onClick() }
             .padding(horizontal = 20.dp, vertical = 15.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -2275,7 +3373,8 @@ internal fun SettingRow(
                 fontSize = 16.5.sp, fontWeight = FontWeight.SemiBold,
             )
             if (sub.isNotBlank()) Text(
-                sub, color = tk.label2, fontSize = 13.5.sp, fontWeight = FontWeight.Medium,
+                sub, color = if (warning) tk.red else tk.label2,
+                fontSize = 13.5.sp, fontWeight = FontWeight.Medium,
             )
         }
         if (value.isNotBlank()) Text(
@@ -2290,9 +3389,12 @@ internal fun SettingToggleRow(
     icon: List<String>, iconBg: Color, name: String, sub: String,
     checked: Boolean, onChange: (Boolean) -> Unit,
 ) {
+    val query = LocalSettingsQuery.current
+    if (query.isNotEmpty() && !"$name $sub".lowercase().contains(query)) return
     val tk = LocalTokens.current
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 15.dp),
+        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .padding(horizontal = 20.dp, vertical = 15.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -2326,6 +3428,16 @@ internal fun GlassToggle(checked: Boolean, onChange: (Boolean) -> Unit) {
     }
     var held by remember { mutableStateOf(false) }
     val thumbW by animateFloatAsState(if (held) 36f else 28f, spring(), label = "thumb")
+    Box(
+        Modifier.size(width = 56.dp, height = 48.dp)
+            .semantics {
+                role = Role.Switch
+                selected = checked
+                stateDescription = if (checked) "on" else "off"
+                onClick { onChange(!checked); true }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
     Box(
         Modifier.size(width = 56.dp, height = 34.dp)
             .liquidGlass(
@@ -2370,6 +3482,7 @@ internal fun GlassToggle(checked: Boolean, onChange: (Boolean) -> Unit) {
                 )
         )
     }
+    }
 }
 
 /** Segmented control with sliding lens, like the page appearance selector. */
@@ -2389,7 +3502,13 @@ internal fun Segmented(
             options.forEachIndexed { i, (value, label) ->
                 val on = i == index
                 Box(
-                    Modifier.weight(1f).clip(RoundedCornerShape(999.dp))
+                    Modifier.weight(1f).heightIn(min = 48.dp)
+                        .semantics {
+                            contentDescription = label
+                            role = Role.RadioButton
+                            selected = on
+                        }
+                        .clip(RoundedCornerShape(999.dp))
                         .background(if (on) tk.lensBg else Color.Transparent)
                         .clickable { onPick(value) }
                         .padding(vertical = 9.dp),
@@ -2399,6 +3518,7 @@ internal fun Segmented(
                         label,
                         color = if (on) Color(0xFF0A6CFF) else tk.label2,
                         fontSize = 14.5.sp, fontWeight = FontWeight.Bold,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
@@ -2435,6 +3555,8 @@ internal fun SheetHost(
         Column(
             Modifier.fillMaxWidth().padding(horizontal = 8.dp)
                 .padding(bottom = 26.dp)
+                .navigationBarsPadding().imePadding()
+                .heightIn(max = 720.dp)
                 .verticalScroll(rememberScrollState()),
         ) {
             when (sheet) {
@@ -2460,10 +3582,10 @@ internal fun SheetHost(
                     MenuOption(Icons.file, t(lang, "impFile"), t(lang, "impFileSub")) {
                         onDismiss(); actions.onFileImport()
                     }
-                    listOf("VLESS", "VMess", "Trojan", "Shadowsocks", "WireGuard", "HTTP", "SOCKS").forEach { proto ->
-                        MenuOption(Icons.plus, "${t(lang, "add")} $proto", "") {
-                            actions.onDialog(Dlg.Paste(proto))
-                        }
+                    // One manual entry; protocol/transport/security are
+                    // chosen inside the form.
+                    MenuOption(Icons.edit, t(lang, "manualAdd"), t(lang, "manualAddSub")) {
+                        actions.onDialog(Dlg.Paste("manual"))
                     }
                 }
                 Sheet.More -> {
@@ -2477,30 +3599,41 @@ internal fun SheetHost(
                         actions.onToast(t(lang, "sortedToast"))
                     }
                     MenuOption(Icons.refresh, t(lang, "updateSubAction"), "") {
-                        if (subscriptions.isEmpty()) actions.onToast(t(lang, "noSub"))
-                        else subscriptions.forEach { actions.onFetchSub(it) }
+                        actions.onFetchAllSubs()
                         onDismiss()
                     }
                     MenuOption(Icons.copy, t(lang, "delDup"), "") {
+                        val snapshot = configs.toList()
                         val seen = mutableSetOf<String>()
                         val before = configs.size
                         configs.removeAll { !seen.add(it.link) }
                         actions.onPersist(); onDismiss()
                         val removed = before - configs.size
-                        actions.onToast(
-                            if (lang == "fa") "${Strings.faNum(removed)} تکراری حذف شد"
-                            else "$removed duplicate(s) removed"
-                        )
+                        val msg = if (lang == "fa") {
+                            "${Strings.faNum(removed)} تکراری حذف شد"
+                        } else "$removed duplicate(s) removed"
+                        if (removed > 0) {
+                            actions.onToastUndo(msg) {
+                                configs.clear(); configs.addAll(snapshot)
+                                actions.onPersist()
+                            }
+                        } else actions.onToast(msg)
                     }
                     MenuOption(Icons.trash, t(lang, "delInvalid"), "") {
+                        val snapshot = configs.toList()
                         val before = configs.size
                         configs.removeAll { ConfigParser.validate(it.link) != null }
                         actions.onPersist(); onDismiss()
                         val removed = before - configs.size
-                        actions.onToast(
-                            if (lang == "fa") "${Strings.faNum(removed)} کانفیگ نامعتبر حذف شد"
-                            else "$removed invalid config(s) removed"
-                        )
+                        val msg = if (lang == "fa") {
+                            "${Strings.faNum(removed)} کانفیگ نامعتبر حذف شد"
+                        } else "$removed invalid config(s) removed"
+                        if (removed > 0) {
+                            actions.onToastUndo(msg) {
+                                configs.clear(); configs.addAll(snapshot)
+                                actions.onPersist()
+                            }
+                        } else actions.onToast(msg)
                     }
                     MenuOption(Icons.exportIcon, t(lang, "exportClip"), "") {
                         copyToClipboard(ctx, configs.joinToString("\n") { it.link })
@@ -2509,9 +3642,15 @@ internal fun SheetHost(
                     MenuOption(Icons.trash, t(lang, "delAllMine"), "", danger = true) {
                         actions.onDialog(
                             Dlg.Confirm(t(lang, "delAllTitle"), t(lang, "delAllText"), t(lang, "delete")) {
+                                val cfgSnapshot = configs.toList()
+                                val subSnapshot = subscriptions.toList()
                                 configs.clear(); subscriptions.clear()
                                 actions.onPersist(); actions.onSelect(null)
-                                actions.onToast(t(lang, "deletedAll"))
+                                actions.onToastUndo(t(lang, "deletedAll")) {
+                                    configs.clear(); configs.addAll(cfgSnapshot)
+                                    subscriptions.clear(); subscriptions.addAll(subSnapshot)
+                                    actions.onPersist()
+                                }
                             }
                         )
                     }
@@ -2519,6 +3658,9 @@ internal fun SheetHost(
                 is Sheet.ConfigMenu -> {
                     val cfg = configs.firstOrNull { it.id == sheet.cfg.id } ?: sheet.cfg
                     SheetTitle(cfg.name)
+                    MenuOption(Icons.info, t(lang, "details"), "") {
+                        actions.onSheet(Sheet.ConfigDetails(cfg))
+                    }
                     MenuOption(
                         Icons.star,
                         if (cfg.favorite) t(lang, "unfavorite") else t(lang, "favorite"), "",
@@ -2554,13 +3696,21 @@ internal fun SheetHost(
                     MenuOption(Icons.trash, t(lang, "delete"), "", danger = true) {
                         actions.onDialog(
                             Dlg.Confirm(t(lang, "delOneTitle"), t(lang, "delOneText"), t(lang, "delete")) {
-                                val removed = configs.firstOrNull { it.id == cfg.id }
-                                configs.removeAll { it.id == cfg.id }
+                                val index = configs.indexOfFirst { it.id == cfg.id }
+                                val removed = configs.getOrNull(index)
+                                if (index >= 0) configs.removeAt(index)
                                 actions.onPersist()
-                                actions.onToast(t(lang, "deletedOne"))
                                 if (removed != null) {
-                                    // Undo is offered through the toast in the host;
-                                    // here we simply keep a copy reachable via backup.
+                                    actions.onToastUndo(t(lang, "deletedOne")) {
+                                        if (configs.none { it.id == removed.id }) {
+                                            configs.add(
+                                                index.coerceIn(0, configs.size), removed,
+                                            )
+                                        }
+                                        actions.onPersist()
+                                    }
+                                } else {
+                                    actions.onToast(t(lang, "deletedOne"))
                                 }
                             }
                         )
@@ -2584,20 +3734,74 @@ internal fun SheetHost(
                         fontWeight = FontWeight.Medium,
                         modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
                     )
+                    if (sheet.copyable && sheet.body.isNotBlank()) {
+                        MenuOption(
+                            Icons.copy,
+                            if (sheet.title == t(lang, "connLog")) {
+                                t(lang, "copyLog")
+                            } else t(lang, "copyDiag"),
+                            "",
+                        ) {
+                            copyToClipboard(ctx, sheet.body, sensitive = false)
+                            actions.onToast(t(lang, "diagCopied"))
+                        }
+                    }
+                }
+                is Sheet.ConfigDetails -> {
+                    val cfg = configs.firstOrNull { it.id == sheet.cfg.id } ?: sheet.cfg
+                    val sub = subscriptions.firstOrNull {
+                        it.id == cfg.groupId ||
+                            (cfg.groupId.isEmpty() && it.name == cfg.group)
+                    }
+                    val usage by produceState(0L, cfg.id) {
+                        value = withContext(Dispatchers.IO) {
+                            Store.serverUsageBytes(ctx, cfg.id)
+                        }
+                    }
+                    val details = configDetailsText(lang, cfg, sub, usage)
+                    SheetTitle(t(lang, "details"))
+                    Text(
+                        details, color = tk.label, fontSize = 15.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+                    )
+                    MenuOption(Icons.copy, t(lang, "copyDetails"), "") {
+                        copyToClipboard(ctx, details, sensitive = false)
+                        actions.onToast(t(lang, "diagCopied"))
+                    }
+                    MenuOption(Icons.copy, t(lang, "copyLink"), "") {
+                        copyToClipboard(ctx, cfg.link)
+                        actions.onToast(t(lang, "copied"))
+                    }
+                    MenuOption(Icons.share, t(lang, "share"), "") {
+                        val send = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, cfg.link)
+                        }
+                        ctx.startActivity(Intent.createChooser(send, cfg.name))
+                    }
+                    MenuOption(Icons.qr, t(lang, "qrCode"), "") {
+                        actions.onSheet(Sheet.QrShow(cfg))
+                    }
                 }
                 Sheet.QrScan -> QrScanSheet(lang, actions, onDismiss)
                 is Sheet.QrShow -> {
+                    val scope = rememberCoroutineScope()
                     SheetTitle(t(lang, "qrCode"))
                     Text(
                         t(lang, "qrViewText"), color = tk.label2, fontSize = 14.sp,
                         textAlign = TextAlign.Center,
                         modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
                     )
-                    val bmp = remember(sheet.cfg.link) { qrBitmap(sheet.cfg.link) }
-                    if (bmp != null) {
+                    val bmp by produceState<android.graphics.Bitmap?>(null, sheet.cfg.link) {
+                        value = withContext(Dispatchers.IO) { qrBitmap(sheet.cfg.link) }
+                    }
+                    bmp?.let { bitmap ->
                         Image(
-                            bmp.asImageBitmap(), contentDescription = sheet.cfg.name,
-                            modifier = Modifier.size(240.dp).align(Alignment.CenterHorizontally)
+                            bitmap.asImageBitmap(),
+                            contentDescription = "${t(lang, "qrCode")}: ${sheet.cfg.name}",
+                            modifier = Modifier.size(240.dp)
+                                .align(Alignment.CenterHorizontally)
                                 .clip(RoundedCornerShape(22.dp)).background(Color.White)
                                 .padding(12.dp),
                         )
@@ -2608,6 +3812,51 @@ internal fun SheetHost(
                         fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    Spacer(Modifier.height(10.dp))
+                    MenuOption(Icons.share, t(lang, "shareQr"), "") {
+                        scope.launch {
+                            val uri = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    val bitmap = qrBitmap(sheet.cfg.link, 1024)
+                                        ?: return@runCatching null
+                                    val dir = File(ctx.cacheDir, "qr").apply { mkdirs() }
+                                    val file = File(dir, "pronet-qr.png")
+                                    file.outputStream().use { out ->
+                                        bitmap.compress(
+                                            android.graphics.Bitmap.CompressFormat.PNG,
+                                            100, out,
+                                        )
+                                    }
+                                    FileProvider.getUriForFile(
+                                        ctx, "${ctx.packageName}.fileprovider", file,
+                                    )
+                                }.getOrNull()
+                            }
+                            if (uri == null) {
+                                actions.onToast(t(lang, "copyFailed"))
+                            } else {
+                                val send = Intent(Intent.ACTION_SEND).apply {
+                                    type = "image/png"
+                                    putExtra(Intent.EXTRA_STREAM, uri)
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                                ctx.startActivity(
+                                    Intent.createChooser(send, t(lang, "shareQr"))
+                                )
+                            }
+                        }
+                    }
+                    MenuOption(Icons.copy, t(lang, "copyLink"), "") {
+                        copyToClipboard(ctx, sheet.cfg.link)
+                        actions.onToast(t(lang, "copied"))
+                    }
+                    MenuOption(Icons.share, t(lang, "share"), "") {
+                        val send = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, sheet.cfg.link)
+                        }
+                        ctx.startActivity(Intent.createChooser(send, sheet.cfg.name))
+                    }
                 }
                 Sheet.SplitApps -> SplitAppsSheet(lang, settings, actions)
                 Sheet.KillSwitch -> {
@@ -2657,11 +3906,15 @@ private fun QrScanSheet(lang: String, actions: Actions, onDismiss: () -> Unit) {
             Modifier.fillMaxWidth().height(320.dp).padding(horizontal = 20.dp)
                 .clip(RoundedCornerShape(26.dp)).background(Color.Black),
         ) {
-            QrScanner(onResult = { text ->
-                onDismiss()
-                if (text.isBlank()) actions.onToast(t(lang, "invalidLink"))
-                else actions.onPreviewImport(text, "", "")
-            })
+            QrScanner(
+                onResult = { text ->
+                    onDismiss()
+                    if (text.isBlank()) actions.onToast(t(lang, "invalidLink"))
+                    else actions.onPreviewImport(text, "", "")
+                },
+                contentDescription = t(lang, "qrTitle"),
+                onError = { actions.onToast(it) },
+            )
         }
     } else {
         Text(
@@ -2680,23 +3933,100 @@ private fun QrScanSheet(lang: String, actions: Actions, onDismiss: () -> Unit) {
 private fun SplitAppsSheet(lang: String, settings: Settings, actions: Actions) {
     val ctx = LocalContext.current
     val tk = LocalTokens.current
-    val apps = remember {
-        val pm = ctx.packageManager
-        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        pm.queryIntentActivities(intent, 0)
-            .map { it.activityInfo.packageName to it.loadLabel(pm).toString() }
-            .distinctBy { it.first }
-            .filter { it.first != ctx.packageName }
-            .sortedBy { it.second.lowercase() }
+    var query by rememberSaveable { mutableStateOf("") }
+    var reverse by remember {
+        mutableStateOf(Store.prefs(ctx).getBoolean("splitReverse", false))
+    }
+    val apps by produceState<List<Pair<String, String>>>(emptyList()) {
+        value = withContext(Dispatchers.IO) {
+            val pm = ctx.packageManager
+            val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            pm.queryIntentActivities(intent, 0)
+                .map { it.activityInfo.packageName to it.loadLabel(pm).toString() }
+                .distinctBy { it.first }
+                .filter { it.first != ctx.packageName }
+                .sortedBy { it.second.lowercase() }
+        }
     }
     val splitWarnings by VpnState.splitWarnings.collectAsState()
     val installed = remember(apps) { apps.map { it.first }.toSet() }
-    val invalidChosen = settings.splitApps.filter { it !in installed }
+    val invalidChosen = if (apps.isEmpty()) emptyList()
+    else settings.splitApps.filter { it !in installed }
+    val visibleApps by remember(apps, query) {
+        derivedStateOf {
+            if (query.isBlank()) apps
+            else {
+                val q = query.trim().lowercase()
+                apps.filter {
+                    it.second.lowercase().contains(q) || it.first.lowercase().contains(q)
+                }
+            }
+        }
+    }
     SheetTitle(t(lang, "splitPick"))
     Text(
         t(lang, "splitEmpty"), color = tk.label2, fontSize = 13.5.sp,
         modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 10.dp),
     )
+    // Reverse mode is UI state only until the core exposes a field for
+    // it; it is labelled as such and never silently applied.
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .padding(horizontal = 20.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                "${t(lang, "splitReverse")} · ${t(lang, "soon")}",
+                color = tk.label, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                t(lang, "splitReverseSub"), color = tk.label2,
+                fontSize = 13.sp, fontWeight = FontWeight.Medium,
+            )
+        }
+        GlassToggle(reverse) { v ->
+            reverse = v
+            Store.prefs(ctx).edit().putBoolean("splitReverse", v).apply()
+            if (v) actions.onToast(t(lang, "splitReverseSub"))
+        }
+    }
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .padding(horizontal = 20.dp, vertical = 6.dp)
+            .clip(RoundedCornerShape(18.dp)).background(tk.fieldBg)
+            .padding(horizontal = 14.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(9.dp),
+    ) {
+        StrokeIcon(Icons.search, tk.label3, 18.dp, strokeWidth = 2.2f)
+        Box(Modifier.weight(1f)) {
+            if (query.isEmpty()) Text(
+                t(lang, "splitSearch"), color = tk.label3, fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+            )
+            BasicTextField(
+                value = query, onValueChange = { query = it },
+                textStyle = TextStyle(
+                    color = tk.label, fontSize = 15.sp, fontWeight = FontWeight.Medium,
+                ),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().semantics {
+                    contentDescription = t(lang, "splitSearch")
+                },
+            )
+        }
+        if (query.isNotEmpty()) Box(
+            Modifier.size(48.dp)
+                .semantics {
+                    contentDescription = t(lang, "cancel")
+                    role = Role.Button
+                }
+                .clickable { query = "" },
+            contentAlignment = Alignment.Center,
+        ) { StrokeIcon(Icons.close, tk.label2, 15.dp, strokeWidth = 2.4f) }
+    }
     val warnings = (splitWarnings + invalidChosen).distinct()
     if (warnings.isNotEmpty()) {
         Text(
@@ -2711,15 +4041,28 @@ private fun SplitAppsSheet(lang: String, settings: Settings, actions: Actions) {
         }
     }
     Column(Modifier.height(420.dp).verticalScroll(rememberScrollState())) {
-        apps.forEach { (pkg, label) ->
+        if (apps.isEmpty()) {
+            Text(
+                t(lang, "running"), color = tk.label2, fontSize = 14.5.sp,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
+            )
+        }
+        visibleApps.forEach { (pkg, label) ->
             val on = pkg in settings.splitApps
             Row(
-                Modifier.fillMaxWidth().clickable {
-                    actions.onUpdateSettings {
-                        splitTunneling = true
-                        if (on) splitApps.remove(pkg) else splitApps.add(pkg)
+                Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    .semantics {
+                        contentDescription = label
+                        role = Role.Checkbox
+                        selected = on
                     }
-                }.padding(horizontal = 20.dp, vertical = 12.dp),
+                    .clickable {
+                        actions.onUpdateSettings {
+                            splitTunneling = true
+                            if (on) splitApps.remove(pkg) else splitApps.add(pkg)
+                        }
+                    }.padding(horizontal = 20.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -2730,7 +4073,18 @@ private fun SplitAppsSheet(lang: String, settings: Settings, actions: Actions) {
                 ) {
                     if (on) StrokeIcon(Icons.check, Color.White, 16.dp, strokeWidth = 2.8f)
                 }
-                Text(label, color = tk.label, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        label, color = tk.label, fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        pkg, color = tk.label3, fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
     }
@@ -2754,7 +4108,14 @@ internal fun MenuOption(
 ) {
     val tk = LocalTokens.current
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp))
+        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .semantics {
+                contentDescription = listOf(label, sub)
+                    .filter { it.isNotBlank() }.joinToString(", ")
+                role = Role.Button
+                this.selected = selected
+            }
+            .clip(RoundedCornerShape(22.dp))
             .clickable { onClick() }
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -2799,36 +4160,200 @@ internal fun DialogHost(
         Column(
             Modifier.fillMaxWidth()
                 .liquidGlass(RoundedCornerShape(30.dp), surface = tk.sheetBg)
+                .imePadding()
+                .heightIn(max = 760.dp)
+                .verticalScroll(rememberScrollState())
                 .padding(22.dp),
         ) {
             when (dialog) {
                 is Dlg.Paste -> {
+                    val manualMode = dialog.proto != null
                     var link by remember { mutableStateOf("") }
                     var name by remember { mutableStateOf("") }
+                    var protocol by remember(dialog.proto) {
+                        mutableStateOf(
+                            if (dialog.proto == null || dialog.proto == "manual") {
+                                "VLESS"
+                            } else dialog.proto
+                        )
+                    }
                     var host by remember { mutableStateOf("") }
                     var port by remember { mutableStateOf("443") }
-                    var uuid by remember { mutableStateOf("") }
+                    var credential by remember { mutableStateOf("") }
+                    var transport by remember { mutableStateOf("tcp") }
+                    var security by remember { mutableStateOf("tls") }
+                    var path by remember { mutableStateOf("/") }
+                    var sni by remember { mutableStateOf("") }
+                    var publicKey by remember { mutableStateOf("") }
+                    var shortId by remember { mutableStateOf("") }
+                    var fingerprint by remember { mutableStateOf("chrome") }
+                    var flow by remember { mutableStateOf("") }
+                    var method by remember { mutableStateOf("aes-256-gcm") }
+                    var peerKey by remember { mutableStateOf("") }
+                    var username by remember { mutableStateOf("") }
                     DialogTitle(
-                        if (dialog.proto != null) "${t(lang, "add")} ${dialog.proto}"
-                        else t(lang, "pasteTitle")
+                        if (manualMode) t(lang, "manualAdd") else t(lang, "pasteTitle")
                     )
                     DialogText(
-                        if (dialog.proto != null) t(lang, "protoText") else t(lang, "pasteText")
+                        if (manualMode) t(lang, "manualAddSub") else t(lang, "pasteText")
                     )
-                    FieldLabel(t(lang, "linkLabel"))
-                    GlassField(link, { link = it }, "vless://…", ltr = true, multiline = true)
-                    if (dialog.proto == "VLESS") {
+                    if (!manualMode) {
+                        FieldLabel(t(lang, "linkLabel"))
+                        GlassField(
+                            link, { link = it }, "vless://…", ltr = true,
+                            multiline = true, contentDescription = t(lang, "linkLabel"),
+                        )
+                    } else {
+                        FieldLabel(t(lang, "protocol"))
+                        ChoiceChips(
+                            options = listOf(
+                                "VLESS", "VMess", "Trojan", "Shadowsocks",
+                                "WireGuard", "HTTP", "SOCKS",
+                            ),
+                            current = protocol,
+                        ) { v ->
+                            protocol = v
+                            security = when (v) {
+                                "VLESS", "VMess", "Trojan", "HTTP" -> "tls"
+                                else -> "none"
+                            }
+                            if (v == "WireGuard" && port == "443") port = "51820"
+                            if (v == "SOCKS" && port == "443") port = "1080"
+                        }
                         Spacer(Modifier.height(12.dp))
-                        FieldLabel(t(lang, "manualVless"))
-                        GlassField(host, { host = it }, t(lang, "hostLabel"), ltr = true)
+                        FieldLabel(t(lang, "hostLabel"))
+                        GlassField(
+                            host, { host = it }, t(lang, "hostLabel"), ltr = true,
+                            keyboardType = KeyboardType.Uri,
+                            contentDescription = t(lang, "hostLabel"),
+                        )
                         Spacer(Modifier.height(8.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Box(Modifier.weight(1f)) {
-                                GlassField(port, { port = it.filter { c -> c.isDigit() } }, t(lang, "portLabel"), ltr = true)
+                                GlassField(
+                                    port,
+                                    { port = it.filter { c -> c.isDigit() }.take(5) },
+                                    t(lang, "portLabel"), ltr = true,
+                                    keyboardType = KeyboardType.Number,
+                                    contentDescription = t(lang, "portLabel"),
+                                )
                             }
                             Box(Modifier.weight(2f)) {
-                                GlassField(uuid, { uuid = it }, t(lang, "uuidLabel"), ltr = true)
+                                GlassField(
+                                    credential, { credential = it },
+                                    when (protocol) {
+                                        "VLESS", "VMess" -> t(lang, "uuidLabel")
+                                        "WireGuard" -> t(lang, "privateKeyLabel")
+                                        "HTTP", "SOCKS" -> t(lang, "passwordLabel")
+                                        else -> t(lang, "passwordLabel")
+                                    },
+                                    ltr = true,
+                                    password = protocol != "VLESS" && protocol != "VMess",
+                                )
                             }
+                        }
+                        if (protocol == "Shadowsocks") {
+                            Spacer(Modifier.height(8.dp))
+                            FieldLabel(t(lang, "methodLabel"))
+                            ChoiceChips(
+                                options = listOf(
+                                    "aes-256-gcm", "aes-128-gcm",
+                                    "chacha20-ietf-poly1305", "2022-blake3-aes-256-gcm",
+                                ),
+                                current = method,
+                            ) { method = it }
+                        }
+                        if (protocol == "WireGuard") {
+                            Spacer(Modifier.height(8.dp))
+                            FieldLabel(t(lang, "peerKeyLabel"))
+                            GlassField(
+                                peerKey, { peerKey = it }, t(lang, "peerKeyLabel"),
+                                ltr = true,
+                            )
+                        }
+                        if (protocol == "HTTP" || protocol == "SOCKS") {
+                            Spacer(Modifier.height(8.dp))
+                            FieldLabel(t(lang, "usernameLabel"))
+                            GlassField(
+                                username, { username = it },
+                                t(lang, "usernameLabel"), ltr = true,
+                            )
+                        }
+                        if (protocol in listOf("VLESS", "VMess", "Trojan")) {
+                            Spacer(Modifier.height(12.dp))
+                            FieldLabel(t(lang, "transport"))
+                            ChoiceChips(
+                                options = listOf(
+                                    "tcp", "ws", "grpc", "httpupgrade", "xhttp",
+                                ),
+                                current = transport,
+                            ) { transport = it }
+                            Spacer(Modifier.height(12.dp))
+                            FieldLabel(t(lang, "security"))
+                            ChoiceChips(
+                                options = if (protocol == "VMess") {
+                                    listOf("none", "tls")
+                                } else {
+                                    listOf("none", "tls", "reality")
+                                },
+                                current = security,
+                            ) { security = it }
+                            if (transport != "tcp") {
+                                Spacer(Modifier.height(8.dp))
+                                FieldLabel(t(lang, "pathLabel"))
+                                GlassField(
+                                    path, { path = it }, t(lang, "pathLabel"),
+                                    ltr = true,
+                                )
+                            }
+                            if (security != "none") {
+                                Spacer(Modifier.height(8.dp))
+                                FieldLabel(t(lang, "sniLabel"))
+                                GlassField(
+                                    sni, { sni = it }, t(lang, "sniLabel"),
+                                    ltr = true, keyboardType = KeyboardType.Uri,
+                                )
+                            }
+                            if (security == "reality") {
+                                Spacer(Modifier.height(8.dp))
+                                FieldLabel(t(lang, "publicKeyLabel"))
+                                GlassField(
+                                    publicKey, { publicKey = it },
+                                    t(lang, "publicKeyLabel"), ltr = true,
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Box(Modifier.weight(1f)) {
+                                        GlassField(
+                                            shortId, { shortId = it },
+                                            t(lang, "shortIdLabel"), ltr = true,
+                                        )
+                                    }
+                                    Box(Modifier.weight(1f)) {
+                                        GlassField(
+                                            fingerprint, { fingerprint = it },
+                                            t(lang, "fingerprintLabel"), ltr = true,
+                                        )
+                                    }
+                                }
+                            }
+                            if (protocol == "VLESS") {
+                                Spacer(Modifier.height(8.dp))
+                                FieldLabel(t(lang, "flowLabel"))
+                                ChoiceChips(
+                                    options = listOf("", "xtls-rprx-vision"),
+                                    current = flow,
+                                    labelOf = { it.ifBlank { t(lang, "auto") } },
+                                ) { flow = it }
+                            }
+                        }
+                        if (protocol == "HTTP") {
+                            Spacer(Modifier.height(12.dp))
+                            FieldLabel(t(lang, "security"))
+                            ChoiceChips(
+                                options = listOf("none", "tls"),
+                                current = security,
+                            ) { security = it }
                         }
                     }
                     Spacer(Modifier.height(12.dp))
@@ -2836,40 +4361,45 @@ internal fun DialogHost(
                     GlassField(name, { name = it }, t(lang, "namePh"))
                     Spacer(Modifier.height(18.dp))
                     SaveButton(t(lang, "add")) {
-                        val manual = if (dialog.proto == "VLESS" && link.isBlank() &&
-                            host.isNotBlank() && uuid.isNotBlank()
-                        ) {
-                            val pNum = port.toIntOrNull()?.takeIf { it in 1..65535 }
-                            if (pNum == null) null else {
-                                val label = URLEncoder.encode(
-                                    name.ifBlank { host.trim() }, "UTF-8",
-                                ).replace("+", "%20")
-                                "vless://${uuid.trim()}@${host.trim()}:$pNum" +
-                                    "?encryption=none&security=tls&type=tcp#$label"
-                            }
-                        } else null
-                        val input = manual ?: link.trim()
-                        if (input.isBlank()) {
-                            actions.onToast(t(lang, "invalidLink"))
-                        } else if (dialog.proto != null && manual == null) {
-                            // Keep only the chosen protocol, then preview.
-                            val report = ImportEngine.parse(input, configs.map { it.link }.toSet())
-                            val kept = report.candidates.filter { it.protocol == dialog.proto }
-                            if (kept.isEmpty() && report.candidates.isNotEmpty()) {
-                                actions.onToast(t(lang, "invalidLink"))
-                            } else {
-                                onDismiss()
-                                actions.onDialog(
-                                    Dlg.ImportPreview(
-                                        ImportReport(report.format, kept, report.invalid, report.duplicates, report.errors), "", "",
-                                    )
+                        val input = if (manualMode) {
+                            buildManualLink(
+                                protocol = protocol,
+                                name = name,
+                                host = host,
+                                port = port.toIntOrNull(),
+                                credential = credential,
+                                transport = transport,
+                                security = security,
+                                path = path,
+                                sni = sni,
+                                publicKey = publicKey,
+                                shortId = shortId,
+                                fingerprint = fingerprint,
+                                flow = flow,
+                                method = method,
+                                peerKey = peerKey,
+                                username = username,
+                            )
+                        } else link.trim()
+                        when {
+                            input.isNullOrBlank() ->
+                                actions.onToast(
+                                    if (manualMode) t(lang, "manualInvalid")
+                                    else t(lang, "invalidLink")
                                 )
+                            manualMode && ConfigParser.validate(input) != null ->
+                                actions.onToast(
+                                    ConfigParser.validate(input)
+                                        ?: t(lang, "manualInvalid")
+                                )
+                            else -> {
+                                onDismiss()
+                                actions.onPreviewImport(input, "", "")
                             }
-                        } else {
-                            onDismiss()
-                            actions.onPreviewImport(input, "", "")
                         }
                     }
+                    Spacer(Modifier.height(10.dp))
+                    CancelButton(lang) { onDismiss() }
                 }
                 Dlg.Subscription -> {
                     var url by remember { mutableStateOf("") }
@@ -2895,7 +4425,9 @@ internal fun DialogHost(
                         val headersOk = headers.isBlank() ||
                             runCatching { JSONObject(headers.trim()) }.isSuccess
                         when {
-                            !u.startsWith("http://") && !u.startsWith("https://") ->
+                            u.startsWith("http://", ignoreCase = true) ->
+                                actions.onToast(t(lang, "httpSubRejected"))
+                            !u.startsWith("https://", ignoreCase = true) ->
                                 actions.onToast(t(lang, "invalidUrl"))
                             !headersOk -> actions.onToast(t(lang, "headersInvalid"))
                             else -> {
@@ -2957,22 +4489,55 @@ internal fun DialogHost(
                     }
                 }
                 Dlg.Dns -> {
-                    var dns by remember { mutableStateOf(settings.customDns) }
+                    val ctx = LocalContext.current
+                    var dns by remember {
+                        mutableStateOf(
+                            Store.prefs(ctx).getString("dnsServers", null)
+                                ?.takeIf { it.isNotBlank() } ?: settings.customDns
+                        )
+                    }
                     DialogTitle("DNS")
                     DialogText(t(lang, "dnsDialogText"))
-                    GlassField(dns, { dns = it }, "1.1.1.1", ltr = true)
+                    GlassField(
+                        dns, { dns = it }, "1.1.1.1, 8.8.8.8", ltr = true,
+                        multiline = true, contentDescription = "DNS",
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    FieldLabel(t(lang, "dnsPreset"))
+                    ChoiceChips(
+                        options = listOf(
+                            "1.1.1.1", "8.8.8.8", "9.9.9.9",
+                            "1.1.1.1, 1.0.0.1",
+                            "https://cloudflare-dns.com/dns-query",
+                        ),
+                        current = dns,
+                    ) { dns = it }
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        t(lang, "dnsMultipleNote"), color = tk.label2,
+                        fontSize = 13.sp, fontWeight = FontWeight.Medium,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                     Spacer(Modifier.height(18.dp))
                     SaveButton(t(lang, "save")) {
-                        val v = dns.trim()
-                        val valid = v.matches(
-                            Regex("^((25[0-5]|2[0-4]\\d|1?\\d?\\d)\\.){3}(25[0-5]|2[0-4]\\d|1?\\d?\\d)$")
-                        ) || v.contains(':')
-                        if (!valid) actions.onToast(t(lang, "dnsInvalid"))
-                        else {
-                            actions.onUpdateSettings { customDns = v }
+                        val parsed = parseDnsInput(dns)
+                        if (parsed == null) {
+                            actions.onToast(t(lang, "dnsInvalid"))
+                        } else {
+                            val (primaryIp, normalized) = parsed
+                            Store.prefs(ctx).edit()
+                                .putString("dnsServers", normalized).apply()
+                            actions.onUpdateSettings {
+                                // Current core takes one IP; DoH/extra
+                                // servers stay saved above for core support.
+                                if (primaryIp != null) customDns = primaryIp
+                            }
                             onDismiss()
                         }
                     }
+                    Spacer(Modifier.height(10.dp))
+                    CancelButton(lang) { onDismiss() }
                 }
                 is Dlg.Confirm -> {
                     DialogTitle(dialog.title)
@@ -3040,9 +4605,9 @@ internal fun DialogHost(
                         }
                         Spacer(Modifier.height(10.dp))
                     }
-                    if (report.errors.isNotEmpty()) {
+                    if (report.errors.isNotEmpty() || report.unsupported.isNotEmpty()) {
                         Text(
-                            report.errors.take(5).joinToString("\n"),
+                            (report.errors + report.unsupported).take(5).joinToString("\n"),
                             color = tk.red, fontSize = 12.5.sp,
                             fontWeight = FontWeight.Medium,
                             modifier = Modifier.fillMaxWidth().height(64.dp)
@@ -3059,6 +4624,41 @@ internal fun DialogHost(
                         }
                         Spacer(Modifier.height(10.dp))
                     }
+                    CancelButton(lang) { onDismiss() }
+                }
+                is Dlg.SubscriptionDiff -> {
+                    DialogTitle(t(lang, "subDiffTitle"))
+                    DialogText(
+                        "${dialog.sub.name}\n" +
+                            "${Strings.num(lang, dialog.addedNames.size)} ${t(lang, "subAdded")} · " +
+                            "${Strings.num(lang, dialog.removedNames.size)} ${t(lang, "subRemoved")} · " +
+                            "${Strings.num(lang, dialog.keptCount)} ${t(lang, "subKept")}"
+                    )
+                    Column(
+                        Modifier.fillMaxWidth().height(220.dp)
+                            .verticalScroll(rememberScrollState()),
+                    ) {
+                        dialog.addedNames.take(50).forEach { name ->
+                            Text(
+                                "+ $name", color = tk.green, fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(vertical = 3.dp),
+                            )
+                        }
+                        dialog.removedNames.take(50).forEach { name ->
+                            Text(
+                                "− $name", color = tk.red, fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(vertical = 3.dp),
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    SaveButton(t(lang, "applyUpdate")) {
+                        actions.onApplySubDiff(dialog.sub, dialog.report, dialog.userInfo)
+                        onDismiss()
+                    }
+                    Spacer(Modifier.height(10.dp))
                     CancelButton(lang) { onDismiss() }
                 }
                 is Dlg.RestoreChoice -> {
@@ -3078,21 +4678,36 @@ internal fun DialogHost(
                 }
                 is Dlg.RestorePassword -> {
                     var password by remember { mutableStateOf("") }
+                    var busy by remember { mutableStateOf(false) }
+                    val scope = rememberCoroutineScope()
                     DialogTitle(t(lang, "restorePassword"))
                     DialogText(t(lang, "restorePasswordSub"))
-                    GlassField(password, { password = it }, "••••••••", ltr = true)
+                    GlassField(
+                        password, { password = it }, "••••••••", ltr = true,
+                        password = true,
+                        contentDescription = t(lang, "restorePassword"),
+                    )
                     Spacer(Modifier.height(18.dp))
-                    SaveButton(t(lang, "restore")) {
-                        if (password.isEmpty()) actions.onToast(t(lang, "wrongPassword"))
-                        else {
-                            // Encrypted backups still get merge/replace choice
-                            // after a successful decrypt check in the host.
-                            val plain = decryptBackup(dialog.text, password)
-                            if (plain == null) actions.onToast(t(lang, "wrongPassword"))
-                            else {
-                                actions.onDialog(
-                                    Dlg.RestoreChoice(plain, backupSummary(lang, plain))
-                                )
+                    SaveButton(if (busy) t(lang, "running") else t(lang, "restore")) {
+                        if (busy) return@SaveButton
+                        if (password.isEmpty()) {
+                            actions.onToast(t(lang, "wrongPassword"))
+                        } else {
+                            busy = true
+                            scope.launch {
+                                val plain = withContext(Dispatchers.IO) {
+                                    BackupCrypto.decrypt(dialog.text, password)
+                                }
+                                busy = false
+                                if (plain == null) {
+                                    actions.onToast(t(lang, "wrongPassword"))
+                                } else {
+                                    actions.onDialog(
+                                        Dlg.RestoreChoice(
+                                            plain, backupSummary(lang, plain),
+                                        )
+                                    )
+                                }
                             }
                         }
                     }
@@ -3101,17 +4716,122 @@ internal fun DialogHost(
                 }
                 Dlg.BackupExport -> {
                     var password by remember { mutableStateOf("") }
+                    var plainConfirmed by remember { mutableStateOf(false) }
                     DialogTitle(t(lang, "backup"))
                     DialogText(t(lang, "backupPasswordSub"))
                     FieldLabel(t(lang, "backupPassword"))
-                    GlassField(password, { password = it }, "••••••••", ltr = true)
+                    GlassField(
+                        password, { password = it }, "••••••••", ltr = true,
+                        password = true,
+                        contentDescription = t(lang, "backupPassword"),
+                    )
+                    if (password.isEmpty()) {
+                        Spacer(Modifier.height(12.dp))
+                        Text(
+                            t(lang, "plainBackupWarning"), color = tk.red,
+                            fontSize = 13.5.sp, fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                .semantics {
+                                    contentDescription = t(lang, "plainBackupConfirm")
+                                    role = Role.Checkbox
+                                    selected = plainConfirmed
+                                }
+                                .clickable { plainConfirmed = !plainConfirmed }
+                                .padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Box(
+                                Modifier.size(28.dp).clip(CircleShape)
+                                    .background(
+                                        if (plainConfirmed) tk.accent else tk.fieldBg
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (plainConfirmed) {
+                                    StrokeIcon(
+                                        Icons.check, Color.White, 16.dp,
+                                        strokeWidth = 2.8f,
+                                    )
+                                }
+                            }
+                            Text(
+                                t(lang, "plainBackupConfirm"), color = tk.label,
+                                fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
                     Spacer(Modifier.height(18.dp))
                     SaveButton(t(lang, "backup")) {
-                        actions.onExportBackup(password.ifEmpty { null })
-                        onDismiss()
+                        if (password.isEmpty() && !plainConfirmed) {
+                            actions.onToast(t(lang, "plainBackupWarning"))
+                        } else {
+                            actions.onExportBackup(password.ifEmpty { null })
+                            onDismiss()
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    SaveButton(t(lang, "shareBackup")) {
+                        if (password.isEmpty() && !plainConfirmed) {
+                            actions.onToast(t(lang, "plainBackupWarning"))
+                        } else {
+                            actions.onShareBackup(password.ifEmpty { null })
+                            onDismiss()
+                        }
                     }
                     Spacer(Modifier.height(10.dp))
                     CancelButton(lang) { onDismiss() }
+                }
+            }
+        }
+    }
+}
+
+/** Wrapping choice chips with 48dp targets, used by manual/DNS forms. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+internal fun ChoiceChips(
+    options: List<String>,
+    current: String,
+    labelOf: (String) -> String = { it },
+    onPick: (String) -> Unit,
+) {
+    val tk = LocalTokens.current
+    androidx.compose.foundation.layout.FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        options.forEach { option ->
+            val on = option == current
+            val label = labelOf(option)
+            Box(
+                Modifier.height(48.dp)
+                    .semantics {
+                        contentDescription = label
+                        role = Role.RadioButton
+                        selected = on
+                    }
+                    .clickable { onPick(option) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    Modifier.clip(RoundedCornerShape(999.dp))
+                        .background(
+                            if (on) Brush.linearGradient(
+                                listOf(Color(0xFF2F9DF0), Color(0xFF0A63D8))
+                            ) else Brush.linearGradient(listOf(tk.fieldBg, tk.fieldBg))
+                        )
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                ) {
+                    Text(
+                        label, color = if (on) Color.White else tk.label2,
+                        fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                    )
                 }
             }
         }
@@ -3151,13 +4871,17 @@ private fun FieldLabel(text: String) {
 private fun GlassField(
     value: String, onValue: (String) -> Unit, placeholder: String,
     ltr: Boolean = false, multiline: Boolean = false,
+    password: Boolean = false,
+    keyboardType: KeyboardType = KeyboardType.Text,
+    contentDescription: String? = null,
 ) {
     val tk = LocalTokens.current
     CompositionLocalProvider(
         LocalLayoutDirection provides if (ltr) LayoutDirection.Ltr else LocalLayoutDirection.current
     ) {
         Box(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(tk.fieldBg)
+            Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(18.dp)).background(tk.fieldBg)
                 .padding(horizontal = 17.dp, vertical = 15.dp),
         ) {
             if (value.isEmpty()) Text(
@@ -3171,7 +4895,19 @@ private fun GlassField(
                 ),
                 singleLine = !multiline,
                 maxLines = if (multiline) 4 else 1,
-                modifier = Modifier.fillMaxWidth(),
+                visualTransformation = if (password) {
+                    PasswordVisualTransformation()
+                } else {
+                    androidx.compose.ui.text.input.VisualTransformation.None
+                },
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = if (password) KeyboardType.Password else keyboardType,
+                ),
+                modifier = Modifier.fillMaxWidth().semantics {
+                    if (contentDescription != null) {
+                        this.contentDescription = contentDescription
+                    }
+                },
             )
         }
     }
@@ -3180,7 +4916,9 @@ private fun GlassField(
 @Composable
 private fun SaveButton(label: String, danger: Boolean = false, onClick: () -> Unit) {
     Box(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(999.dp))
+        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .semantics { contentDescription = label; role = Role.Button }
+            .clip(RoundedCornerShape(999.dp))
             .background(
                 if (danger) Brush.linearGradient(listOf(Color(0xFFF0564F), Color(0xFFD92D20)))
                 else Brush.linearGradient(listOf(Color(0xFF2F9DF0), Color(0xFF0A63D8)))
@@ -3197,7 +4935,9 @@ private fun SaveButton(label: String, danger: Boolean = false, onClick: () -> Un
 private fun CancelButton(lang: String, onClick: () -> Unit) {
     val tk = LocalTokens.current
     Box(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(999.dp))
+        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .semantics { contentDescription = t(lang, "cancel"); role = Role.Button }
+            .clip(RoundedCornerShape(999.dp))
             .background(tk.fieldBg).clickable { onClick() }
             .padding(vertical = 14.dp),
         contentAlignment = Alignment.Center,
@@ -3206,57 +4946,581 @@ private fun CancelButton(lang: String, onClick: () -> Unit) {
     }
 }
 
-internal fun copyToClipboard(ctx: Context, text: String) {
+internal fun copyToClipboard(ctx: Context, text: String, sensitive: Boolean = true) {
     val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-    cm.setPrimaryClip(ClipData.newPlainText("ProNet", text))
+    val clip = ClipData.newPlainText("ProNet", text)
+    if (sensitive && Build.VERSION.SDK_INT >= 33) {
+        // Keep config links out of clipboard previews/history surfaces
+        // that honor the sensitive-content flag.
+        clip.description.extras = PersistableBundle().apply {
+            putBoolean("android.content.extra.IS_SENSITIVE", true)
+        }
+    }
+    cm.setPrimaryClip(clip)
 }
 
 internal fun hostLabel(url: String): String =
     runCatching { URL(url).host }.getOrNull()?.ifBlank { "Subscription" } ?: "Subscription"
 
-/* ---------- Tools (real network checks) ---------- */
+/* ---------- caches (host / country lookups are repeated per row) ---------- */
 
-/** Bounded HTTP GET: timeouts, size cap, connection always closed. */
-internal fun httpGetText(url: String, maxBytes: Int = 200_000): String {
-    var conn: HttpURLConnection? = null
-    try {
-        conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 8_000; readTimeout = 10_000
-            instanceFollowRedirects = true
-            setRequestProperty("User-Agent", "ProNet/1.0.0")
-        }
-        val code = conn.responseCode
-        if (code !in 200..299) throw IllegalStateException("HTTP $code")
-        val out = ByteArrayOutputStream()
-        conn.inputStream.use { input ->
-            val buf = ByteArray(16 * 1024)
-            while (true) {
-                val n = input.read(buf)
-                if (n < 0) break
-                out.write(buf, 0, n)
-                if (out.size() > maxBytes) break
-            }
-        }
-        return out.toString("UTF-8")
-    } finally {
-        conn?.disconnect()
+private val hostCache = ConcurrentHashMap<String, String>()
+private val countryCache = ConcurrentHashMap<String, String>()
+
+internal fun cachedHost(link: String): String =
+    hostCache.getOrPut(link) { ConfigParser.hostOf(link) }
+
+internal fun cachedCountry(name: String): String? =
+    countryCache.getOrPut(name) { countryCodeOf(name) ?: "" }
+        .takeIf { it.isNotEmpty() }
+
+/* ---------- subscription warnings / details / diagnostics ---------- */
+
+internal fun subscriptionWarning(lang: String, sub: SubscriptionGroup): String? {
+    val now = System.currentTimeMillis()
+    return when {
+        sub.expiresAt in 1..now -> t(lang, "expiryExpired")
+        sub.expiresAt > now && sub.expiresAt - now < 3L * 24 * 3_600_000 ->
+            t(lang, "expirySoon")
+        sub.trafficTotal > 0 && sub.trafficUsed > 0 &&
+            sub.trafficUsed.toDouble() / sub.trafficTotal >= 0.9 ->
+            t(lang, "trafficAlmostFull")
+        else -> null
     }
 }
 
-internal suspend fun runTool(block: suspend () -> String): String =
+internal fun configDetailsText(
+    lang: String, cfg: ServerConfig, sub: SubscriptionGroup?, usageBytes: Long,
+): String {
+    fun date(ms: Long): String = if (ms <= 0) "—" else Strings.num(
+        lang,
+        SimpleDateFormat(
+            "yyyy-MM-dd HH:mm", if (lang == "fa") Locale("fa") else Locale.US,
+        ).format(Date(ms)),
+    )
+    val query = cfg.link.substringAfter('?', "").substringBefore('#')
+    val params = query.split('&').filter { it.contains('=') }.associate {
+        it.substringBefore('=') to it.substringAfter('=')
+    }
+    return buildList {
+        add("${t(lang, "nameLabel")}: ${cfg.name}")
+        add("${t(lang, "protocol")}: ${cfg.protocol}")
+        cachedHost(cfg.link).takeIf { it.isNotBlank() }?.let {
+            add("${t(lang, "hostLabel")}: $it")
+        }
+        params["type"]?.let { add("${t(lang, "transport")}: $it") }
+        params["security"]?.let { add("${t(lang, "security")}: $it") }
+        add(
+            "${t(lang, "groupLabel")}: " +
+                (sub?.name ?: cfg.group.ifBlank { t(lang, "myConfigs") })
+        )
+        if (cfg.favorite) add(t(lang, "favorite"))
+        add(
+            "${t(lang, "testPing")}: " +
+                (cfg.pingMs?.let { "${Strings.num(lang, it)} ms" }
+                    ?: t(lang, "neverTested"))
+        )
+        add("${t(lang, "lastTest")}: ${date(cfg.lastTestAt)}")
+        add("${t(lang, "lastUsed")}: ${date(cfg.lastUsedAt)}")
+        add("${t(lang, "serverUsage")}: ${fmtBytes(lang, usageBytes)}")
+        sub?.let {
+            subscriptionWarning(lang, it)?.let { warning -> add(warning) }
+            if (it.expiresAt > 0) {
+                add("${t(lang, "expires")}: ${date(it.expiresAt)}")
+            }
+            if (it.trafficTotal > 0) {
+                add(
+                    "${t(lang, "traffic")}: ${fmtBytes(lang, it.trafficUsed)}" +
+                        " / ${fmtBytes(lang, it.trafficTotal)}"
+                )
+            }
+        }
+    }.joinToString("\n")
+}
+
+/** Diagnostics without config links or credentials, safe to copy/share. */
+internal fun diagnosticsText(
+    ctx: Context, lang: String, settings: Settings,
+    subscriptions: List<SubscriptionGroup>,
+): String {
+    val connected = VpnState.state.value == ConnState.CONNECTED
+    val socks = currentSocksEndpoint()
+    return buildList {
+        add(
+            "${t(lang, "diagApp")}: ${Updater.currentVersionName(ctx)}" +
+                " (${Updater.currentVersionCode(ctx)})"
+        )
+        add("${t(lang, "diagCore")}: Xray-core")
+        add(
+            "${t(lang, "diagService")}: ${VpnState.state.value}" +
+                (VpnState.errorStage.value?.takeIf { it.isNotBlank() }?.let {
+                    " · ${t(lang, "errorStage")}: ${Strings.stageLabel(lang, it)}"
+                } ?: "") +
+                (VpnState.errorMessage.value?.takeIf { it.isNotBlank() }
+                    ?.let { " · $it" } ?: "")
+        )
+        VpnState.activeConfigName.value?.let { add("${t(lang, "nameLabel")}: $it") }
+        add(
+            "${t(lang, "diagDns")}: " +
+                (Store.prefs(ctx).getString("dnsServers", null)
+                    ?.takeIf { it.isNotBlank() } ?: settings.customDns) +
+                " · ${if (connected) t(lang, "diagTunnel") else t(lang, "diagDirect")}"
+        )
+        add("${t(lang, "diagRoute")}: ${settings.routingMode}")
+        add("${t(lang, "diagNet")}: ${settings.ipVersion}")
+        add(
+            "${t(lang, "sessionUsage")}: " +
+                fmtBytes(lang, VpnState.sessionRx.value + VpnState.sessionTx.value) +
+                " · ${Strings.trafficSourceLabel(lang, VpnState.trafficSource.value)}"
+        )
+        add(
+            "SOCKS: " + if (socks != null) {
+                "${socks.host}:${Strings.num(lang, socks.port)}"
+            } else t(lang, "toolDirect")
+        )
+        if (VpnState.splitWarnings.value.isNotEmpty()) {
+            add(
+                t(lang, "splitWarnings") + " " +
+                    VpnState.splitWarnings.value.joinToString(", ")
+            )
+        }
+        subscriptions.forEach { sub ->
+            subscriptionWarning(lang, sub)?.let { add("${sub.name}: $it") }
+        }
+        Store.secureError.value?.let { add("Secure storage: $it") }
+        if (VpnState.diagnostics.value.isNotEmpty()) {
+            add("---")
+            addAll(VpnState.diagnostics.value.takeLast(30))
+        }
+    }.joinToString("\n")
+}
+
+/* ---------- DNS input (multiple IPs + optional DoH) ---------- */
+
+/**
+ * Validates "1.1.1.1, 8.8.8.8, https://…/dns-query" style input.
+ * Returns (first IP for the current core, normalized full list), or
+ * null when any entry is invalid.
+ */
+internal fun parseDnsInput(input: String): Pair<String?, String>? {
+    val parts = input.split(',', ';', '\n', ' ', '\t')
+        .map { it.trim() }.filter { it.isNotEmpty() }
+    if (parts.isEmpty() || parts.size > 6) return null
+    var firstIp: String? = null
+    var dohCount = 0
+    for (part in parts) {
+        when {
+            part.startsWith("https://", ignoreCase = true) -> {
+                val url = runCatching { URL(part) }.getOrNull() ?: return null
+                if (url.host.isNullOrBlank()) return null
+                dohCount++
+                if (dohCount > 1) return null
+            }
+            isIpv4(part) -> if (firstIp == null) firstIp = part
+            part.contains(':') && isIpv6(part) -> if (firstIp == null) firstIp = part
+            else -> return null
+        }
+    }
+    return firstIp to parts.joinToString(", ")
+}
+
+internal fun isIpv4(value: String): Boolean {
+    val octets = value.split('.')
+    return octets.size == 4 && octets.all {
+        it.isNotEmpty() && it.all { c -> c.isDigit() } &&
+            (it.length == 1 || !it.startsWith("0")) &&
+            (it.toIntOrNull() ?: -1) in 0..255
+    }
+}
+
+internal fun isIpv6(value: String): Boolean = runCatching {
+    val addr = InetAddress.getByName(value)
+    addr.hostAddress?.contains(':') == true
+}.getOrDefault(false)
+
+/* ---------- manual config form ---------- */
+
+internal fun buildManualLink(
+    protocol: String,
+    name: String,
+    host: String,
+    port: Int?,
+    credential: String,
+    transport: String,
+    security: String,
+    path: String,
+    sni: String,
+    publicKey: String,
+    shortId: String,
+    fingerprint: String,
+    flow: String,
+    method: String,
+    peerKey: String,
+    username: String,
+): String? {
+    val h = host.trim()
+    val cred = credential.trim()
+    if (h.isBlank() || port == null || port !in 1..65535 || cred.isBlank()) {
+        return null
+    }
+    val label = URLEncoder.encode(name.ifBlank { h }, "UTF-8").replace("+", "%20")
+    val hostPart = if (h.contains(':') && !h.startsWith("[")) "[$h]" else h
+    fun enc(v: String) = URLEncoder.encode(v, "UTF-8").replace("+", "%20")
+    return when (protocol) {
+        "VLESS", "Trojan" -> {
+            val scheme = if (protocol == "VLESS") "vless" else "trojan"
+            val params = mutableListOf<String>()
+            if (protocol == "VLESS") params += "encryption=none"
+            params += "security=$security"
+            params += "type=$transport"
+            if (transport == "grpc") {
+                params += "serviceName=${enc(path.trim().trim('/'))}"
+            } else if (transport != "tcp") {
+                params += "path=${enc(path.ifBlank { "/" })}"
+                if (sni.isNotBlank()) params += "host=${enc(sni.trim())}"
+            }
+            if (security != "none") {
+                params += "sni=${enc(sni.ifBlank { h }.trim())}"
+            }
+            if (security == "reality") {
+                if (publicKey.isBlank()) return null
+                params += "pbk=${enc(publicKey.trim())}"
+                if (shortId.isNotBlank()) params += "sid=${enc(shortId.trim())}"
+                params += "fp=${enc(fingerprint.ifBlank { "chrome" }.trim())}"
+            }
+            if (protocol == "VLESS" && flow.isNotBlank()) {
+                params += "flow=${enc(flow)}"
+            }
+            "$scheme://${enc(cred)}@$hostPart:$port?${params.joinToString("&")}#$label"
+        }
+        "VMess" -> {
+            val obj = JSONObject().apply {
+                put("v", "2")
+                put("ps", name.ifBlank { h })
+                put("add", h)
+                put("port", port.toString())
+                put("id", cred)
+                put("aid", "0")
+                put("scy", "auto")
+                put("net", transport)
+                put("type", "none")
+                put("host", sni.trim())
+                put("path", if (transport == "tcp") "" else path.ifBlank { "/" })
+                put("tls", if (security == "tls") "tls" else "")
+                put("sni", if (security == "tls") sni.ifBlank { h }.trim() else "")
+            }
+            "vmess://" + Base64.encodeToString(
+                obj.toString().toByteArray(Charsets.UTF_8), Base64.NO_WRAP,
+            )
+        }
+        "Shadowsocks" -> {
+            val userInfo = Base64.encodeToString(
+                "$method:$cred".toByteArray(Charsets.UTF_8),
+                Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING,
+            )
+            "ss://$userInfo@$hostPart:$port#$label"
+        }
+        "WireGuard" -> {
+            if (peerKey.isBlank()) return null
+            "wireguard://${enc(cred)}@$hostPart:$port" +
+                "?publickey=${enc(peerKey.trim())}#$label"
+        }
+        "HTTP", "SOCKS" -> {
+            val scheme = when {
+                protocol == "SOCKS" -> "socks"
+                security == "tls" -> "https"
+                else -> "http"
+            }
+            val userInfo = if (username.isNotBlank()) {
+                "${enc(username.trim())}:${enc(cred)}@"
+            } else ""
+            "$scheme://$userInfo$hostPart:$port#$label"
+        }
+        else -> null
+    }
+}
+
+/* ---------- tunnel SOCKS probe + tools (real network checks) ---------- */
+
+internal data class SocksEndpoint(
+    val host: String, val port: Int,
+    val username: String? = null, val password: String? = null,
+)
+
+/**
+ * Reads an optional VpnState field (requestId / socksPort / socksUser /
+ * socksPass) when the core exposes it, without a compile-time dependency
+ * on fields that may not exist yet. StateFlow values are unwrapped.
+ */
+internal fun vpnStateField(name: String): Any? = runCatching {
+    val field = VpnState.javaClass.getDeclaredField(name)
+    field.isAccessible = true
+    val raw = field.get(VpnState)
+    if (raw is kotlinx.coroutines.flow.StateFlow<*>) raw.value else raw
+}.getOrNull()
+
+/** SOCKS inbound of the running tunnel, or null when not connected. */
+internal fun currentSocksEndpoint(): SocksEndpoint? {
+    if (VpnState.state.value != ConnState.CONNECTED) return null
+    val port = (vpnStateField("socksPort") as? Number)?.toInt()
+        ?.takeIf { it in 1..65535 } ?: 10808 // XrayConfig socks-in
+    val host = (vpnStateField("socksHost") as? String)
+        ?.takeIf { it.isNotBlank() } ?: "127.0.0.1"
+    val user = (vpnStateField("socksUser") as? String)
+        ?: (vpnStateField("socksUsername") as? String)
+    val pass = (vpnStateField("socksPass") as? String)
+        ?: (vpnStateField("socksPassword") as? String)
+    return SocksEndpoint(host, port, user?.takeIf { it.isNotBlank() }, pass)
+}
+
+internal data class ProbeResult(
+    val ok: Boolean, val endpoint: String?,
+    val latencyMs: Long?, val error: String,
+)
+
+/**
+ * Verifies real traffic through the tunnel SOCKS inbound against several
+ * endpoints concurrently. One blocked endpoint never fails the check.
+ */
+internal suspend fun probeTunnel(lang: String): ProbeResult {
+    val socks = currentSocksEndpoint()
+        ?: return ProbeResult(false, null, null, t(lang, "exitIpOff"))
+    val endpoints = listOf(
+        Triple("www.gstatic.com", 443, "/generate_204"),
+        Triple("cp.cloudflare.com", 443, "/generate_204"),
+        Triple("captive.apple.com", 443, "/hotspot-detect.html"),
+        Triple("connectivitycheck.gstatic.com", 80, "/generate_204"),
+    )
+    val results = withContext(Dispatchers.IO) {
+        coroutineScope {
+            endpoints.map { (host, port, path) ->
+                async {
+                    runCatching {
+                        val started = System.currentTimeMillis()
+                        val code = socksHttpGet(socks, host, port, path, 3_500)
+                        Triple(host, code, System.currentTimeMillis() - started)
+                    }.getOrElse { e ->
+                        Triple(host, -1, -1L) to probeErrorName(e)
+                    }
+                }
+            }.awaitAll()
+        }
+    }
+    val successes = results.mapNotNull { entry ->
+        when (entry) {
+            is Triple<*, *, *> -> {
+                @Suppress("UNCHECKED_CAST")
+                val triple = entry as Triple<String, Int, Long>
+                if (triple.second in listOf(200, 204)) triple else null
+            }
+            else -> null
+        }
+    }
+    if (successes.isNotEmpty()) {
+        val best = successes.minByOrNull { it.third }!!
+        return ProbeResult(true, best.first, best.third, "")
+    }
+    val errors = results.mapNotNull { entry ->
+        (entry as? Pair<*, *>)?.let { pair ->
+            val triple = pair.first as? Triple<*, *, *>
+            "${triple?.first}: ${pair.second}"
+        }
+    }
+    return ProbeResult(
+        false, null, null,
+        errors.joinToString("; ").ifBlank { t(lang, "probeFailed") },
+    )
+}
+
+internal fun probeErrorName(e: Throwable): String = when (e) {
+    is SocketTimeoutException -> "timeout"
+    is ConnectException -> "SOCKS unreachable (${e.message})"
+    is UnknownHostException -> "DNS failed"
+    is SSLHandshakeException -> "TLS handshake failed"
+    else -> e.message ?: e.javaClass.simpleName
+}
+
+/** Minimal SOCKS5 client: CONNECT + one HTTP GET, optional TLS + auth. */
+internal fun socksHttpGet(
+    socks: SocksEndpoint, host: String, port: Int, path: String,
+    timeoutMs: Int,
+): Int {
+    Socket().use { raw ->
+        raw.soTimeout = timeoutMs
+        raw.connect(InetSocketAddress(socks.host, socks.port), timeoutMs)
+        val input = raw.getInputStream()
+        val output = raw.getOutputStream()
+        val methods = if (socks.username != null) {
+            byteArrayOf(0x05, 0x02, 0x00, 0x02)
+        } else {
+            byteArrayOf(0x05, 0x01, 0x00)
+        }
+        output.write(methods); output.flush()
+        val greeting = ByteArray(2)
+        readFully(input, greeting)
+        if (greeting[0] != 0x05.toByte()) {
+            throw IllegalStateException("SOCKS version mismatch")
+        }
+        when (greeting[1].toInt()) {
+            0x00 -> Unit
+            0x02 -> {
+                val user = (socks.username ?: "").toByteArray(Charsets.UTF_8)
+                val pass = (socks.password ?: "").toByteArray(Charsets.UTF_8)
+                output.write(byteArrayOf(0x01, user.size.toByte()))
+                output.write(user)
+                output.write(byteArrayOf(pass.size.toByte()))
+                output.write(pass)
+                output.flush()
+                val authReply = ByteArray(2)
+                readFully(input, authReply)
+                if (authReply[1] != 0x00.toByte()) {
+                    throw IllegalStateException("SOCKS authentication failed")
+                }
+            }
+            else -> throw IllegalStateException("SOCKS method rejected")
+        }
+        val hostBytes = host.toByteArray(Charsets.UTF_8)
+        output.write(
+            byteArrayOf(0x05, 0x01, 0x00, 0x03, hostBytes.size.toByte())
+        )
+        output.write(hostBytes)
+        output.write(byteArrayOf((port shr 8).toByte(), port.toByte()))
+        output.flush()
+        val replyHead = ByteArray(4)
+        readFully(input, replyHead)
+        if (replyHead[1] != 0x00.toByte()) {
+            throw IllegalStateException(
+                "SOCKS connect failed (code ${replyHead[1].toInt() and 0xFF})"
+            )
+        }
+        val boundLength = when (replyHead[3].toInt()) {
+            0x01 -> 4
+            0x03 -> input.read().also {
+                if (it < 0) throw IllegalStateException("SOCKS reply truncated")
+            }
+            0x04 -> 16
+            else -> throw IllegalStateException("SOCKS reply address invalid")
+        }
+        readFully(input, ByteArray(boundLength + 2))
+
+        val socket: Socket = if (port == 443) {
+            (SSLSocketFactory.getDefault() as SSLSocketFactory)
+                .createSocket(raw, host, port, true)
+                .also { it.soTimeout = timeoutMs }
+        } else raw
+        try {
+            val request = "GET $path HTTP/1.1\r\nHost: $host\r\n" +
+                "User-Agent: ProNet/1.0.0\r\nConnection: close\r\n\r\n"
+            socket.getOutputStream().write(request.toByteArray(Charsets.UTF_8))
+            socket.getOutputStream().flush()
+            val reader = BufferedReader(
+                InputStreamReader(socket.getInputStream(), Charsets.UTF_8)
+            )
+            val statusLine = reader.readLine()
+                ?: throw IllegalStateException("Empty HTTP response")
+            return statusLine.split(' ').getOrNull(1)?.toIntOrNull()
+                ?: throw IllegalStateException("Invalid HTTP response: $statusLine")
+        } finally {
+            if (socket !== raw) runCatching { socket.close() }
+        }
+    }
+}
+
+private fun readFully(input: java.io.InputStream, buffer: ByteArray) {
+    var offset = 0
+    while (offset < buffer.size) {
+        val read = input.read(buffer, offset, buffer.size - offset)
+        if (read < 0) throw IllegalStateException("Connection closed early")
+        offset += read
+    }
+}
+
+private val socksAuthLock = Any()
+
+/** Runs [block] with SOCKS credentials available to java.net, if any. */
+internal fun <T> withSocksAuth(socks: SocksEndpoint?, block: () -> T): T {
+    if (socks?.username == null) return block()
+    synchronized(socksAuthLock) {
+        Authenticator.setDefault(object : Authenticator() {
+            override fun getPasswordAuthentication(): PasswordAuthentication =
+                PasswordAuthentication(
+                    socks.username, (socks.password ?: "").toCharArray(),
+                )
+        })
+        try {
+            return block()
+        } finally {
+            Authenticator.setDefault(null)
+        }
+    }
+}
+
+internal fun toolProxy(): Pair<Proxy, SocksEndpoint?> {
+    val socks = currentSocksEndpoint()
+    return if (socks == null) {
+        Proxy.NO_PROXY to null
+    } else {
+        Proxy(
+            Proxy.Type.SOCKS, InetSocketAddress(socks.host, socks.port),
+        ) to socks
+    }
+}
+
+internal fun openToolConnection(url: String): Pair<HttpURLConnection, SocksEndpoint?> {
+    val (proxy, socks) = toolProxy()
+    val conn = (URL(url).openConnection(proxy) as HttpURLConnection).apply {
+        connectTimeout = 10_000
+        readTimeout = 30_000
+        instanceFollowRedirects = true
+        setRequestProperty("User-Agent", "ProNet/1.0.0")
+    }
+    return conn to socks
+}
+
+/** Bounded HTTP GET through the tunnel SOCKS when connected. */
+internal fun httpGetText(url: String, maxBytes: Int = 200_000): String {
+    val (conn, socks) = openToolConnection(url)
+    try {
+        return withSocksAuth(socks) {
+            val code = conn.responseCode
+            if (code !in 200..299) throw IllegalStateException("HTTP $code")
+            val out = ByteArrayOutputStream()
+            conn.inputStream.use { input ->
+                val buf = ByteArray(16 * 1024)
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    out.write(buf, 0, n)
+                    if (out.size() > maxBytes) break
+                }
+            }
+            out.toString("UTF-8")
+        }
+    } finally {
+        conn.disconnect()
+    }
+}
+
+internal suspend fun runTool(lang: String, block: suspend () -> String): String =
     withContext(Dispatchers.IO) {
         runCatching {
-            withTimeoutOrNull(45_000) { block() } ?: "Error: timed out"
-        }.getOrElse { "Error: ${it.message}" }
+            withTimeoutOrNull(45_000) { block() }
+                ?: "${t(lang, "toolFailed")}: timeout"
+        }.getOrElse { "${t(lang, "toolFailed")}: ${probeErrorName(it)}" }
     }
 
-internal fun exitIpText(): String {
+internal fun exitIpText(lang: String): String {
+    val viaTunnel = currentSocksEndpoint() != null
     val ip = httpGetText("https://api.ipify.org", 1_000).trim()
     val geo = runCatching {
         val o = JSONObject(httpGetText("https://ipapi.co/$ip/json/", 20_000))
         "${o.optString("country_name")} — ${o.optString("city")} · ${o.optString("org")}"
     }.getOrDefault("")
-    return "IP: $ip\n$geo"
+    return listOf(
+        if (viaTunnel) t(lang, "exitIpViaTunnel") else t(lang, "toolDirect"),
+        "IP: $ip",
+        geo,
+    ).filter { it.isNotBlank() }.joinToString("\n")
 }
 
 internal fun leakText(lang: String, settings: Settings): String {
@@ -3267,102 +5531,190 @@ internal fun leakText(lang: String, settings: Settings): String {
         httpGetText("https://api6.ipify.org", 1_000).trim()
     }.getOrDefault(if (lang == "fa") "بدون IPv6 عمومی" else "No public IPv6")
     return listOf(
+        if (connected) t(lang, "toolTunnel") else t(lang, "toolDirect"),
         "DNS: ${settings.customDns} · " +
             if (connected) t(lang, "diagTunnel") else t(lang, "diagDirect"),
         "IPv4: $ip",
         "IPv6: $v6",
         if (connected) {
-            if (lang == "fa") "ترافیک از تونل می‌گذرد." else "Traffic passes through the tunnel."
+            if (lang == "fa") {
+                "این بررسی‌ها از داخل تونل انجام شدند؛ حل‌کننده DNS واقعی از داخل برنامه قابل مشاهده نیست."
+            } else {
+                "These checks ran through the tunnel; the actual DNS resolver is not observable from inside the app."
+            }
         } else t(lang, "exitIpOff"),
     ).joinToString("\n")
 }
 
 internal fun speedText(lang: String): String {
+    val viaTunnel = currentSocksEndpoint() != null
     val bytes = 10_000_000
-    var conn: HttpURLConnection? = null
+    val (conn, socks) = openToolConnection(
+        "https://speed.cloudflare.com/__down?bytes=$bytes"
+    )
     val down: Double
     try {
-        conn = (URL("https://speed.cloudflare.com/__down?bytes=$bytes")
-            .openConnection() as HttpURLConnection).apply {
-            connectTimeout = 10_000; readTimeout = 30_000
-        }
-        if (conn.responseCode !in 200..299) {
-            throw IllegalStateException("HTTP ${conn.responseCode}")
-        }
-        val start = System.currentTimeMillis()
-        var read = 0L
-        conn.inputStream.use { input ->
-            val buf = ByteArray(64 * 1024)
-            while (true) {
-                val n = input.read(buf)
-                if (n < 0) break
-                read += n
-                if (read > 50_000_000) break
+        down = withSocksAuth(socks) {
+            if (conn.responseCode !in 200..299) {
+                throw IllegalStateException("HTTP ${conn.responseCode}")
             }
+            val start = System.currentTimeMillis()
+            var read = 0L
+            conn.inputStream.use { input ->
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    read += n
+                    if (read > 50_000_000) break
+                }
+            }
+            val sec = ((System.currentTimeMillis() - start) / 1000.0)
+                .coerceAtLeast(0.001)
+            read * 8 / sec / 1_000_000
         }
-        val sec = ((System.currentTimeMillis() - start) / 1000.0).coerceAtLeast(0.001)
-        down = read * 8 / sec / 1_000_000
     } finally {
-        conn?.disconnect()
+        conn.disconnect()
     }
     val upBytes = 2_000_000
-    var upConn: HttpURLConnection? = null
+    val (upConn, upSocks) = openToolConnection("https://speed.cloudflare.com/__up")
     val up: Double
     try {
-        upConn = (URL("https://speed.cloudflare.com/__up")
-            .openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            doOutput = true
-            connectTimeout = 10_000; readTimeout = 30_000
-            setFixedLengthStreamingMode(upBytes)
-        }
-        val upStart = System.currentTimeMillis()
-        upConn.outputStream.use { it.write(ByteArray(upBytes)) }
-        if (upConn.responseCode !in 200..299) {
-            throw IllegalStateException("HTTP ${upConn.responseCode}")
-        }
-        upConn.inputStream.use { input ->
-            val buf = ByteArray(16 * 1024)
-            var read = 0
-            while (true) {
-                val n = input.read(buf)
-                if (n < 0) break
-                read += n
-                if (read > 200_000) break
+        up = withSocksAuth(upSocks) {
+            upConn.requestMethod = "POST"
+            upConn.doOutput = true
+            upConn.setFixedLengthStreamingMode(upBytes)
+            val upStart = System.currentTimeMillis()
+            upConn.outputStream.use { it.write(ByteArray(upBytes)) }
+            if (upConn.responseCode !in 200..299) {
+                throw IllegalStateException("HTTP ${upConn.responseCode}")
             }
+            upConn.inputStream.use { input ->
+                val buf = ByteArray(16 * 1024)
+                var read = 0
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    read += n
+                    if (read > 200_000) break
+                }
+            }
+            val sec = ((System.currentTimeMillis() - upStart) / 1000.0)
+                .coerceAtLeast(0.001)
+            upBytes * 8 / sec / 1_000_000
         }
-        val sec = ((System.currentTimeMillis() - upStart) / 1000.0).coerceAtLeast(0.001)
-        up = upBytes * 8 / sec / 1_000_000
     } finally {
-        upConn?.disconnect()
+        upConn.disconnect()
     }
-    return if (lang == "fa")
-        "دانلود: ${Strings.faNum(String.format(Locale.US, "%.1f", down))} Mbps\n" +
+    val route = if (viaTunnel) t(lang, "toolTunnel") else t(lang, "toolDirect")
+    return if (lang == "fa") {
+        "$route\n" +
+            "دانلود: ${Strings.faNum(String.format(Locale.US, "%.1f", down))} Mbps\n" +
             "آپلود: ${Strings.faNum(String.format(Locale.US, "%.1f", up))} Mbps"
-    else
-        "Download: ${String.format(Locale.US, "%.1f", down)} Mbps\n" +
+    } else {
+        "$route\n" +
+            "Download: ${String.format(Locale.US, "%.1f", down)} Mbps\n" +
             "Upload: ${String.format(Locale.US, "%.1f", up)} Mbps"
+    }
 }
 
 internal fun pingText(lang: String): String {
+    val (proxy, socks) = toolProxy()
+    val route = if (socks != null) t(lang, "toolTunnel") else t(lang, "toolDirect")
     val hosts = listOf("1.1.1.1" to 443, "8.8.8.8" to 443, "www.google.com" to 443)
-    return hosts.joinToString("\n") { (host, port) ->
+    val lines = hosts.map { (host, port) ->
         val times = mutableListOf<Long>()
         repeat(3) {
             runCatching {
-                val t0 = System.currentTimeMillis()
-                Socket().use { s -> s.connect(InetSocketAddress(host, port), 3000) }
-                times += System.currentTimeMillis() - t0
+                withSocksAuth(socks) {
+                    val t0 = System.currentTimeMillis()
+                    Socket(proxy).use { socket ->
+                        socket.connect(InetSocketAddress(host, port), 3_000)
+                    }
+                    times += System.currentTimeMillis() - t0
+                }
             }
         }
         if (times.isEmpty()) "$host: —"
         else "$host: ${Strings.num(lang, times.average().roundToInt())} ms"
     }
+    return (listOf(route) + lines).joinToString("\n")
 }
 
 /* ---------- Backup / restore ---------- */
 
-internal fun settingsJson(s: Settings): String = JSONObject().apply {
+/** UI-only preferences that live outside [Settings] (no core field yet). */
+internal fun uiPrefsJson(ctx: Context): JSONObject {
+    val prefs = Store.prefs(ctx)
+    return JSONObject().apply {
+        put("autoUpdateCheck", prefs.getBoolean("autoUpdateCheck", true))
+        put("performanceMode", prefs.getBoolean("performanceMode", false))
+        put("secureScreen", prefs.getBoolean("secureScreen", false))
+        put("splitReverse", prefs.getBoolean("splitReverse", false))
+        prefs.getString("dnsServers", null)?.let { put("dnsServers", it) }
+    }
+}
+
+internal fun applyUiPrefsFromBackup(ctx: Context, text: String) {
+    val root = runCatching { JSONObject(text.trim()) }.getOrNull() ?: return
+    val ui = root.optJSONObject("uiPrefs")
+        ?: root.optJSONObject("settings")?.optJSONObject("uiPrefs")
+        ?: return
+    Store.prefs(ctx).edit().apply {
+        if (ui.has("autoUpdateCheck")) {
+            putBoolean("autoUpdateCheck", ui.optBoolean("autoUpdateCheck", true))
+        }
+        if (ui.has("performanceMode")) {
+            putBoolean("performanceMode", ui.optBoolean("performanceMode"))
+        }
+        if (ui.has("secureScreen")) {
+            putBoolean("secureScreen", ui.optBoolean("secureScreen"))
+        }
+        if (ui.has("splitReverse")) {
+            putBoolean("splitReverse", ui.optBoolean("splitReverse"))
+        }
+        ui.optString("dnsServers").takeIf { it.isNotBlank() }?.let {
+            putString("dnsServers", it)
+        }
+    }.apply()
+}
+
+/** Settings object from a backup/settings file, or null when absent. */
+internal fun settingsFromBackup(text: String): Settings? {
+    val root = runCatching { JSONObject(text.trim()) }.getOrNull() ?: return null
+    val o = root.optJSONObject("settings") ?: return null
+    val apps = mutableSetOf<String>()
+    o.optJSONArray("splitApps")?.let { arr ->
+        for (i in 0 until arr.length()) apps += arr.optString(i)
+    }
+    val defaults = Settings()
+    return Settings(
+        protocol = o.optString("protocol", defaults.protocol),
+        autoConnect = o.optBoolean("autoConnect", defaults.autoConnect),
+        killSwitch = o.optBoolean("killSwitch", defaults.killSwitch),
+        splitTunneling = o.optBoolean("splitTunneling", defaults.splitTunneling),
+        splitApps = apps,
+        smartFast = o.optBoolean("smartFast", defaults.smartFast),
+        failover = o.optBoolean("failover", defaults.failover),
+        haptic = o.optBoolean("haptic", defaults.haptic),
+        customDns = o.optString("customDns", defaults.customDns)
+            .ifBlank { defaults.customDns },
+        ipVersion = o.optString("ipVersion", defaults.ipVersion),
+        updateIntervalHours = o.optInt(
+            "updateIntervalHours", defaults.updateIntervalHours,
+        ),
+        sniffing = o.optBoolean("sniffing", defaults.sniffing),
+        mux = o.optBoolean("mux", defaults.mux),
+        fragment = o.optBoolean("fragment", defaults.fragment),
+        routingMode = o.optString("routingMode", defaults.routingMode),
+        theme = o.optString("theme", defaults.theme),
+        language = o.optString("language", defaults.language),
+    )
+}
+
+internal fun settingsJson(
+    s: Settings, uiPrefs: JSONObject? = null,
+): String = JSONObject().apply {
     put("app", "ProNet"); put("kind", "settings"); put("version", 1)
     put("settings", JSONObject().apply {
         put("protocol", s.protocol); put("autoConnect", s.autoConnect)
@@ -3374,12 +5726,14 @@ internal fun settingsJson(s: Settings): String = JSONObject().apply {
         put("sniffing", s.sniffing); put("mux", s.mux); put("fragment", s.fragment)
         put("routingMode", s.routingMode); put("theme", s.theme); put("language", s.language)
     })
+    uiPrefs?.let { put("uiPrefs", it) }
 }.toString(2)
 
 internal fun backupJson(
     configs: List<ServerConfig>,
     subscriptions: List<SubscriptionGroup>,
     s: Settings,
+    uiPrefs: JSONObject? = null,
 ): String = JSONObject().apply {
     put("app", "ProNet"); put("kind", "backup"); put("version", 1)
     put("configs", JSONArray().apply {
@@ -3400,6 +5754,7 @@ internal fun backupJson(
         }
     })
     put("settings", JSONObject(settingsJson(s)).getJSONObject("settings"))
+    uiPrefs?.let { put("uiPrefs", it) }
 }.toString(2)
 
 /** A backup must identify itself, carry a supported version and fit. */

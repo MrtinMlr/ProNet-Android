@@ -2,4 +2,7 @@
 <paths>
     <!-- In-app update APKs live in cacheDir/updates/. -->
     <cache-path name="updates" path="updates/" />
+    <!-- Shared QR images and backup files (created only on user action). -->
+    <cache-path name="qr" path="qr/" />
+    <cache-path name="backups" path="backups/" />
 </paths>

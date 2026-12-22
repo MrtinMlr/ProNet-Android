@@ -3,6 +3,7 @@ package com.pronet.android
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import kotlinx.coroutines.flow.MutableStateFlow
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -17,10 +18,11 @@ import javax.crypto.spec.GCMParameterSpec
  *
  * Stored form: `enc:v1:` + Base64(12-byte IV || ciphertext+tag).
  *
- * Fallback: if the Keystore is unavailable (broken OEM keystore, etc.)
- * [encrypt] returns the plaintext unchanged and records [lastError], so the
- * app keeps working instead of losing the user's configs. Callers can check
- * [isEncrypted] / [lastError] to surface that degraded state honestly.
+ * No silent plaintext: when the Keystore is unavailable [encrypt] throws
+ * and [encryptOrNull] returns null, with [error]/[lastError] saying why.
+ * Callers must keep the previous stored value instead of writing the
+ * plaintext — a degraded keystore must be visible, not a quiet downgrade
+ * of the user's credentials to cleartext.
  */
 object SecureStore {
     const val PREFIX = "enc:v1:"
@@ -28,41 +30,73 @@ object SecureStore {
     private const val TRANSFORMATION = "AES/GCM/NoPadding"
     private const val IV_BYTES = 12
     private const val TAG_BITS = 128
+    private const val AVAILABILITY_CACHE_MS = 60_000L
 
     /** Last Keystore/crypto failure, for diagnostics/UI. Null when healthy. */
     @Volatile var lastError: String? = null
         private set
 
+    /** Observable form of [lastError] for UI surfacing. */
+    val error = MutableStateFlow<String?>(null)
+
     private val lock = Any()
+    @Volatile private var availableCache: Boolean? = null
+    @Volatile private var availableCheckedAt = 0L
+
+    private fun recordError(message: String?) {
+        lastError = message
+        error.value = message
+    }
 
     fun isEncrypted(stored: String?): Boolean = stored?.startsWith(PREFIX) == true
 
-    /** True when a Keystore key can be obtained/created right now. */
-    fun isAvailable(): Boolean = synchronized(lock) { getOrCreateKey() != null }
+    /** True when a Keystore key can be obtained/created right now (cached 60 s). */
+    fun isAvailable(): Boolean {
+        val cached = availableCache
+        if (cached != null &&
+            System.currentTimeMillis() - availableCheckedAt < AVAILABILITY_CACHE_MS
+        ) {
+            return cached
+        }
+        val available = synchronized(lock) { getOrCreateKey() != null }
+        availableCache = available
+        availableCheckedAt = System.currentTimeMillis()
+        return available
+    }
 
     /**
-     * Returns `enc:v1:...` ciphertext, or [plain] unchanged if encryption
-     * is unavailable (see class doc). Never throws.
+     * Returns `enc:v1:...` ciphertext.
+     * @throws IllegalStateException when encryption is unavailable; the
+     * plaintext is never returned as a fallback.
      */
-    fun encrypt(plain: String): String = synchronized(lock) {
+    fun encrypt(plain: String): String = encryptOrNull(plain)
+        ?: throw IllegalStateException(
+            "Secure storage unavailable: ${lastError ?: "Android Keystore error"}"
+        )
+
+    /** Like [encrypt] but returns null (and records [error]) on failure. */
+    fun encryptOrNull(plain: String): String? = synchronized(lock) {
         try {
-            val key = getOrCreateKey() ?: return@synchronized plain
+            val key = getOrCreateKey() ?: return@synchronized null
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.ENCRYPT_MODE, key) // Keystore generates a fresh IV
             val iv = cipher.iv ?: throw IllegalStateException("No IV from cipher")
             val body = cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
-            lastError = null
+            recordError(null)
             PREFIX + Base64.encodeToString(iv + body, Base64.NO_WRAP)
         } catch (e: Exception) {
-            lastError = e.message ?: e.javaClass.simpleName
-            plain
+            recordError(e.message ?: e.javaClass.simpleName)
+            availableCache = false
+            availableCheckedAt = System.currentTimeMillis()
+            null
         }
     }
 
     /**
      * Decrypts an `enc:v1:` value. Plaintext input is returned as-is (legacy
      * values before migration). Returns null only when an encrypted value
-     * cannot be decrypted (key lost/corrupt data); never throws.
+     * cannot be decrypted (key lost/corrupt data); never throws, and the
+     * failure is recorded in [error] instead of passing silently.
      */
     fun decrypt(stored: String): String? = synchronized(lock) {
         if (!isEncrypted(stored)) return@synchronized stored
@@ -76,10 +110,10 @@ object SecureStore {
                 GCMParameterSpec(TAG_BITS, raw.copyOfRange(0, IV_BYTES)),
             )
             val plain = cipher.doFinal(raw.copyOfRange(IV_BYTES, raw.size))
-            lastError = null
+            recordError(null)
             String(plain, Charsets.UTF_8)
         } catch (e: Exception) {
-            lastError = e.message ?: e.javaClass.simpleName
+            recordError(e.message ?: e.javaClass.simpleName)
             null
         }
     }
@@ -94,6 +128,7 @@ object SecureStore {
             KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
                 .deleteEntry(ALIAS)
         }
+        availableCache = null
         Unit
     }
 
@@ -115,7 +150,7 @@ object SecureStore {
             )
             generator.generateKey()
         } catch (e: Exception) {
-            lastError = e.message ?: e.javaClass.simpleName
+            recordError(e.message ?: e.javaClass.simpleName)
             null
         }
     }

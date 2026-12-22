@@ -35,6 +35,37 @@ object ConfigParser {
     /** Protocols that are never the primary proxy outbound of a full config. */
     private val NON_PROXY_PROTOCOLS = setOf("freedom", "blackhole", "dns")
 
+    /**
+     * Outbound protocols the bundled Xray core can actually run. Anything
+     * else (hysteria2, tuic, snell, sing-box types, ...) is rejected at
+     * import with its name instead of failing mysteriously at connect time.
+     */
+    val SUPPORTED_OUTBOUND_PROTOCOLS = setOf(
+        "vless", "vmess", "trojan", "shadowsocks", "http", "socks",
+        "wireguard", "dokodemo-door", "loopback",
+    )
+
+    // Bounded parse caches: subscription refresh re-validates hundreds of
+    // links; JSONObject results are always handed out as fresh copies.
+    private const val CACHE_MAX = 256
+    private val validateCache = LinkedHashMap<String, String?>()
+    private val outboundCache = LinkedHashMap<String, String>()
+
+    @Synchronized
+    fun clearCaches() {
+        validateCache.clear()
+        outboundCache.clear()
+    }
+
+    @Synchronized
+    private fun <K, V> cacheGet(cache: LinkedHashMap<K, V>, key: K): V? = cache[key]
+
+    @Synchronized
+    private fun <K, V> cachePut(cache: LinkedHashMap<K, V>, key: K, value: V) {
+        cache[key] = value
+        while (cache.size > CACHE_MAX) cache.remove(cache.keys.first())
+    }
+
     fun isSupportedLink(link: String): Boolean {
         val t = link.trim()
         return t.startsWith(RAW_PREFIX) || SCHEMES.any { t.startsWith(it) }
@@ -99,17 +130,27 @@ object ConfigParser {
     fun validate(link: String): String? {
         val t = link.trim()
         if (t.isEmpty()) return "Empty link"
-        return runCatching { validateInner(t) }
+        synchronized(this) { if (validateCache.containsKey(t)) return validateCache[t] }
+        val result = runCatching { validateInner(t) }
             .getOrElse { "Could not parse link: ${it.message ?: it.javaClass.simpleName}" }
+        cachePut(validateCache, t, result)
+        return result
     }
 
     private fun validateInner(t: String): String? = when {
         t.startsWith(RAW_PREFIX) -> {
             val obj = runCatching { JSONObject(t.removePrefix(RAW_PREFIX).trim()) }.getOrNull()
                 ?: return "Invalid JSON after $RAW_PREFIX"
-            val outbound = extractPrimaryOutbound(obj)
+            val chain = extractOutboundChain(obj)
+            val outbound = chain.firstOrNull()
                 ?: return "JSON has no proxy outbound (expected a full Xray config or a custom outbound)"
-            validateOutbound(outbound)
+            validateOutbound(outbound) ?: chain.drop(1).firstNotNullOfOrNull { dependency ->
+                val protocol = dependency.optString("protocol").lowercase()
+                if (protocol in NON_PROXY_PROTOCOLS) null
+                else validateOutbound(dependency)?.let {
+                    "Chained outbound '${dependency.optString("tag")}': $it"
+                }
+            }
         }
         t.startsWith("vmess://") -> {
             val o = runCatching { vmessJson(t) }.getOrNull()
@@ -118,6 +159,13 @@ object ConfigParser {
                 ?: if (!UUID_RE.matches(o.optString("id"))) "Invalid VMess UUID" else null
         }
         t.startsWith("ss://") -> {
+            // SIP003 plugins (obfs-local, v2ray-plugin, ...) need a separate
+            // binary the app does not ship: reject by name, never silently
+            // connect without the plugin (the server would refuse anyway).
+            val plugin = queryParams(t.substringAfter('?', "").substringBefore('#'))["plugin"]
+            if (!plugin.isNullOrBlank()) {
+                return "Shadowsocks plugin '${plugin.substringBefore(';')}' is not supported"
+            }
             val ss = runCatching { parseSs(t) }.getOrNull()
                 ?: return "Invalid Shadowsocks link"
             checkHostPort(ss.host, ss.port)
@@ -135,7 +183,7 @@ object ConfigParser {
                     a.userInfo.isNullOrBlank() -> "WireGuard private key is missing"
                     paramIgnoreCase(p, "publickey").isNullOrBlank() ->
                         "WireGuard peer public key is missing (publickey)"
-                    else -> null
+                    else -> checkWireGuardExtras(p)
                 }
         }
         t.startsWith("vless://") || t.startsWith("trojan://") -> {
@@ -175,12 +223,65 @@ object ConfigParser {
         return null
     }
 
+    /** WireGuard dns=/mtu= link params: kept in the stored link, so validate them. */
+    private fun checkWireGuardExtras(p: Map<String, String>): String? {
+        val mtu = paramIgnoreCase(p, "mtu")
+        if (!mtu.isNullOrBlank()) {
+            val value = mtu.toIntOrNull() ?: return "WireGuard MTU is not a number"
+            if (value !in 576..9000) return "WireGuard MTU out of range (576-9000): $value"
+        }
+        val dns = paramIgnoreCase(p, "dns")
+        if (!dns.isNullOrBlank()) {
+            for (server in dns.split(',').map { it.trim() }.filter { it.isNotEmpty() }) {
+                DnsConfig.validateDnsServer(server)?.let { return "WireGuard DNS: $it" }
+            }
+        }
+        return null
+    }
+
+    /** Per-config DNS servers carried by a link (WireGuard dns=), else empty. */
+    fun dnsOf(link: String): List<String> {
+        val t = link.trim()
+        if (!t.startsWith("wireguard://")) return emptyList()
+        val p = queryParams(t.substringAfter('?', "").substringBefore('#'))
+        return paramIgnoreCase(p, "dns")
+            ?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }
+            ?: emptyList()
+    }
+
+    /** Per-config MTU carried by a link (WireGuard mtu= / outbound settings.mtu). */
+    fun mtuOf(link: String): Int? {
+        val t = link.trim()
+        if (t.startsWith("wireguard://")) {
+            val p = queryParams(t.substringAfter('?', "").substringBefore('#'))
+            return paramIgnoreCase(p, "mtu")?.toIntOrNull()?.takeIf { it in 576..9000 }
+        }
+        if (t.startsWith(RAW_PREFIX)) {
+            val settings = runCatching { rawOutbound(t) }.getOrNull()
+                ?.optJSONObject("settings") ?: return null
+            val mtu = settings.optInt("mtu", 0)
+            return mtu.takeIf { it in 576..9000 }
+        }
+        return null
+    }
+
     /** Validates an already-built/extracted outbound object. Null means valid. */
-    internal fun validateOutbound(o: JSONObject): String? {
+    internal fun validateOutbound(raw: JSONObject): String? {
+        // Validate the normalized form: alternate-but-equivalent shapes
+        // (settings.address, username/password, string ports) are accepted
+        // here and rewritten by normalizeOutbound before the core sees them.
+        val o = normalizeOutbound(raw)
         val protocol = o.optString("protocol").lowercase()
         if (protocol.isBlank()) return "Outbound protocol is missing"
         if (protocol in NON_PROXY_PROTOCOLS) return "Outbound protocol '$protocol' is not a proxy"
+        if (protocol !in SUPPORTED_OUTBOUND_PROTOCOLS) {
+            return "Unsupported outbound protocol '$protocol'"
+        }
         val settings = o.optJSONObject("settings") ?: JSONObject()
+        if (protocol == "shadowsocks" && settings.optString("plugin").isNotBlank()) {
+            return "Shadowsocks plugin '${settings.optString("plugin").substringBefore(';')}'" +
+                " is not supported"
+        }
 
         fun serverError(requirePassword: Boolean = false, requireMethod: Boolean = false): String? {
             val server = settings.optJSONArray("servers")?.optJSONObject(0)
@@ -220,20 +321,17 @@ object ConfigParser {
                     }
                 }
             }
-            else -> {
-                // Custom/unknown protocol: check host/port only when the shape is known.
-                val vnext = settings.optJSONArray("vnext")?.optJSONObject(0)
-                val server = settings.optJSONArray("servers")?.optJSONObject(0)
-                when {
-                    vnext != null -> checkHostPort(
-                        vnext.optString("address"), vnext.optInt("port", -1).takeIf { it != -1 })
-                    server != null -> checkHostPort(
-                        server.optString("address"), server.optInt("port", -1).takeIf { it != -1 })
-                    else -> null
-                }
-            }
+            "dokodemo-door" -> checkHostPort(
+                settings.optString("address"),
+                settings.optInt("port", -1).takeIf { it != -1 },
+            )
+            else -> null // loopback: no remote endpoint to check
         }
         if (baseError != null) return baseError
+        if (protocol == "wireguard" && settings.has("mtu")) {
+            val mtu = settings.optInt("mtu", 0)
+            if (mtu !in 576..9000) return "WireGuard MTU out of range (576-9000): $mtu"
+        }
 
         val stream = o.optJSONObject("streamSettings")
         if (stream?.optString("security") == "reality") {
@@ -249,11 +347,20 @@ object ConfigParser {
         return null
     }
 
-    /** Returns the Xray outbound object, or null if the link is invalid. */
+    /**
+     * Returns the primary Xray outbound object (normalized copy), or null if
+     * the link is invalid. For full configs whose primary outbound chains
+     * through other outbounds (proxySettings.tag / sockopt.dialerProxy) use
+     * [toOutboundChain] / [XrayConfig.buildForLink]: dropping the chained
+     * outbound was a real connect-failure mode for subscription JSON.
+     */
     fun toOutbound(link: String): JSONObject? {
         val t = link.trim()
         if (validate(t) != null) return null
-        return runCatching {
+        synchronized(this) {
+            outboundCache[t]?.let { return runCatching { JSONObject(it) }.getOrNull() }
+        }
+        val built = runCatching {
             when {
                 t.startsWith("vless://") -> vlessLike(t, "vless")
                 t.startsWith("trojan://") -> vlessLike(t, "trojan")
@@ -265,7 +372,53 @@ object ConfigParser {
                 t.startsWith(RAW_PREFIX) -> rawOutbound(t)
                 else -> null
             }
-        }.getOrNull()
+        }.getOrNull()?.let { normalizeOutbound(it) } ?: return null
+        cachePut(outboundCache, t, built.toString())
+        return JSONObject(built.toString())
+    }
+
+    /**
+     * Primary outbound plus every outbound it (transitively) chains through,
+     * primary first with tag "proxy". Share links yield a single outbound.
+     */
+    fun toOutboundChain(link: String): List<JSONObject> {
+        val t = link.trim()
+        if (validate(t) != null) return emptyList()
+        if (t.startsWith(RAW_PREFIX)) {
+            val obj = runCatching { JSONObject(t.removePrefix(RAW_PREFIX).trim()) }
+                .getOrNull() ?: return emptyList()
+            return extractOutboundChain(obj)
+        }
+        return listOfNotNull(toOutbound(t))
+    }
+
+    /**
+     * Stable identity of a link for deduplication: two links that build the
+     * same outbound (different remarks/order/tag) share an identity.
+     * Falls back to the trimmed link without its #fragment.
+     */
+    fun identityKey(link: String): String {
+        val chain = toOutboundChain(link)
+        if (chain.isEmpty()) return link.trim().substringBefore('#')
+        return chain.joinToString("|") { outbound ->
+            val copy = JSONObject(outbound.toString())
+            if (copy.optString("tag") == "proxy") copy.remove("tag")
+            for (key in listOf("remarks", "remark", "ps", "name", "title")) copy.remove(key)
+            canonicalJson(copy)
+        }
+    }
+
+    /** Canonical JSON with sorted object keys, for identity/dedupe keys. */
+    internal fun canonicalJson(value: Any?): String = when (value) {
+        null, JSONObject.NULL -> "null"
+        is JSONObject -> value.keys().asSequence().sorted()
+            .joinToString(",", "{", "}") { k ->
+                JSONObject.quote(k) + ":" + canonicalJson(value.opt(k))
+            }
+        is JSONArray -> (0 until value.length())
+            .joinToString(",", "[", "]") { canonicalJson(value.opt(it)) }
+        is String -> JSONObject.quote(value)
+        else -> value.toString()
     }
 
     /**
@@ -282,26 +435,342 @@ object ConfigParser {
      * For a full Xray config, returns its primary outbound (first outbound that
      * is not freedom/blackhole/dns). For a custom outbound object, returns it
      * as-is. The tag is normalized to "proxy" on a copy; everything else
-     * (settings, streamSettings incl. TLS, mux, ...) is preserved.
+     * (settings, streamSettings incl. TLS, mux, sendThrough, ...) is
+     * preserved, then [normalizeOutbound] rewrites equivalent-but-core-
+     * rejected shapes (string ports, username/password, raw transport).
      */
-    internal fun extractPrimaryOutbound(obj: JSONObject): JSONObject? {
+    internal fun extractPrimaryOutbound(obj: JSONObject): JSONObject? =
+        extractOutboundChain(obj).firstOrNull()
+
+    /**
+     * Primary outbound + the outbounds it chains through. A full config's
+     * primary often references siblings via proxySettings.tag or
+     * streamSettings.sockopt.dialerProxy (chain/fragment); extracting the
+     * primary alone left a dangling reference and the core refused to
+     * start. Dependencies keep their tags unless a tag collides with the
+     * tags XrayConfig generates (proxy/direct/block/dns-out/fragment), in
+     * which case the dependency is renamed and references rewritten.
+     */
+    internal fun extractOutboundChain(obj: JSONObject): List<JSONObject> {
         val outbounds = obj.optJSONArray("outbounds")
-        val chosen: JSONObject? = if (outbounds != null) {
-            var found: JSONObject? = null
-            for (i in 0 until outbounds.length()) {
-                val candidate = outbounds.optJSONObject(i) ?: continue
-                if (candidate.optString("protocol").lowercase() !in NON_PROXY_PROTOCOLS) {
-                    found = candidate
-                    break
+            ?: return if (obj.optString("protocol").isNotBlank()) {
+                listOf(normalizeOutbound(JSONObject(obj.toString()).put("tag", "proxy")))
+            } else {
+                emptyList()
+            }
+        val byTag = LinkedHashMap<String, JSONObject>()
+        var primary: JSONObject? = null
+        for (i in 0 until outbounds.length()) {
+            val candidate = outbounds.optJSONObject(i) ?: continue
+            val tag = candidate.optString("tag")
+            if (tag.isNotBlank() && tag !in byTag) byTag[tag] = candidate
+            if (primary == null &&
+                candidate.optString("protocol").lowercase() !in NON_PROXY_PROTOCOLS
+            ) {
+                primary = candidate
+            }
+        }
+        val chosen = primary ?: return emptyList()
+        val reserved = setOf("proxy", "direct", "block", "dns-out", "fragment")
+        val result = mutableListOf<JSONObject>()
+        val included = mutableSetOf<String>() // original tags already taken
+        val renames = mutableMapOf<String, String>()
+
+        fun include(source: JSONObject, isPrimary: Boolean) {
+            val originalTag = source.optString("tag")
+            if (!isPrimary && originalTag in included) return
+            if (originalTag.isNotBlank()) included += originalTag
+            val copy = normalizeOutbound(JSONObject(source.toString()))
+            val newTag = when {
+                isPrimary -> "proxy"
+                originalTag.isBlank() -> "chain-${result.size}"
+                originalTag in reserved -> "chain-$originalTag"
+                else -> originalTag
+            }
+            if (originalTag.isNotBlank() && newTag != originalTag) {
+                renames[originalTag] = newTag
+            }
+            copy.put("tag", newTag)
+            result += copy
+            // Follow chain references transitively.
+            for (ref in outboundReferences(copy)) {
+                val dependency = byTag[ref] ?: continue
+                if (dependency !== chosen) include(dependency, isPrimary = false)
+            }
+        }
+        include(chosen, isPrimary = true)
+        // Rewrite references to renamed dependencies.
+        if (renames.isNotEmpty()) {
+            for (outbound in result) rewriteOutboundReferences(outbound, renames)
+        }
+        return result
+    }
+
+    /** Tags an outbound chains through: proxySettings.tag + sockopt.dialerProxy. */
+    internal fun outboundReferences(outbound: JSONObject): List<String> {
+        val refs = mutableListOf<String>()
+        outbound.optJSONObject("proxySettings")?.optString("tag")
+            ?.takeIf { it.isNotBlank() }?.let { refs += it }
+        outbound.optJSONObject("streamSettings")?.optJSONObject("sockopt")
+            ?.optString("dialerProxy")?.takeIf { it.isNotBlank() }?.let { refs += it }
+        return refs
+    }
+
+    internal fun rewriteOutboundReferences(
+        outbound: JSONObject,
+        renames: Map<String, String>,
+    ) {
+        outbound.optJSONObject("proxySettings")?.let { proxy ->
+            renames[proxy.optString("tag")]?.let { proxy.put("tag", it) }
+        }
+        outbound.optJSONObject("streamSettings")?.optJSONObject("sockopt")?.let { sockopt ->
+            renames[sockopt.optString("dialerProxy")]?.let { sockopt.put("dialerProxy", it) }
+        }
+    }
+
+    /**
+     * Removes chain references that point at outbounds which do not exist
+     * in [outbounds] (the core refuses to start on a dangling tag).
+     * Returns human-readable descriptions of what was stripped, for
+     * diagnostics. References to existing tags are untouched.
+     */
+    internal fun stripDanglingReferences(outbounds: JSONArray): List<String> {
+        val tags = mutableSetOf<String>()
+        for (i in 0 until outbounds.length()) {
+            outbounds.optJSONObject(i)?.optString("tag")
+                ?.takeIf { it.isNotBlank() }?.let { tags += it }
+        }
+        val stripped = mutableListOf<String>()
+        for (i in 0 until outbounds.length()) {
+            val outbound = outbounds.optJSONObject(i) ?: continue
+            val owner = outbound.optString("tag").ifBlank { "outbound" }
+            outbound.optJSONObject("proxySettings")?.let { proxy ->
+                val ref = proxy.optString("tag")
+                if (ref.isNotBlank() && ref !in tags) {
+                    outbound.remove("proxySettings")
+                    stripped += "$owner: dropped proxySettings chain to missing '$ref'"
                 }
             }
-            found
-        } else if (obj.optString("protocol").isNotBlank()) {
-            obj
-        } else {
-            null
+            outbound.optJSONObject("streamSettings")?.optJSONObject("sockopt")
+                ?.let { sockopt ->
+                    val ref = sockopt.optString("dialerProxy")
+                    if (ref.isNotBlank() && ref !in tags) {
+                        sockopt.remove("dialerProxy")
+                        stripped += "$owner: dropped dialerProxy to missing '$ref'"
+                    }
+                }
         }
-        return chosen?.let { JSONObject(it.toString()).put("tag", "proxy") }
+        return stripped
+    }
+
+    private val NUMERIC_KEYS = setOf(
+        "port", "alterId", "concurrency", "xudpConcurrency",
+        "keepAlive", "mtu", "level", "mark", "domainPort", "bufferSize",
+        "handshake", "connIdle", "uplinkOnly", "downlinkOnly",
+    )
+    private val BOOLEAN_KEYS = setOf(
+        "enabled", "allowInsecure", "udp", "tcpNoDelay", "tcpFastOpen",
+        "tcpMptcp", "acceptProxyProtocol", "disableSystemRoot", "show",
+        "kernelMode", "sniffing", "routeOnly", "fakedns",
+    )
+
+    /**
+     * Rewrites an outbound copy into the exact shape the core's JSON parser
+     * accepts, preserving every other field (streamSettings, mux,
+     * sendThrough, sockopt, custom fields) verbatim:
+     *  - string-typed numbers/booleans ("port": "8443") become real ones;
+     *    Go's json.Unmarshal rejects the string form and the core will not
+     *    start — a common subscription-generator quirk.
+     *  - alternate settings shapes (settings.address/port/user/pass, or
+     *    users[].username/password) become servers[]/vnext[] + user/pass.
+     *  - transport "raw" -> "tcp" (+ rawSettings -> tcpSettings) and
+     *    "splithttp" -> "xhttp": aliases newer generators emit that older
+     *    cores reject as unknown transports.
+     *  - tlsSettings/realitySettings present without security implies
+     *    security tls/reality; blank tls serverName is filled from the
+     *    server address; alpn as a comma string becomes an array.
+     */
+    internal fun normalizeOutbound(source: JSONObject): JSONObject {
+        val o = JSONObject(source.toString())
+        coerceTypes(o)
+        val protocol = o.optString("protocol").lowercase()
+        if (protocol.isNotBlank()) o.put("protocol", protocol)
+        val settings = o.optJSONObject("settings") ?: JSONObject().also {
+            if (protocol.isNotBlank()) o.put("settings", it)
+        }
+        normalizeSettingsShape(protocol, settings)
+        normalizeStreamSettings(o)
+        return o
+    }
+
+    private fun coerceTypes(value: Any?) {
+        when (value) {
+            is JSONObject -> {
+                val keys = value.keys().asSequence().toList()
+                for (key in keys) {
+                    val child = value.opt(key)
+                    when {
+                        child is String && key in NUMERIC_KEYS ->
+                            child.trim().toLongOrNull()?.let {
+                                if (it in Int.MIN_VALUE..Int.MAX_VALUE) {
+                                    value.put(key, it.toInt())
+                                } else {
+                                    value.put(key, it)
+                                }
+                            }
+                        child is String && key in BOOLEAN_KEYS ->
+                            when (child.trim().lowercase()) {
+                                "true", "1" -> value.put(key, true)
+                                "false", "0" -> value.put(key, false)
+                            }
+                        else -> coerceTypes(child)
+                    }
+                }
+            }
+            is JSONArray -> for (i in 0 until value.length()) coerceTypes(value.opt(i))
+        }
+    }
+
+    private fun normalizeSettingsShape(protocol: String, settings: JSONObject) {
+        // users[] entries: username/password -> user/pass.
+        fun fixUsers(holder: JSONObject) {
+            val users = holder.optJSONArray("users") ?: return
+            for (i in 0 until users.length()) {
+                val user = users.optJSONObject(i) ?: continue
+                if (!user.has("user") && user.has("username")) {
+                    user.put("user", user.optString("username"))
+                }
+                if (!user.has("pass") && user.has("password")) {
+                    user.put("pass", user.optString("password"))
+                }
+                user.remove("username")
+                if (protocol == "http" || protocol == "socks") user.remove("password")
+            }
+        }
+        when (protocol) {
+            "http", "socks", "trojan", "shadowsocks" -> {
+                if (settings.optJSONArray("servers") == null &&
+                    settings.optString("address").isNotBlank()
+                ) {
+                    val server = JSONObject()
+                    for (key in listOf(
+                        "address", "port", "password", "method", "level", "email",
+                    )) {
+                        if (settings.has(key)) server.put(key, settings.opt(key))
+                    }
+                    val user = settings.optString("user")
+                        .ifBlank { settings.optString("username") }
+                    val pass = settings.optString("pass")
+                        .ifBlank { settings.optString("password") }
+                    if ((protocol == "http" || protocol == "socks") && user.isNotBlank()) {
+                        server.put(
+                            "users",
+                            JSONArray().put(JSONObject().put("user", user).put("pass", pass)),
+                        )
+                    }
+                    if (settings.has("users")) server.put("users", settings.opt("users"))
+                    settings.put("servers", JSONArray().put(server))
+                    for (key in listOf("address", "port", "user", "username", "pass", "users")) {
+                        settings.remove(key)
+                    }
+                    if (protocol == "http" || protocol == "socks") settings.remove("password")
+                }
+                val servers = settings.optJSONArray("servers")
+                if (servers != null) {
+                    for (i in 0 until servers.length()) {
+                        val server = servers.optJSONObject(i) ?: continue
+                        // Singular user/pass on the server -> users array.
+                        if ((protocol == "http" || protocol == "socks") &&
+                            server.optJSONArray("users") == null
+                        ) {
+                            val user = server.optString("user")
+                                .ifBlank { server.optString("username") }
+                            if (user.isNotBlank()) {
+                                val pass = server.optString("pass")
+                                    .ifBlank { server.optString("password") }
+                                server.put(
+                                    "users",
+                                    JSONArray().put(
+                                        JSONObject().put("user", user).put("pass", pass)
+                                    ),
+                                )
+                            }
+                        }
+                        if (protocol == "http" || protocol == "socks") {
+                            server.remove("user"); server.remove("username")
+                            server.remove("pass"); server.remove("password")
+                        }
+                        fixUsers(server)
+                    }
+                }
+            }
+            "vless", "vmess" -> {
+                if (settings.optJSONArray("vnext") == null &&
+                    settings.optString("address").isNotBlank()
+                ) {
+                    val vnext = JSONObject()
+                        .put("address", settings.optString("address"))
+                    if (settings.has("port")) vnext.put("port", settings.opt("port"))
+                    val users = settings.optJSONArray("users") ?: JSONArray().put(
+                        JSONObject().apply {
+                            put("id", settings.optString("id")
+                                .ifBlank { settings.optString("uuid") })
+                            put("encryption", settings.optString("encryption", "none"))
+                            if (settings.has("flow")) put("flow", settings.opt("flow"))
+                            if (settings.has("alterId")) put("alterId", settings.opt("alterId"))
+                            if (settings.has("security")) put("security", settings.opt("security"))
+                        }
+                    )
+                    vnext.put("users", users)
+                    settings.put("vnext", JSONArray().put(vnext))
+                    for (key in listOf("address", "port", "users", "id", "uuid")) {
+                        settings.remove(key)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun normalizeStreamSettings(outbound: JSONObject) {
+        val stream = outbound.optJSONObject("streamSettings") ?: return
+        when (stream.optString("network").lowercase()) {
+            "raw" -> {
+                stream.put("network", "tcp")
+                stream.optJSONObject("rawSettings")?.let {
+                    if (!stream.has("tcpSettings")) stream.put("tcpSettings", it)
+                    stream.remove("rawSettings")
+                }
+            }
+            "splithttp" -> {
+                stream.put("network", "xhttp")
+                stream.optJSONObject("splithttpSettings")?.let {
+                    if (!stream.has("xhttpSettings")) stream.put("xhttpSettings", it)
+                    stream.remove("splithttpSettings")
+                }
+            }
+            "" -> stream.put("network", "tcp")
+        }
+        var security = stream.optString("security").lowercase()
+        if (security.isBlank() || security == "none") {
+            security = when {
+                stream.optJSONObject("realitySettings") != null -> "reality"
+                stream.optJSONObject("tlsSettings") != null -> "tls"
+                else -> "none"
+            }
+            stream.put("security", security)
+        }
+        if (security == "tls") {
+            val tls = stream.optJSONObject("tlsSettings")
+                ?: JSONObject().also { stream.put("tlsSettings", it) }
+            if (tls.optString("serverName").isBlank()) {
+                outboundHost(outbound).takeIf { it.isNotBlank() }
+                    ?.let { tls.put("serverName", it) }
+            }
+            val alpn = tls.opt("alpn")
+            if (alpn is String && alpn.isNotBlank()) {
+                tls.put("alpn", JSONArray(alpn.split(',').map { it.trim() }))
+            }
+        }
     }
 
     private fun rawOutbound(link: String): JSONObject? {
@@ -639,6 +1108,9 @@ object ConfigParser {
                     put("security", "tls")
                     put("tlsSettings", JSONObject().apply {
                         put("serverName", p["sni"]?.takeIf { it.isNotBlank() } ?: a.host)
+                        p["fp"]?.takeIf { it.isNotBlank() }?.let { put("fingerprint", it) }
+                        p["alpn"]?.takeIf { it.isNotBlank() }
+                            ?.let { put("alpn", JSONArray(it.split(','))) }
                         if (p["allowInsecure"] == "1" || p["allowInsecure"] == "true") {
                             put("allowInsecure", true)
                         }
@@ -672,8 +1144,13 @@ object ConfigParser {
     }
 }
 
-/** Builds the full Xray JSON config: TUN inbound -> selected outbound, DNS through tunnel. */
+/**
+ * Builds the full Xray JSON config: TUN inbound -> selected outbound, DNS
+ * through tunnel. The caller's outbound is never mutated (a normalized copy
+ * is embedded), so the same object can be reused for probing afterwards.
+ */
 object XrayConfig {
+
     fun build(
         outbound: JSONObject,
         dnsServer: String,
@@ -682,22 +1159,67 @@ object XrayConfig {
         mux: Boolean = false,
         fragment: Boolean = false,
         bypassLan: Boolean = false,
+        // Appended parameters (defaults keep existing call sites working):
+        mtu: Int = 1500,
+        socksPort: Int = 10808,
+        socksUser: String? = null,
+        socksPass: String? = null,
+        dnsServers: List<String> = emptyList(),
+        doh: String = "",
+        routingMode: String = "",
+        bypassDomains: List<String> = emptyList(),
+        proxyDomains: List<String> = emptyList(),
+        blockDomains: List<String> = emptyList(),
+        extraOutbounds: List<JSONObject> = emptyList(),
+        onDiagnostic: ((String) -> Unit)? = null,
     ): String {
-        if (mux && outbound.optString("protocol") != "wireguard") {
-            outbound.put("mux", JSONObject().put("enabled", true).put("concurrency", 8))
+        val primary = ConfigParser.normalizeOutbound(outbound)
+        if (primary.optString("tag").isBlank()) primary.put("tag", "proxy")
+        val protocol = primary.optString("protocol")
+        // mux setting only *adds* mux when the outbound has none: a
+        // subscription outbound's own mux block is preserved verbatim.
+        if (mux && protocol != "wireguard" && !primary.has("mux")) {
+            primary.put("mux", JSONObject().put("enabled", true).put("concurrency", 8))
         }
-        if (fragment && outbound.optString("protocol") != "wireguard") {
-            val stream = outbound.optJSONObject("streamSettings") ?: JSONObject()
-            val sockopt = stream.optJSONObject("sockopt") ?: JSONObject()
-            sockopt.put("dialerProxy", "fragment")
-            stream.put("sockopt", sockopt)
-            outbound.put("streamSettings", stream)
+        if (fragment && protocol != "wireguard") {
+            val stream = primary.optJSONObject("streamSettings")
+                ?: JSONObject().also { primary.put("streamSettings", it) }
+            val sockopt = stream.optJSONObject("sockopt")
+                ?: JSONObject().also { stream.put("sockopt", it) }
+            // Never overwrite an existing chain/fragment dialer.
+            if (sockopt.optString("dialerProxy").isBlank()) {
+                sockopt.put("dialerProxy", "fragment")
+            }
         }
-        val dns = dnsServer.ifBlank { "1.1.1.1" }
+        val servers = DnsConfig.normalizeDnsServers(
+            dnsServers.ifEmpty {
+                listOf(doh, dnsServer).filter { it.isNotBlank() }
+            }
+        ).ifEmpty { listOf("1.1.1.1") }
+        val effectiveBypassLan = bypassLan || routingMode == "bypassLan"
+        val outbounds = JSONArray().apply {
+            put(primary)
+            extraOutbounds.forEach { put(ConfigParser.normalizeOutbound(it)) }
+            put(JSONObject().apply { put("tag", "direct"); put("protocol", "freedom") })
+            if (fragment) put(JSONObject().apply {
+                put("tag", "fragment"); put("protocol", "freedom")
+                put("settings", JSONObject().put("fragment", JSONObject().apply {
+                    put("packets", "tlshello"); put("length", "100-200"); put("interval", "10-20")
+                }))
+                put("streamSettings", JSONObject().put("sockopt",
+                    JSONObject().put("tcpNoDelay", true)))
+            })
+            put(JSONObject().apply { put("tag", "block"); put("protocol", "blackhole") })
+            put(JSONObject().apply { put("tag", "dns-out"); put("protocol", "dns") })
+        }
+        // A dangling chain reference makes the core refuse to start; strip
+        // it (and say so) rather than failing the whole connect.
+        ConfigParser.stripDanglingReferences(outbounds).forEach { onDiagnostic?.invoke(it) }
+
         val config = JSONObject().apply {
             put("log", JSONObject().put("loglevel", "warning"))
             put("dns", JSONObject().apply {
-                put("servers", JSONArray().put(dns))
+                put("servers", JSONArray(servers))
                 put("queryStrategy", if (ipv6) "UseIP" else "UseIPv4")
             })
             put("inbounds", JSONArray().apply {
@@ -706,7 +1228,7 @@ object XrayConfig {
                     put("protocol", "tun")
                     put("settings", JSONObject().apply {
                         put("name", "pronet0")
-                        put("mtu", 1500)
+                        put("mtu", mtu.coerceIn(576, 9000))
                     })
                     put("sniffing", JSONObject().apply {
                         put("enabled", sniffing)
@@ -716,25 +1238,23 @@ object XrayConfig {
                 put(JSONObject().apply {
                     put("tag", "socks-in")
                     put("listen", "127.0.0.1")
-                    put("port", 10808)
+                    put("port", socksPort)
                     put("protocol", "socks")
-                    put("settings", JSONObject().put("udp", true))
+                    put("settings", JSONObject().apply {
+                        put("udp", true)
+                        if (!socksUser.isNullOrBlank()) {
+                            put("auth", "password")
+                            put("accounts", JSONArray().put(JSONObject().apply {
+                                put("user", socksUser)
+                                put("pass", socksPass ?: "")
+                            }))
+                        } else {
+                            put("auth", "noauth")
+                        }
+                    })
                 })
             })
-            put("outbounds", JSONArray().apply {
-                put(outbound)
-                put(JSONObject().apply { put("tag", "direct"); put("protocol", "freedom") })
-                if (fragment) put(JSONObject().apply {
-                    put("tag", "fragment"); put("protocol", "freedom")
-                    put("settings", JSONObject().put("fragment", JSONObject().apply {
-                        put("packets", "tlshello"); put("length", "100-200"); put("interval", "10-20")
-                    }))
-                    put("streamSettings", JSONObject().put("sockopt",
-                        JSONObject().put("tcpNoDelay", true)))
-                })
-                put(JSONObject().apply { put("tag", "block"); put("protocol", "blackhole") })
-                put(JSONObject().apply { put("tag", "dns-out"); put("protocol", "dns") })
-            })
+            put("outbounds", outbounds)
             put("routing", JSONObject().apply {
                 put("domainStrategy", "IPIfNonMatch")
                 put("rules", JSONArray().apply {
@@ -746,13 +1266,27 @@ object XrayConfig {
                         put("type", "field"); put("port", 53)
                         put("network", "tcp"); put("outboundTag", "dns-out")
                     })
+                    fun domainRule(domains: List<String>, tag: String) {
+                        val cleaned = domains.map { it.trim() }.filter { it.isNotEmpty() }
+                        if (cleaned.isEmpty()) return
+                        put(JSONObject().apply {
+                            put("type", "field")
+                            put("domain", JSONArray(cleaned.map {
+                                if (it.contains(':')) it else "domain:$it"
+                            }))
+                            put("outboundTag", tag)
+                        })
+                    }
+                    domainRule(blockDomains, "block")
+                    domainRule(proxyDomains, "proxy")
+                    domainRule(bypassDomains, "direct")
                     put(JSONObject().apply {
                         put("type", "field")
                         put("ip", JSONArray(listOf(
                             "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
                             "127.0.0.0/8", "169.254.0.0/16", "::1/128", "fc00::/7", "fe80::/10",
                         )))
-                        put("outboundTag", if (bypassLan) "direct" else "proxy")
+                        put("outboundTag", if (effectiveBypassLan) "direct" else "proxy")
                     })
                 })
             })
@@ -760,10 +1294,225 @@ object XrayConfig {
         return config.toString()
     }
 
-    /** Minimal config used only to measure one outbound's delay. */
-    fun probeConfig(outbound: JSONObject): String = JSONObject().apply {
-        put("log", JSONObject().put("loglevel", "none"))
-        put("inbounds", JSONArray())
-        put("outbounds", JSONArray().put(outbound))
-    }.toString()
+    /**
+     * Builds a config directly from a stored link, preserving chained
+     * outbounds and per-config DNS/MTU carried by the link. This is the
+     * path the UI should use; [build] with a lone outbound cannot see the
+     * chain. Returns null when the link is invalid.
+     */
+    fun buildForLink(
+        link: String,
+        dnsServer: String,
+        ipv6: Boolean,
+        sniffing: Boolean = true,
+        mux: Boolean = false,
+        fragment: Boolean = false,
+        bypassLan: Boolean = false,
+        mtu: Int = 1500,
+        socksPort: Int = 10808,
+        socksUser: String? = null,
+        socksPass: String? = null,
+        dnsServers: List<String> = emptyList(),
+        doh: String = "",
+        routingMode: String = "",
+        bypassDomains: List<String> = emptyList(),
+        proxyDomains: List<String> = emptyList(),
+        blockDomains: List<String> = emptyList(),
+        onDiagnostic: ((String) -> Unit)? = null,
+    ): String? {
+        val chain = ConfigParser.toOutboundChain(link)
+        val primary = chain.firstOrNull() ?: return null
+        val perConfigDns = ConfigParser.dnsOf(link)
+        return build(
+            outbound = primary,
+            dnsServer = dnsServer,
+            ipv6 = ipv6,
+            sniffing = sniffing,
+            mux = mux,
+            fragment = fragment,
+            bypassLan = bypassLan,
+            mtu = ConfigParser.mtuOf(link) ?: mtu,
+            socksPort = socksPort,
+            socksUser = socksUser,
+            socksPass = socksPass,
+            dnsServers = dnsServers.ifEmpty { perConfigDns },
+            doh = doh,
+            routingMode = routingMode,
+            bypassDomains = bypassDomains,
+            proxyDomains = proxyDomains,
+            blockDomains = blockDomains,
+            extraOutbounds = chain.drop(1),
+            onDiagnostic = onDiagnostic,
+        )
+    }
+
+    /**
+     * Minimal config used only to measure one outbound's delay.
+     *
+     * Deliberately differs from the tunnel config: mux and sendThrough are
+     * removed (mux over an HTTP proxy outbound and a desktop sendThrough
+     * address both make the probe fail while the tunnel itself works —
+     * and a failed probe must not be read as a dead server), dangling
+     * chain references are stripped, and DNS servers are present so a
+     * domain-addressed server resolves the same way it does in the tunnel.
+     */
+    fun probeConfig(
+        outbound: JSONObject,
+        dnsServers: List<String> = listOf("1.1.1.1", "8.8.8.8"),
+    ): String {
+        val copy = ConfigParser.normalizeOutbound(outbound)
+        if (copy.optString("tag").isBlank()) copy.put("tag", "proxy")
+        copy.remove("mux")
+        copy.remove("sendThrough")
+        val outbounds = JSONArray().put(copy)
+        ConfigParser.stripDanglingReferences(outbounds)
+        return JSONObject().apply {
+            put("log", JSONObject().put("loglevel", "warning"))
+            put("dns", JSONObject().apply {
+                put("servers", JSONArray(DnsConfig.normalizeDnsServers(dnsServers)
+                    .ifEmpty { listOf("1.1.1.1") }))
+                put("queryStrategy", "UseIP")
+            })
+            put("inbounds", JSONArray())
+            put("outbounds", outbounds)
+            put("routing", JSONObject().apply {
+                put("domainStrategy", "AsIs")
+                put("rules", JSONArray())
+            })
+        }.toString()
+    }
+}
+
+/**
+ * DNS server validation, DoH parsing and leak evaluation. Pure functions so
+ * settings UI, the VPN service and unit tests share one definition.
+ *
+ * A DNS server entry is one of: an IPv4/IPv6 literal, a hostname (Xray
+ * resolves it), "localhost", or a DoH URL (https://host[:port]/path).
+ */
+object DnsConfig {
+
+    data class DohEndpoint(val host: String, val port: Int, val path: String)
+
+    enum class LeakVerdict { NO_LEAK, LEAK, UNKNOWN }
+
+    private val IPV4 = Regex("""^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$""")
+    private val HOSTNAME = Regex(
+        """^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$"""
+    )
+
+    fun isIpv4(value: String): Boolean {
+        val m = IPV4.matchEntire(value.trim()) ?: return false
+        return m.groupValues.drop(1).all { it.toIntOrNull() in 0..255 }
+    }
+
+    fun isIpv6(value: String): Boolean {
+        val v = value.trim().removeSurrounding("[", "]")
+        if (!v.contains(':')) return false
+        // Loose structural check; the core/Android do the strict parse.
+        return v.all { it in "0123456789abcdefABCDEF:." } &&
+            v.count { it == ':' } in 2..7 &&
+            !v.contains(":::")
+    }
+
+    fun isIpAddress(value: String): Boolean = isIpv4(value) || isIpv6(value)
+
+    fun isDohUrl(value: String): Boolean =
+        value.trim().startsWith("https://", ignoreCase = true)
+
+    /** Parses https://host[:port]/path; null when not a usable DoH URL. */
+    fun parseDoh(value: String): DohEndpoint? {
+        val v = value.trim()
+        if (!isDohUrl(v)) return null
+        val rest = v.substringAfter("://")
+        val authority = rest.substringBefore('/').substringBefore('?')
+        val path = "/" + rest.substringAfter('/', "").substringBefore('?')
+        val (host, port) = ConfigParser.splitHostPort(authority)
+        if (host.isBlank()) return null
+        if (!isIpAddress(host) && !HOSTNAME.matches(host)) return null
+        val effectivePort = port ?: 443
+        if (effectivePort !in 1..65535) return null
+        return DohEndpoint(host, effectivePort, path.ifBlank { "/dns-query" })
+    }
+
+    /** Null when [value] is a usable DNS server entry, else the reason. */
+    fun validateDnsServer(value: String): String? {
+        val v = value.trim()
+        return when {
+            v.isEmpty() -> "DNS server is empty"
+            isIpAddress(v) || v == "localhost" -> null
+            isDohUrl(v) -> if (parseDoh(v) != null) null else "Invalid DoH URL"
+            v.startsWith("http://", ignoreCase = true) ->
+                "DoH must use https:// (plain http DNS leaks queries)"
+            // Dotted all-numeric values are IPs, not hostnames: 999.1.1.1
+            // must not slip through the hostname check.
+            v.all { it.isDigit() || it == '.' } -> "Invalid IP address"
+            HOSTNAME.matches(v) -> null
+            else -> "Invalid DNS server: expected an IP, hostname or https DoH URL"
+        }
+    }
+
+    /**
+     * Splits comma/space separated entries, drops invalid ones and
+     * duplicates, preserves order. Empty result means "use the default".
+     */
+    fun normalizeDnsServers(entries: List<String>): List<String> {
+        val out = LinkedHashSet<String>()
+        for (entry in entries) {
+            for (part in entry.split(',', ' ', ';')) {
+                val v = part.trim()
+                if (v.isNotEmpty() && validateDnsServer(v) == null) out += v
+            }
+        }
+        return out.toList()
+    }
+
+    /**
+     * The IP to hand Android's VpnService.Builder.addDnsServer (which only
+     * accepts IP literals): the first IP entry, the DoH host when it is an
+     * IP, otherwise a public fallback. The tunnel's own DNS (Xray dns
+     * section) still uses the full configured list incl. DoH.
+     */
+    fun builderDnsServer(entries: List<String>): String {
+        for (entry in normalizeDnsServers(entries)) {
+            if (isIpAddress(entry)) return entry.removeSurrounding("[", "]")
+            parseDoh(entry)?.host?.takeIf { isIpAddress(it) }?.let { return it }
+        }
+        return "1.1.1.1"
+    }
+
+    /** RFC 8484 JSON-API style query URL for a DoH endpoint. */
+    fun dohQueryUrl(dohUrl: String, name: String, type: String = "A"): String? {
+        val endpoint = parseDoh(dohUrl) ?: return null
+        val host = if (endpoint.host.contains(':')) "[${endpoint.host}]" else endpoint.host
+        val portPart = if (endpoint.port == 443) "" else ":${endpoint.port}"
+        return "https://$host$portPart${endpoint.path}" +
+            "?name=${ConfigParser.urlEncode(name)}&type=${ConfigParser.urlEncode(type)}"
+    }
+
+    /**
+     * Judges resolver IPs observed by a leak test against the DNS servers
+     * the tunnel is configured to use. Any observed resolver outside the
+     * expected set (and not a known anycast sibling the caller passed in
+     * [alsoAcceptable]) is a leak. No observations = UNKNOWN, never a pass.
+     */
+    fun evaluateLeak(
+        observedResolvers: List<String>,
+        expectedDns: List<String>,
+        alsoAcceptable: Set<String> = emptySet(),
+    ): LeakVerdict {
+        val observed = observedResolvers.map { it.trim() }.filter { it.isNotEmpty() }
+        if (observed.isEmpty()) return LeakVerdict.UNKNOWN
+        val expected = normalizeDnsServers(expectedDns)
+            .mapNotNull { entry ->
+                when {
+                    isIpAddress(entry) -> entry.removeSurrounding("[", "]")
+                    else -> parseDoh(entry)?.host
+                }
+            }
+            .toSet() + alsoAcceptable
+        if (expected.isEmpty()) return LeakVerdict.UNKNOWN
+        return if (observed.all { it in expected }) LeakVerdict.NO_LEAK
+        else LeakVerdict.LEAK
+    }
 }

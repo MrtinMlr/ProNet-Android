@@ -66,7 +66,7 @@ print(len(jars), 'jars')
 
 # resources (reuse compiled flats + link again for safety)
 flats = sorted([p for p in glob.glob(f'{WORK}/compiled/*.zip')
-                if os.path.basename(p).split('.')[0].isdigit()],
+                if os.path.basename(p).split('.')[0].isdigit() and os.path.basename(p)!='0.zip'],
                key=lambda p: int(os.path.basename(p).split('.')[0]))
 # add shapes/lifecycle-compose res if present and not compiled
 extra_res = []
@@ -91,15 +91,19 @@ for d in sorted(glob.glob(f'{WORK}/aars/*')):
 
 shutil.rmtree(f'{WORK}/gen', ignore_errors=True)
 os.makedirs(f'{WORK}/gen', exist_ok=True)
+_mf = open(f'{APP}/src/main/AndroidManifest.xml').read()
+if 'package=' not in _mf.split('>',2)[1]:
+    _mf = _mf.replace('<manifest ', '<manifest package="com.pronet.android" ', 1)
+open(f'{WORK}/AndroidManifest.xml','w').write(_mf)
 cmd = [f'{BT}/aapt2', 'link', '-o', f'{WORK}/resources.apk', '-I', ANDROID_JAR,
        '--manifest', f'{WORK}/AndroidManifest.xml', '--java', f'{WORK}/gen',
        '--min-sdk-version', '26', '--target-sdk-version', '35',
-       '--version-code', '4', '--version-name', '1.0.0', '--auto-add-overlay',
+       '--version-code', '5', '--version-name', '1.0.0', '--auto-add-overlay',
        '--extra-packages', ':'.join(p for p in packages if p != 'com.pronet.android')]
 import tempfile
 app_res_out = f'{WORK}/compiled/app-res.zip'
 _res_tmp = tempfile.mkdtemp()
-shutil.copytree(f'{APP}/src/main/res/xml', f'{_res_tmp}/xml')
+shutil.copytree(f'{APP}/src/main/res', _res_tmp, dirs_exist_ok=True)
 run([f'{BT}/aapt2', 'compile', '--dir', _res_tmp, '-o', app_res_out])
 cmd += flats + extra_res + [app_res_out]
 run(cmd)
@@ -156,7 +160,7 @@ if not os.path.exists(keystore):
     run([KEYTOOL, '-genkeypair', '-keystore', keystore, '-storepass', 'android',
          '-keypass', 'android', '-alias', 'androiddebugkey', '-keyalg', 'RSA',
          '-keysize', '2048', '-validity', '10000', '-dname', 'CN=Android Debug,O=Android,C=US'])
-out_apk = f'{HOME}/workspace/your_files/pronet-1.0.0-4.apk'
+out_apk = f'{HOME}/workspace/your_files/pronet-1.0.0-5.apk'
 run([f'{BT}/apksigner', 'sign', '--ks', keystore, '--ks-pass', 'pass:android',
      '--key-pass', 'pass:android', '--v1-signing-enabled', 'false',
      '--v2-signing-enabled', 'true', '--v3-signing-enabled', 'true',

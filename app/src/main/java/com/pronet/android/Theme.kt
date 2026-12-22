@@ -13,6 +13,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
@@ -142,6 +145,12 @@ fun tokens(dark: Boolean): Tokens = if (!dark) Tokens(
 val LocalTokens = staticCompositionLocalOf<Tokens> { tokens(false) }
 val LocalBackdrop = staticCompositionLocalOf<Backdrop> { error("No backdrop provided") }
 
+/** When true, glass becomes a cheap translucent surface (no blur/lens). */
+val LocalPerformanceMode = staticCompositionLocalOf { false }
+
+/** Invisible 48dp minimum touch target without changing the drawn size. */
+fun Modifier.minTouchTarget(): Modifier = this.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+
 /**
  * Real liquid glass via Kyant0/AndroidLiquidGlass (Apache-2.0):
  * refraction (lens) + blur + vibrancy over the recorded background layer,
@@ -157,6 +166,12 @@ fun Modifier.liquidGlass(
     val tk = LocalTokens.current
     val backdrop = LocalBackdrop.current
     val surf = surface ?: tk.glassSurface
+    if (LocalPerformanceMode.current) {
+        return this
+            .clip(shape)
+            .background(surf)
+            .border(0.5.dp, tk.cardBorder, shape)
+    }
     return this
         .drawBackdrop(
             backdrop = backdrop,
@@ -209,10 +224,12 @@ fun ProNetBackground(content: @Composable () -> Unit) {
                 )
             )
         ) {
-            Blob(Color(0xFFB0CDF8), if (tk.dark) 0.16f else 0.34f, (-90).dp, (-70).dp, 340.dp)
-            Blob(Color(0xFFFAEEC4), if (tk.dark) 0.07f else 0.34f, 240.dp, (-60).dp, 320.dp)
-            Blob(Color(0xFFFAD6DE), if (tk.dark) 0.08f else 0.32f, (-100).dp, 620.dp, 340.dp)
-            Blob(Color(0xFFBED8F8), if (tk.dark) 0.12f else 0.30f, 250.dp, 640.dp, 320.dp)
+            if (!LocalPerformanceMode.current) {
+                Blob(Color(0xFFB0CDF8), if (tk.dark) 0.16f else 0.34f, (-90).dp, (-70).dp, 340.dp)
+                Blob(Color(0xFFFAEEC4), if (tk.dark) 0.07f else 0.34f, 240.dp, (-60).dp, 320.dp)
+                Blob(Color(0xFFFAD6DE), if (tk.dark) 0.08f else 0.32f, (-100).dp, 620.dp, 340.dp)
+                Blob(Color(0xFFBED8F8), if (tk.dark) 0.12f else 0.30f, 250.dp, 640.dp, 320.dp)
+            }
         }
         CompositionLocalProvider(LocalBackdrop provides backdrop) { content() }
     }
@@ -235,9 +252,16 @@ fun StrokeIcon(
     strokeWidth: Float = 2.1f,
     filled: Boolean = false,
     modifierFlip: Boolean = false,
+    contentDescription: String? = null,
 ) {
     Canvas(
-        Modifier.size(size).then(
+        Modifier.size(size)
+            .then(
+                if (contentDescription != null) Modifier.semantics {
+                    this.contentDescription = contentDescription
+                } else Modifier
+            )
+            .then(
             if (modifierFlip) Modifier.graphicsLayer(scaleX = -1f) else Modifier
         )
     ) {
