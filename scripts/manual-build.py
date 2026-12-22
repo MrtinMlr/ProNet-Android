@@ -172,6 +172,12 @@ if not native:
 with zipfile.ZipFile(apk, 'a', zipfile.ZIP_DEFLATED) as z:
     for dex in sorted(glob.glob(f'{WORK}/dex/*.dex')):
         z.write(dex, os.path.basename(dex))
+    # Geo data MUST ship in assets: routing references geosite: categories
+    # and core start fails without geosite.dat/geoip.dat in filesDir.
+    _aar = f'{APP}/libs/libv2ray.aar'
+    with zipfile.ZipFile(_aar) as _az:
+        for _geo in ('assets/geosite.dat', 'assets/geoip.dat'):
+            z.writestr(_geo, _az.read(_geo), compress_type=zipfile.ZIP_DEFLATED)
     seen = set()
     for abi, so in native:
         arc = f'lib/{abi}/{os.path.basename(so)}'

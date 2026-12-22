@@ -123,10 +123,10 @@
 
         <!-- Serves the downloaded update APK (and shared QR/backup files)
              from cacheDir to the system installer / share targets.
-             Authority must stay ${applicationId}.fileprovider. -->
+             Authority must stay com.pronet.android.fileprovider. -->
         <provider
             android:name="androidx.core.content.FileProvider"
-            android:authorities="${applicationId}.fileprovider"
+            android:authorities="com.pronet.android.fileprovider"
             android:exported="false"
             android:grantUriPermissions="true">
             <meta-data

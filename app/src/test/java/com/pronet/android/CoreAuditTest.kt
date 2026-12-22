@@ -533,4 +533,23 @@ class CoreAuditTest {
         assertNull(Store.daysUntilExpiry(0L))
         assertTrue(Store.daysUntilExpiry(1_000L, nowMillis = 86_401_000L)!! < 0)
     }
+
+    @Test
+    fun geoRulesOnlyWhenGeoDataExtracted() {
+        // v16 breakage: geosite:category-ir with no geosite.dat in filesDir
+        // killed core start. Without geo data, fallback rules only.
+        val link = "vless://$uuid@example.com:443?security=tls#DE"
+        try {
+            XrayConfig.geoDataAvailable = false
+            val noGeo = XrayConfig.buildForLink(link, "1.1.1.1", true)!!
+            assertFalse(noGeo.contains("geosite:"))
+            assertFalse(noGeo.contains("geoip:"))
+            assertTrue(noGeo.contains("domain:ir"))
+            XrayConfig.geoDataAvailable = true
+            val withGeo = XrayConfig.buildForLink(link, "1.1.1.1", true)!!
+            assertTrue(withGeo.contains("geosite:category-ir"))
+        } finally {
+            XrayConfig.geoDataAvailable = false
+        }
+    }
 }

@@ -564,6 +564,7 @@ class ProNetVpnService : VpnService() {
                 VpnState.addDiagnostic("stage6-core-prep", "config prepared ${prep.outboundSummary}")
                 stage = "core"
                 VpnState.addDiagnostic("stage7-initCoreEnv", "initializing core env")
+                GeoData.ensure(this)
                 Libv2ray.initCoreEnv(filesDir.absolutePath, "")
                 VpnState.addDiagnostic("stage8-controller", "creating core controller")
                 val ctrl = Libv2ray.newCoreController(object : CoreCallbackHandler {

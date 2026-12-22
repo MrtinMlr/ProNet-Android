@@ -187,6 +187,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         CrashLog.install(this)
         super.onCreate(savedInstanceState)
+        // Extract geo data early so routing can use geosite rules.
+        Thread { GeoData.ensure(applicationContext) }.start()
         if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
             android.os.StrictMode.setThreadPolicy(
                 android.os.StrictMode.ThreadPolicy.Builder().detectDiskReads()
@@ -2045,6 +2047,21 @@ internal fun TabBar(lang: String, page: Int, onSelect: (Int) -> Unit, modifier: 
     }
 }
 
+/** Maps raw core errors to one short user line; detail stays in Diagnostics. */
+internal fun shortError(lang: String, raw: String): String {
+    val r = raw.lowercase()
+    val key = when {
+        "geosite" in r || "geoip" in r -> "errGeo"
+        "timed out" in r || "timeout" in r -> "errTimeout"
+        "permission" in r -> "errPermission"
+        "config" in r || "parse" in r || "invalid" in r -> "errConfig"
+        else -> null
+    }
+    if (key != null) return t(lang, key)
+    val first = raw.lineSequence().firstOrNull()?.trim().orEmpty()
+    return if (first.length > 110) first.take(110).trimEnd() + "…" else first
+}
+
 @Composable
 internal fun HomeScreen(
     lang: String,
@@ -2115,9 +2132,10 @@ internal fun HomeScreen(
         failed -> listOfNotNull(
             errorStage?.takeIf { it.isNotBlank() }
                 ?.let { "${t(lang, "errorStage")}: ${Strings.stageLabel(lang, it)}" },
-            errorMsg?.takeIf { it.isNotBlank() },
-            probeNote?.takeIf { it.isNotBlank() },
-        ).joinToString(" · ")
+            // One short line only: full detail lives in Diagnostics.
+            // (v16 showed the raw core error twice as a huge overlay.)
+            errorMsg?.takeIf { it.isNotBlank() }?.let { shortError(lang, it) },
+        ).distinct().joinToString(" · ")
         connecting || reconnecting -> listOfNotNull(
             errorStage?.takeIf { it.isNotBlank() }
                 ?.let { Strings.stageLabel(lang, it) },
@@ -2261,6 +2279,8 @@ internal fun HomeScreen(
             Text(
                 statusSub, color = tk.label2, fontSize = 13.5.sp,
                 fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center,
+                maxLines = 3, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 20.dp),
             )
         }
         if (connected) {

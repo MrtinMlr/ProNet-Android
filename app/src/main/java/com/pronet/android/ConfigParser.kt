@@ -1383,6 +1383,14 @@ object TlsOverrides {
 object XrayConfig {
 
     /**
+     * True only after geosite.dat/geoip.dat were extracted to filesDir.
+     * Routing must never reference geosite:/geoip: when false: core start
+     * fails hard on a missing .dat (v16 connect breakage). Fallback rules
+     * (domain:ir, domain:local, LAN CIDRs) keep connect working.
+     */
+    @Volatile var geoDataAvailable: Boolean = false
+
+    /**
      * Latest settings registered by Store.loadSettings/saveSettings.
      * Connect builds whose call sites cannot pass the v16 fields
      * (notification switch-server in the VPN service, quick connect)
@@ -1619,7 +1627,7 @@ object XrayConfig {
                             put("outboundTag", "block")
                         })
                     }
-                    if (effBlockAds) {
+                    if (effBlockAds && geoDataAvailable) {
                         // geosite.dat in the bundled core has category-ads.
                         put(JSONObject().apply {
                             put("type", "field")
@@ -1642,6 +1650,7 @@ object XrayConfig {
                     }
                     fun domainRule(domains: List<String>, tag: String) {
                         val cleaned = domains.map { it.trim() }.filter { it.isNotEmpty() }
+                            .filter { geoDataAvailable || !(it.startsWith("geosite:") || it.startsWith("geoip:")) }
                         if (cleaned.isEmpty()) return
                         put(JSONObject().apply {
                             put("type", "field")
@@ -1661,12 +1670,12 @@ object XrayConfig {
                         // is deliberately not used (unverified in assets;
                         // a missing geoip code would fail core start).
                         domainRule(
-                            listOf("geosite:category-ir", "domain:ir"), "direct",
+                            if (geoDataAvailable) listOf("geosite:category-ir", "domain:ir") else listOf("domain:ir"), "direct",
                         )
                     }
                     if (effDirectLan) {
                         domainRule(
-                            listOf("geosite:private", "domain:local"), "direct",
+                            if (geoDataAvailable) listOf("geosite:private", "domain:local") else listOf("domain:local"), "direct",
                         )
                     }
                     put(JSONObject().apply {

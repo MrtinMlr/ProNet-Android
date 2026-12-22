@@ -13,7 +13,7 @@ android {
         applicationId = "com.pronet.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 16
+        versionCode = 17
         versionName = "1.0.0"
         // MVP targets physical ARM phones; x86 emulator images are not shipped.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
@@ -46,7 +46,8 @@ android {
     packaging {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
         // Xray geo data files are large and unused by the MVP routing rules.
-        resources.excludes += listOf("assets/geoip.dat", "assets/geosite.dat", "assets/geoip-only-cn-private.dat")
+        // geoip.dat/geosite.dat MUST ship: routing rules reference geosite:
+        // categories and core start fails without the files in filesDir.
     }
 }
 

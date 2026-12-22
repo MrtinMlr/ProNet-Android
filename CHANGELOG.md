@@ -2,6 +2,13 @@
 
 Version name stays 1.0.0 during testing; internal versionCode increases.
 
+## versionCode 17
+- Fix connect failure: geosite.dat/geoip.dat now bundled in assets and
+  extracted to filesDir before core start; routing falls back to plain
+  rules if extraction fails, so connect never breaks on missing geo data.
+- Short single-line connection error (detail in Diagnostics), Settings
+  SOCKS5 row layout, glass tab bar consistent on all tabs.
+
 ## versionCode 16
 - Security: diagnostics second-stage redaction, SSRF/private-host blocking
   for subscription/DoH/update fetches, hop-by-hop header stripping,
