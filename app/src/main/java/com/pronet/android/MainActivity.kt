@@ -185,6 +185,16 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
+            android.os.StrictMode.setThreadPolicy(
+                android.os.StrictMode.ThreadPolicy.Builder().detectDiskReads()
+                    .detectDiskWrites().detectNetwork().penaltyLog().build()
+            )
+            android.os.StrictMode.setVmPolicy(
+                android.os.StrictMode.VmPolicy.Builder().detectLeakedClosableObjects()
+                    .detectActivityLeaks().penaltyLog().build()
+            )
+        }
         enableEdgeToEdge()
         // Notification permission is requested when the user connects,
         // not at startup (see toggleConnection).
@@ -203,12 +213,12 @@ class MainActivity : ComponentActivity() {
     /** Share/deep-link payload. Only ever opens the import preview. */
     private fun extractIncomingText(intent: Intent?): String? {
         if (intent == null) return null
-        return when (intent.action) {
-            Intent.ACTION_SEND ->
-                intent.getStringExtra(Intent.EXTRA_TEXT)?.takeIf { it.isNotBlank() }
+        val raw = when (intent.action) {
+            Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)
             Intent.ACTION_VIEW -> {
                 val uri = intent.data ?: return null
                 if (uri.scheme == "pronet") {
+                    if (uri.host != "import") return null
                     uri.getQueryParameter("data")
                         ?: uri.getQueryParameter("text")
                         ?: uri.getQueryParameter("link")
@@ -216,6 +226,8 @@ class MainActivity : ComponentActivity() {
             }
             else -> null
         }
+        val clean = IntentValidator.sanitize(raw) ?: return null
+        return clean.takeIf { IntentValidator.isAcceptable(it) }
     }
 }
 
@@ -238,6 +250,9 @@ fun ProNetApp(incomingText: String? = null, onIncomingConsumed: () -> Unit = {})
     }
     var secureScreen by remember {
         mutableStateOf(Store.prefs(ctx).getBoolean("secureScreen", false))
+    }
+    var unlocked by remember {
+        mutableStateOf(!Store.prefs(ctx).getBoolean("biometricLock", false))
     }
     val settingsSeq = remember { AtomicLong(0) }
     val dark = when (settings.theme) {
@@ -266,6 +281,32 @@ fun ProNetApp(incomingText: String? = null, onIncomingConsumed: () -> Unit = {})
         LocalLayoutDirection provides if (lang == "fa") LayoutDirection.Rtl else LayoutDirection.Ltr,
     ) {
         ProNetBackground {
+          if (!unlocked) {
+            val activity = ctx.findActivity()
+            LaunchedEffect(Unit) {
+                if (activity != null) AppSecurity.authenticate(
+                    activity, t(lang, "unlockTitle"), t(lang, "unlockSub"),
+                ) { ok -> if (ok) unlocked = true }
+            }
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("ProNet", fontSize = 34.sp, fontWeight = FontWeight.ExtraBold)
+                    Spacer(Modifier.height(18.dp))
+                    Box(
+                        Modifier.clip(RoundedCornerShape(999.dp))
+                            .background(LocalTokens.current.accent)
+                            .clickable {
+                                if (activity != null) AppSecurity.authenticate(
+                                    activity, t(lang, "unlockTitle"), t(lang, "unlockSub"),
+                                ) { ok -> if (ok) unlocked = true }
+                            }
+                            .padding(horizontal = 28.dp, vertical = 14.dp),
+                    ) {
+                        Text(t(lang, "unlockTitle"), color = Color.White, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+          } else {
             MainScreen(
                 settings, lang,
                 performanceMode = performanceMode,
@@ -293,6 +334,7 @@ fun ProNetApp(incomingText: String? = null, onIncomingConsumed: () -> Unit = {})
                     if (settingsSeq.get() == seq) Store.saveSettings(ctx, s)
                 }
             }
+          }
         }
     }
 }
@@ -1144,6 +1186,13 @@ private fun MainScreen(
         subscriptions.firstNotNullOfOrNull { sub ->
             subscriptionWarning(lang, sub)?.let { sub.name to it }
         }?.let { (name, warning) -> showToast("$name · $warning") }
+            ?: subscriptions.firstOrNull { sub ->
+                SubscriptionHealth.isUnhealthy(configs.filter { it.groupId == sub.id })
+            }?.let { showToast("${it.name} · ${t(lang, "subUnhealthy")}") }
+        when {
+            AppSecurity.signatureChanged(ctx) -> showToast(t(lang, "tamperWarning"))
+            AppSecurity.isRooted() -> showToast(t(lang, "rootWarning"))
+        }
         if (settings.autoConnect && configs.isNotEmpty() &&
             VpnState.state.value == ConnState.DISCONNECTED &&
             VpnService.prepare(ctx) == null
@@ -3157,6 +3206,20 @@ internal fun SettingsScreen(
                 Icons.lock, Color(0xFF5E5CE6), t(lang, "secureScreen"),
                 t(lang, "secureScreenSub"), secureScreen,
             ) { v -> actions.onSecureScreen(v) }
+            var biometricLock by remember(resetTick) {
+                mutableStateOf(Store.prefs(ctx).getBoolean("biometricLock", false))
+            }
+            SettingToggleRow(
+                Icons.shieldCheck, Color(0xFF30B0C7), t(lang, "biometricLock"),
+                t(lang, "biometricLockSub"), biometricLock,
+            ) { v ->
+                if (v && !AppSecurity.biometricAvailable(ctx)) {
+                    actions.onToast(t(lang, "biometricLockSub"))
+                } else {
+                    biometricLock = v
+                    Store.prefs(ctx).edit().putBoolean("biometricLock", v).apply()
+                }
+            }
         }
 
         /* ----- Tools ----- */
@@ -4999,156 +5062,6 @@ private fun CancelButton(lang: String, onClick: () -> Unit) {
     }
 }
 
-internal fun copyToClipboard(ctx: Context, text: String, sensitive: Boolean = true) {
-    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-    val clip = ClipData.newPlainText("ProNet", text)
-    if (sensitive && Build.VERSION.SDK_INT >= 33) {
-        // Keep config links out of clipboard previews/history surfaces
-        // that honor the sensitive-content flag.
-        clip.description.extras = PersistableBundle().apply {
-            putBoolean("android.content.extra.IS_SENSITIVE", true)
-        }
-    }
-    cm.setPrimaryClip(clip)
-}
-
-internal fun hostLabel(url: String): String =
-    runCatching { URL(url).host }.getOrNull()?.ifBlank { "Subscription" } ?: "Subscription"
-
-/* ---------- caches (host / country lookups are repeated per row) ---------- */
-
-private val hostCache = ConcurrentHashMap<String, String>()
-private val countryCache = ConcurrentHashMap<String, String>()
-
-internal fun cachedHost(link: String): String =
-    hostCache.getOrPut(link) { ConfigParser.hostOf(link) }
-
-internal fun cachedCountry(name: String): String? =
-    countryCache.getOrPut(name) { countryCodeOf(name) ?: "" }
-        .takeIf { it.isNotEmpty() }
-
-/* ---------- subscription warnings / details / diagnostics ---------- */
-
-internal fun subscriptionWarning(lang: String, sub: SubscriptionGroup): String? {
-    val now = System.currentTimeMillis()
-    return when {
-        sub.expiresAt in 1..now -> t(lang, "expiryExpired")
-        sub.expiresAt > now && sub.expiresAt - now < 3L * 24 * 3_600_000 ->
-            t(lang, "expirySoon")
-        sub.trafficTotal > 0 && sub.trafficUsed > 0 &&
-            sub.trafficUsed.toDouble() / sub.trafficTotal >= 0.9 ->
-            t(lang, "trafficAlmostFull")
-        else -> null
-    }
-}
-
-internal fun configDetailsText(
-    lang: String, cfg: ServerConfig, sub: SubscriptionGroup?, usageBytes: Long,
-): String {
-    fun date(ms: Long): String = if (ms <= 0) "—" else Strings.num(
-        lang,
-        SimpleDateFormat(
-            "yyyy-MM-dd HH:mm", if (lang == "fa") Locale("fa") else Locale.US,
-        ).format(Date(ms)),
-    )
-    val query = cfg.link.substringAfter('?', "").substringBefore('#')
-    val params = query.split('&').filter { it.contains('=') }.associate {
-        it.substringBefore('=') to it.substringAfter('=')
-    }
-    return buildList {
-        add("${t(lang, "nameLabel")}: ${cfg.name}")
-        add("${t(lang, "protocol")}: ${cfg.protocol}")
-        cachedHost(cfg.link).takeIf { it.isNotBlank() }?.let {
-            add("${t(lang, "hostLabel")}: $it")
-        }
-        params["type"]?.let { add("${t(lang, "transport")}: $it") }
-        params["security"]?.let { add("${t(lang, "security")}: $it") }
-        add(
-            "${t(lang, "groupLabel")}: " +
-                (sub?.name ?: cfg.group.ifBlank { t(lang, "myConfigs") })
-        )
-        if (cfg.favorite) add(t(lang, "favorite"))
-        add(
-            "${t(lang, "testPing")}: " +
-                (cfg.pingMs?.let { "${Strings.num(lang, it)} ms" }
-                    ?: t(lang, "neverTested"))
-        )
-        add("${t(lang, "lastTest")}: ${date(cfg.lastTestAt)}")
-        add("${t(lang, "lastUsed")}: ${date(cfg.lastUsedAt)}")
-        add("${t(lang, "serverUsage")}: ${fmtBytes(lang, usageBytes)}")
-        sub?.let {
-            subscriptionWarning(lang, it)?.let { warning -> add(warning) }
-            if (it.expiresAt > 0) {
-                add("${t(lang, "expires")}: ${date(it.expiresAt)}")
-            }
-            if (it.trafficTotal > 0) {
-                add(
-                    "${t(lang, "traffic")}: ${fmtBytes(lang, it.trafficUsed)}" +
-                        " / ${fmtBytes(lang, it.trafficTotal)}"
-                )
-            }
-        }
-    }.joinToString("\n")
-}
-
-/** Diagnostics without config links or credentials, safe to copy/share. */
-internal fun diagnosticsText(
-    ctx: Context, lang: String, settings: Settings,
-    subscriptions: List<SubscriptionGroup>,
-): String {
-    val connected = VpnState.state.value == ConnState.CONNECTED
-    val socks = currentSocksEndpoint()
-    return buildList {
-        add(
-            "${t(lang, "diagApp")}: ${Updater.currentVersionName(ctx)}" +
-                " (${Updater.currentVersionCode(ctx)})"
-        )
-        add("${t(lang, "diagCore")}: Xray-core")
-        add(
-            "${t(lang, "diagService")}: ${VpnState.state.value}" +
-                (VpnState.errorStage.value?.takeIf { it.isNotBlank() }?.let {
-                    " · ${t(lang, "errorStage")}: ${Strings.stageLabel(lang, it)}"
-                } ?: "") +
-                (VpnState.errorMessage.value?.takeIf { it.isNotBlank() }
-                    ?.let { " · $it" } ?: "")
-        )
-        VpnState.activeConfigName.value?.let { add("${t(lang, "nameLabel")}: $it") }
-        add(
-            "${t(lang, "diagDns")}: " +
-                (Store.prefs(ctx).getString("dnsServers", null)
-                    ?.takeIf { it.isNotBlank() } ?: settings.customDns) +
-                " · ${if (connected) t(lang, "diagTunnel") else t(lang, "diagDirect")}"
-        )
-        add("${t(lang, "diagRoute")}: ${settings.routingMode}")
-        add("${t(lang, "diagNet")}: ${settings.ipVersion}")
-        add(
-            "${t(lang, "sessionUsage")}: " +
-                fmtBytes(lang, VpnState.sessionRx.value + VpnState.sessionTx.value) +
-                " · ${Strings.trafficSourceLabel(lang, VpnState.trafficSource.value)}"
-        )
-        add(
-            "SOCKS: " + if (socks != null) {
-                "${socks.host}:${Strings.num(lang, socks.port)}"
-            } else t(lang, "toolDirect")
-        )
-        if (VpnState.splitWarnings.value.isNotEmpty()) {
-            add(
-                t(lang, "splitWarnings") + " " +
-                    VpnState.splitWarnings.value.joinToString(", ")
-            )
-        }
-        subscriptions.forEach { sub ->
-            subscriptionWarning(lang, sub)?.let { add("${sub.name}: $it") }
-        }
-        Store.secureError.value?.let { add("Secure storage: $it") }
-        if (VpnState.diagnostics.value.isNotEmpty()) {
-            add("---")
-            addAll(VpnState.diagnostics.value.takeLast(30))
-        }
-    }.joinToString("\n")
-}
-
-/* ---------- DNS input (multiple IPs + optional DoH) ---------- */
 
 /**
  * Validates "1.1.1.1, 8.8.8.8, https://…/dns-query" style input.

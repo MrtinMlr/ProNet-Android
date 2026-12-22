@@ -161,6 +161,44 @@ class ProNetVpnService : VpnService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         latestStartId = startId
         when (intent?.action) {
+            ACTION_SWITCH_NEXT -> {
+                // Notification "Switch server": next best known config,
+                // no ping sweep, same serialized start path as connect.
+                val settings = Store.loadSettings(this)
+                val configs = Store.loadConfigs(this)
+                val next = ConnectCandidates.select(
+                    configs, null, null, settings.smartFast,
+                    wireguardOnly = settings.protocol == "wireguard",
+                ).firstOrNull { it.id != lastConfigId }
+                val json = next?.let {
+                    XrayConfig.buildForLink(
+                        it.link, settings.customDns,
+                        ipv6 = settings.ipVersion != "ipv4",
+                        sniffing = settings.sniffing, mux = settings.mux,
+                        fragment = settings.fragment,
+                        bypassLan = settings.routingMode == "bypassLan",
+                    )
+                }
+                if (next == null || json == null) {
+                    VpnState.addDiagnostic("switch", "no other server available")
+                    return START_STICKY
+                }
+                lastConfigJson = json; lastConfigLink = next.link
+                lastConfigName = next.name; lastConfigId = next.id
+                wantConnected = true
+                val gen = stateMachine.nextGeneration()
+                VpnState.generation.value = gen
+                VpnState.requestId.value = stateMachine.adoptRequestId(null)
+                startForeground(NOTIF_ID, buildNotification(next.name))
+                VpnState.state.value = ConnState.CONNECTING
+                scope.launch {
+                    stateMachine.serialized {
+                        if (!stateMachine.isCurrent(gen)) return@serialized
+                        startTunnelLocked(gen, json, next.name, next.id, isReconnect = false)
+                    }
+                }
+                return START_STICKY
+            }
             ACTION_STOP -> {
                 wantConnected = false
                 val gen = stateMachine.invalidate() // cancels any pending start
@@ -935,6 +973,11 @@ class ProNetVpnService : VpnService() {
             this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+        val switchIntent = PendingIntent.getService(
+            this, 2,
+            Intent(this, ProNetVpnService::class.java).setAction(ACTION_SWITCH_NEXT),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
         val stopIntent = PendingIntent.getService(
             this, 1,
             Intent(this, ProNetVpnService::class.java).setAction(ACTION_STOP),
@@ -945,6 +988,7 @@ class ProNetVpnService : VpnService() {
             .setContentText(name)
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
             .setContentIntent(openIntent)
+            .addAction(android.R.drawable.ic_menu_rotate, "Switch server", switchIntent)
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Disconnect", stopIntent)
             .setOngoing(true)
             .build()
@@ -953,6 +997,7 @@ class ProNetVpnService : VpnService() {
     companion object {
         const val ACTION_START = "com.pronet.android.START"
         const val ACTION_STOP = "com.pronet.android.STOP"
+        const val ACTION_SWITCH_NEXT = "com.pronet.android.SWITCH_NEXT"
         const val EXTRA_CONFIG = "config"
         const val EXTRA_NAME = "name"
         const val EXTRA_ID = "id"
