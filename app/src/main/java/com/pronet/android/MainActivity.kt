@@ -30,6 +30,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -94,6 +95,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
@@ -396,6 +398,7 @@ internal sealed class Sheet {
     data object SplitApps : Sheet()
     data object KillSwitch : Sheet()
     data object FakeGps : Sheet()
+    data object Onboarding : Sheet()
 }
 
 internal sealed class Dlg {
@@ -1146,7 +1149,7 @@ private fun MainScreen(
     fun connect(preferredId: String? = null) {
         if (connectJob?.isActive == true) return
         if (candidates(preferredId).isEmpty()) {
-            scope.launch { pager.animateScrollToPage(0) }
+            scope.launch { pager.animateScrollToPage(0, animationSpec = tween(420, easing = FastOutSlowInEasing)) }
             showToast(t(lang, "emptyMineTitle"))
             return
         }
@@ -1603,7 +1606,7 @@ private fun MainScreen(
                 if (kind == "settings") "pronet-settings.json" else "pronet-backup.json"
             )
         },
-        onGoServers = { scope.launch { pager.animateScrollToPage(0) } },
+        onGoServers = { scope.launch { pager.animateScrollToPage(0, animationSpec = tween(420, easing = FastOutSlowInEasing)) } },
         onToastUndo = { msg, undo -> showToast(msg, undo) },
         onClearAll = { clearAllData() },
         onResetSettings = { resetSettings() },
@@ -1627,12 +1630,12 @@ private fun MainScreen(
     )
 
     BackHandler(enabled = pager.currentPage != 1 && sheet == null && dialog == null) {
-        scope.launch { pager.animateScrollToPage(1) }
+        scope.launch { pager.animateScrollToPage(1, animationSpec = tween(420, easing = FastOutSlowInEasing)) }
     }
     LaunchedEffect(Unit) {
         if (!Store.prefs(ctx).getBoolean("onboardingSeen", false)) {
             Store.prefs(ctx).edit().putBoolean("onboardingSeen", true).apply()
-            sheet = Sheet.Info(t(lang, "welcome"), t(lang, "welcomeText"))
+            sheet = Sheet.Onboarding
         }
     }
     Column(
@@ -1641,11 +1644,21 @@ private fun MainScreen(
     ) {
         HeaderBubble(lang)
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-            HorizontalPager(state = pager, modifier = Modifier.weight(1f)) { page ->
+            HorizontalPager(state = pager, modifier = Modifier.weight(1f), beyondViewportPageCount = 1) { page ->
                 CompositionLocalProvider(
                     LocalLayoutDirection provides
                         if (lang == "fa") LayoutDirection.Rtl else LayoutDirection.Ltr
                 ) {
+                  Box(
+                    Modifier.fillMaxSize().graphicsLayer {
+                        val offset = kotlin.math.abs(
+                            (pager.currentPage - page) + pager.currentPageOffsetFraction
+                        ).coerceIn(0f, 1f)
+                        alpha = 1f - 0.35f * offset
+                        val sc = 1f - 0.04f * offset
+                        scaleX = sc; scaleY = sc
+                    }
+                  ) {
                     when (page) {
                         0 -> ServersScreen(
                             lang, configs, subscriptions, selectedId, chip,
@@ -1661,7 +1674,7 @@ private fun MainScreen(
                             paused = paused,
                             onPauseToggle = { togglePause() },
                             onToggle = { toggleConnection() },
-                            onServerCard = { scope.launch { pager.animateScrollToPage(0) } },
+                            onServerCard = { scope.launch { pager.animateScrollToPage(0, animationSpec = tween(420, easing = FastOutSlowInEasing)) } },
                         )
                         else -> SettingsScreen(
                             lang, settings, subscriptions, actions,
@@ -1670,6 +1683,7 @@ private fun MainScreen(
                             resetTick = settingsResetTick,
                         )
                     }
+                  }
                 }
             }
         }
@@ -1679,7 +1693,8 @@ private fun MainScreen(
         TabBar(
             lang = lang,
             page = pager.currentPage,
-            onSelect = { scope.launch { pager.animateScrollToPage(it) } },
+            pagePosition = pager.currentPage + pager.currentPageOffsetFraction,
+            onSelect = { scope.launch { pager.animateScrollToPage(it, animationSpec = tween(420, easing = FastOutSlowInEasing)) } },
             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp),
         )
         toast?.let { (msg, undo) ->
@@ -1955,14 +1970,14 @@ private fun HeaderButton(kind: String, onClick: () -> Unit) {
 /** Floating liquid-glass tab bar: Servers left, Home center, Settings right,
  *  with a hold-drag lens that follows the finger like the design page. */
 @Composable
-internal fun TabBar(lang: String, page: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
+internal fun TabBar(lang: String, page: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier, pagePosition: Float = page.toFloat()) {
     val tk = LocalTokens.current
     val scope = rememberCoroutineScope()
     val lensX = remember { Animatable(page.toFloat()) }
     val layoutDir = LocalLayoutDirection.current
     var held by remember { mutableStateOf(false) }
-    LaunchedEffect(page) {
-        if (!held) lensX.animateTo(page.toFloat(), spring(dampingRatio = 0.72f, stiffness = 320f))
+    LaunchedEffect(pagePosition) {
+        if (!held) lensX.snapTo(pagePosition.coerceIn(0f, 2f))
     }
     val tabs = listOf(
         Triple(Icons.globe, t(lang, "servers"), 0),
@@ -3818,6 +3833,26 @@ internal fun SettingsScreen(
                     actions.onSheet(Sheet.Info(t(lang, "diagnostics"), body))
                 }
             }
+            SettingRow(Icons.share, Color(0xFF34C759), t(lang, "shareApp"), t(lang, "shareAppSub"), "") {
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, t(lang, "shareAppText"))
+                }
+                ctx.startActivity(Intent.createChooser(send, t(lang, "shareApp")))
+            }
+            SettingRow(Icons.pulse, Color(0xFFFF9500), t(lang, "reportProblem"), t(lang, "reportProblemSub"), "") {
+                scope.launch {
+                    val body = withContext(Dispatchers.IO) {
+                        diagnosticsText(ctx, lang, settings, subscriptions)
+                    }
+                    val send = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_SUBJECT, "ProNet problem report")
+                        putExtra(Intent.EXTRA_TEXT, body)
+                    }
+                    ctx.startActivity(Intent.createChooser(send, t(lang, "reportProblem")))
+                }
+            }
         }
 
         /* ----- Data & backup ----- */
@@ -4189,6 +4224,7 @@ internal fun SheetHost(
 ) {
     val ctx = LocalContext.current
     val tk = LocalTokens.current
+    val scope = rememberCoroutineScope()
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -4351,6 +4387,24 @@ internal fun SheetHost(
                     }
                     MenuOption(Icons.qr, t(lang, "qrCode"), "") {
                         actions.onSheet(Sheet.QrShow(cfg))
+                    }
+                    MenuOption(Icons.pulse, t(lang, "reportProblem"), "") {
+                        scope.launch {
+                            val diag = withContext(Dispatchers.IO) {
+                                diagnosticsText(ctx, lang, settings, subscriptions)
+                            }
+                            val body = "Server: ${sheet.cfg.name}\n" +
+                                "Protocol: ${sheet.cfg.protocol}\n" +
+                                "Ping: ${sheet.cfg.pingMs?.toString() ?: "-"}\n\n" + diag
+                            val send = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, "ProNet server problem")
+                                putExtra(Intent.EXTRA_TEXT, body)
+                            }
+                            ctx.startActivity(
+                                Intent.createChooser(send, t(lang, "reportProblem"))
+                            )
+                        }
                     }
                     MenuOption(Icons.copy, t(lang, "copyLink"), "") {
                         copyToClipboard(ctx, cfg.link); onDismiss()
@@ -4546,6 +4600,47 @@ internal fun SheetHost(
                                 }
                             }
                         onDismiss()
+                    }
+                }
+                Sheet.Onboarding -> {
+                    var step by remember { mutableStateOf(0) }
+                    val steps = listOf(
+                        t(lang, "onboard1T") to t(lang, "onboard1"),
+                        t(lang, "onboard2T") to t(lang, "onboard2"),
+                        t(lang, "onboard3T") to t(lang, "onboard3"),
+                    )
+                    SheetTitle(steps[step].first)
+                    Text(
+                        steps[step].second, color = tk.label, fontSize = 16.sp,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
+                            .padding(horizontal = 28.dp, vertical = 14.dp),
+                    )
+                    Row(
+                        Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
+                        steps.indices.forEach { i ->
+                            Box(
+                                Modifier.padding(horizontal = 4.dp)
+                                    .size(if (i == step) 22.dp else 8.dp, 8.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(
+                                        if (i == step) tk.accent else tk.label2.copy(alpha = 0.35f)
+                                    )
+                            )
+                        }
+                    }
+                    MenuOption(
+                        Icons.power,
+                        if (step < steps.lastIndex) t(lang, "onboardNext")
+                        else t(lang, "onboardDone"),
+                        "",
+                    ) {
+                        if (step < steps.lastIndex) step++ else onDismiss()
+                    }
+                    if (step < steps.lastIndex) {
+                        MenuOption(Icons.close, t(lang, "onboardSkip"), "") { onDismiss() }
                     }
                 }
                 Sheet.FakeGps -> {

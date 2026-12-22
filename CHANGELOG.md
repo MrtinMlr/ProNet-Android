@@ -2,6 +2,18 @@
 
 Version name stays 1.0.0 during testing; internal versionCode increases.
 
+## versionCode 18
+- Smooth tab/page transitions: pager keeps neighbouring pages composed,
+  page content eases with offset (fade/scale), tab lens follows the pager
+  continuously instead of jumping after settle.
+- Widget redesigned: square rendered power button (never stretched oval),
+  green ring when connected, state label inside the button.
+- First-run onboarding (3 steps, new users only), share-app row,
+  one-tap problem report sharing redacted diagnostics (server report
+  includes name/protocol/ping only, never the config link).
+- Signing unchanged: same certificate as versionCode 13-17, build fails
+  on fingerprint mismatch.
+
 ## versionCode 17
 - Fix connect failure: geosite.dat/geoip.dat now bundled in assets and
   extracted to filesDir before core start; routing falls back to plain

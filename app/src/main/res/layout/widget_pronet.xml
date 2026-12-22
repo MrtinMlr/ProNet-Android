@@ -1,34 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 1x1 power-button widget: the whole cell is the button, tap
-     toggles connect/disconnect (see ProNetWidgetProvider). The
-     provider swaps widget_power's background (blue/green/amber)
-     and the state label. -->
+<!-- 1x1 resizable power-button widget. The provider renders a square
+     bitmap (circle + glyph + label) so resizing never stretches it. -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:padding="4dp">
+    android:padding="2dp">
     <ImageView
         android:id="@+id/widget_power"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="@drawable/widget_bg_disconnected"
-        android:padding="15dp"
+        android:layout_gravity="center"
         android:scaleType="fitCenter"
-        android:src="@drawable/ic_widget_power"
+        android:src="@drawable/widget_bg_disconnected"
         android:contentDescription="ProNet VPN" />
-    <TextView
-        android:id="@+id/widget_state"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_gravity="bottom|center_horizontal"
-        android:layout_marginBottom="7dp"
-        android:text="Off"
-        android:textColor="#FFFFFF"
-        android:textSize="11sp"
-        android:textStyle="bold"
-        android:shadowColor="#66000000"
-        android:shadowDx="0"
-        android:shadowDy="1"
-        android:shadowRadius="3" />
 </FrameLayout>

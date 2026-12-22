@@ -9,6 +9,13 @@ import android.content.Context
 import android.widget.RemoteViews
 import android.content.Intent
 import android.graphics.drawable.Icon
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Shader
 import android.net.VpnService
 import android.os.Build
 import android.service.quicksettings.Tile
@@ -121,80 +128,47 @@ class ProNetTileService : TileService() {
     private fun refreshTile() {
         val tile = qsTile ?: return
         val state = VpnState.state.value
-        tile.state = when (state) {
-            ConnState.CONNECTED -> Tile.STATE_ACTIVE
-            ConnState.CONNECTING, ConnState.RECONNECTING, ConnState.DISCONNECTING ->
-                Tile.STATE_ACTIVE
-            else -> Tile.STATE_INACTIVE
-        }
         tile.label = "ProNet"
-        tile.icon = Icon.createWithResource(this, R.drawable.ic_launcher_monochrome)
         if (Build.VERSION.SDK_INT >= 29) {
-            tile.subtitle = VpnState.activeConfigName.value ?: when (state) {
+            tile.subtitle = when (state) {
                 ConnState.CONNECTED -> "Connected"
                 ConnState.CONNECTING, ConnState.RECONNECTING -> "Connecting"
-                ConnState.ERROR -> "Connection failed"
-                else -> "Not connected"
+                ConnState.DISCONNECTING -> "Disconnecting"
+                ConnState.ERROR -> "Failed"
+                ConnState.DISCONNECTED -> "Off"
             }
         }
-        if (Build.VERSION.SDK_INT >= 29) {
-            tile.contentDescription = "ProNet VPN: ${tile.subtitle ?: state.name}"
+        tile.icon = Icon.createWithResource(this, R.drawable.pronet_logo)
+        tile.state = when (state) {
+            ConnState.CONNECTED, ConnState.CONNECTING, ConnState.RECONNECTING ->
+                Tile.STATE_ACTIVE
+            ConnState.DISCONNECTING -> Tile.STATE_UNAVAILABLE
+            else -> Tile.STATE_INACTIVE
         }
         tile.updateTile()
     }
 
     private fun openApp() {
-        val intent = Intent(this, MainActivity::class.java)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        if (Build.VERSION.SDK_INT >= 34) {
-            val pending = PendingIntent.getActivity(
-                this, 0, intent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            )
-            startActivityAndCollapse(pending)
-        } else {
-            @Suppress("DEPRECATION")
-            startActivityAndCollapse(intent)
+        runCatching {
+            val intent = Intent(this, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (Build.VERSION.SDK_INT >= 34) {
+                val pi = PendingIntent.getActivity(
+                    this, 2, intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                )
+                startActivityAndCollapse(pi)
+            } else {
+                @Suppress("DEPRECATION") startActivityAndCollapse(intent)
+            }
         }
     }
 }
 
-class BootReceiver : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent?) {
-        if (intent?.action != Intent.ACTION_BOOT_COMPLETED &&
-            intent?.action != "android.intent.action.QUICKBOOT_POWERON"
-        ) return
-        val settings = Store.loadSettings(context)
-        if (!settings.autoConnect) return
-        // Parsing/building a config can touch disk; keep it off the
-        // broadcast's main thread and finish the pending result after.
-        val pending = goAsync()
-        Thread {
-            try {
-                QuickConnect.start(context.applicationContext)
-            } catch (_: Exception) {
-                // No permission/config yet: the app UI handles it on open.
-            } finally {
-                pending.finish()
-            }
-        }.start()
-    }
-}
-
-/**
- * Home-screen widget: a single power button (1x1, resizable). Blue
- * when disconnected, green with a bright ring when connected, amber
- * while connecting. Tapping broadcasts [ACTION_TOGGLE] back to this
- * provider, which toggles through [QuickConnect] — the same path as
- * the QS tile, so VPN permission/config rules are identical; when
- * permission or a config is missing it opens the app instead.
- */
 class ProNetWidgetProvider : AppWidgetProvider() {
 
     override fun onReceive(context: Context, intent: Intent?) {
         if (intent?.action == ACTION_TOGGLE) {
-            // QuickConnect.start parses a config off disk; keep it off
-            // the broadcast thread like BootReceiver does.
             val pending = goAsync()
             val appCtx = context.applicationContext
             Thread {
@@ -214,14 +188,10 @@ class ProNetWidgetProvider : AppWidgetProvider() {
                     }
                     refreshProNetWidgets(appCtx)
                     requestTileRefresh(appCtx)
-                    // The service flips state asynchronously; repaint
-                    // once more so the button settles on the real state
-                    // instead of the pre-toggle one.
                     Thread.sleep(1_400)
                     refreshProNetWidgets(appCtx)
                     requestTileRefresh(appCtx)
                 } catch (_: Exception) {
-                    // State repaint on next update still applies.
                 } finally {
                     pending.finish()
                 }
@@ -241,22 +211,24 @@ class ProNetWidgetProvider : AppWidgetProvider() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val state = VpnState.state.value
-        val (bg, label) = when (state) {
-            ConnState.CONNECTED ->
-                R.drawable.widget_bg_connected to "Connected"
-            ConnState.CONNECTING, ConnState.RECONNECTING ->
-                R.drawable.widget_bg_connecting to "Connecting"
-            ConnState.DISCONNECTING ->
-                R.drawable.widget_bg_connecting to "Disconnecting"
-            ConnState.ERROR ->
-                R.drawable.widget_bg_disconnected to "Failed"
-            ConnState.DISCONNECTED ->
-                R.drawable.widget_bg_disconnected to "Off"
+        val label = when (state) {
+            ConnState.CONNECTED -> "Connected"
+            ConnState.CONNECTING, ConnState.RECONNECTING -> "Connecting"
+            ConnState.DISCONNECTING -> "Disconnecting"
+            ConnState.ERROR -> "Failed"
+            ConnState.DISCONNECTED -> "Off"
         }
         ids.forEach { id ->
+            val opts = manager.getAppWidgetOptions(id)
+            val wDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 80)
+            val hDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 80)
+            val density = context.resources.displayMetrics.density
+            val sizePx = (minOf(wDp, hDp).coerceIn(56, 320) * density).toInt()
             val views = RemoteViews(context.packageName, R.layout.widget_pronet)
-            views.setInt(R.id.widget_power, "setBackgroundResource", bg)
-            views.setTextViewText(R.id.widget_state, label)
+            views.setImageViewBitmap(
+                R.id.widget_power,
+                renderWidgetButton(sizePx, state, label),
+            )
             views.setOnClickPendingIntent(R.id.widget_root, toggle)
             if (Build.VERSION.SDK_INT >= 31) {
                 views.setContentDescription(
@@ -269,7 +241,94 @@ class ProNetWidgetProvider : AppWidgetProvider() {
         }
     }
 
+    override fun onAppWidgetOptionsChanged(
+        context: Context, manager: AppWidgetManager, id: Int,
+        newOptions: android.os.Bundle?,
+    ) {
+        onUpdate(context, manager, intArrayOf(id))
+    }
+
+    /** Square rendered button: circle never stretches when the widget
+     *  is resized non-square; gradient face, bright ring when
+     *  connected (green), amber while connecting, blue when off,
+     *  power glyph + state label drawn inside. */
+    private fun renderWidgetButton(size: Int, state: ConnState, label: String): Bitmap {
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val cx = size / 2f; val cy = size / 2f
+        val r = size * 0.46f
+        val (top, mid, bottom, ring) = when (state) {
+            ConnState.CONNECTED -> listOf(0xFF35C759.toInt(), 0xFF12805C.toInt(), 0xFF063D2A.toInt(), 0xFF3DFF7A.toInt())
+            ConnState.CONNECTING, ConnState.RECONNECTING, ConnState.DISCONNECTING ->
+                listOf(0xFFFFC65C.toInt(), 0xFFE8890C.toInt(), 0xFF9A5A00.toInt(), 0xFFFFE3B3.toInt())
+            else -> listOf(0xFF6FB1FF.toInt(), 0xFF1D5FE0.toInt(), 0xFF0B2E7A.toInt(), 0xFFBFD9FF.toInt())
+        }
+        val face = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(cx - r, cy - r, cx + r, cy + r,
+                intArrayOf(top, mid, bottom), floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
+        }
+        c.drawCircle(cx, cy, r, face)
+        // soft top highlight
+        val hi = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(0f, cy - r, 0f, cy,
+                intArrayOf(0x59FFFFFF, 0x00FFFFFF), null, Shader.TileMode.CLAMP)
+        }
+        c.save(); c.clipPath(android.graphics.Path().apply { addCircle(cx, cy, r, android.graphics.Path.Direction.CW) })
+        c.drawOval(RectF(cx - r * 0.72f, cy - r * 0.92f, cx + r * 0.72f, cy - r * 0.05f), hi)
+        c.restore()
+        val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = size * 0.035f
+            color = ring
+        }
+        c.drawCircle(cx, cy, r - ringPaint.strokeWidth / 2, ringPaint)
+        // power glyph
+        val glyph = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = size * 0.055f
+            strokeCap = Paint.Cap.ROUND
+            color = Color.WHITE
+            setShadowLayer(size * 0.02f, 0f, size * 0.012f, 0x66000000)
+        }
+        val gr = size * 0.20f; val gy = cy - size * 0.06f
+        c.drawArc(RectF(cx - gr, gy - gr, cx + gr, gy + gr), -55f, 290f, false, glyph)
+        c.drawLine(cx, gy - gr * 1.25f, cx, gy - gr * 0.25f, glyph)
+        // state label
+        val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textAlign = Paint.Align.CENTER
+            textSize = size * 0.105f
+            typeface = android.graphics.Typeface.create(
+                android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD)
+            setShadowLayer(size * 0.015f, 0f, size * 0.008f, 0x66000000)
+        }
+        c.drawText(label, cx, cy + size * 0.34f, text)
+        return bmp
+    }
+
     companion object {
         const val ACTION_TOGGLE = "com.pronet.android.WIDGET_TOGGLE"
+    }
+}
+
+/** Reconnect after boot only when the user enabled auto-connect and
+ *  VPN permission is already granted; never opens UI from boot. */
+class BootReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent?) {
+        if (intent?.action != Intent.ACTION_BOOT_COMPLETED &&
+            intent?.action != "android.intent.action.QUICKBOOT_POWERON"
+        ) return
+        val pending = goAsync()
+        val appCtx = context.applicationContext
+        Thread {
+            try {
+                if (Store.loadSettings(appCtx).autoConnect) {
+                    QuickConnect.start(appCtx)
+                }
+            } catch (_: Exception) {
+            } finally {
+                pending.finish()
+            }
+        }.start()
     }
 }
