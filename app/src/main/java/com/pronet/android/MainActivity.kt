@@ -184,6 +184,7 @@ class MainActivity : ComponentActivity() {
     private val incomingText = mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        CrashLog.install(this)
         super.onCreate(savedInstanceState)
         if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
             android.os.StrictMode.setThreadPolicy(
@@ -1078,8 +1079,14 @@ private fun MainScreen(
     ) { if (it.resultCode == android.app.Activity.RESULT_OK) connect() }
 
     fun connectWithVpnPermission(preferredId: String? = null) {
-        val prepare = VpnService.prepare(ctx)
-        if (prepare != null) vpnPermission.launch(prepare) else connect(preferredId)
+        try {
+            val prepare = VpnService.prepare(ctx)
+            if (prepare != null) vpnPermission.launch(prepare) else connect(preferredId)
+        } catch (e: Throwable) {
+            CrashLog.record(ctx, "connectWithVpnPermission", e)
+            VpnState.state.value = ConnState.ERROR
+            showToast(e.message?.take(160) ?: t(lang, "connectTimeout"))
+        }
     }
 
     // Notification permission is asked here, at first connect, never at
@@ -1751,22 +1758,12 @@ internal fun HeaderBubble(lang: String) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(11.dp),
     ) {
-        Box(
-            Modifier.size(45.dp).clip(RoundedCornerShape(15.dp))
-                .background(
-                    Brush.linearGradient(
-                        listOf(Color(0xFF2F9DF0), Color(0xFF0A63D8), Color(0xFF0AA5C4))
-                    )
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            androidx.compose.foundation.Image(
-                painter = androidx.compose.ui.res.painterResource(R.drawable.pronet_logo),
-                contentDescription = "ProNet",
-                modifier = Modifier.size(45.dp).clip(RoundedCornerShape(15.dp)),
-                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-            )
-        }
+        androidx.compose.foundation.Image(
+            painter = androidx.compose.ui.res.painterResource(R.drawable.pronet_logo),
+            contentDescription = "ProNet",
+            modifier = Modifier.size(48.dp),
+            contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+        )
         Column(Modifier.weight(1f)) {
             Text("ProNet", color = tk.label, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
             Text("v${Updater.currentVersionName(ctx)}", color = tk.label2, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)

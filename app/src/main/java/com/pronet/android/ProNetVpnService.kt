@@ -128,7 +128,12 @@ object VpnState {
  */
 class ProNetVpnService : VpnService() {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + kotlinx.coroutines.CoroutineExceptionHandler { _, e ->
+        CrashLog.record(this, "vpn-scope", e)
+        VpnState.errorMessage.value = e.message ?: e.javaClass.simpleName
+        VpnState.errorStage.value = "core"
+        VpnState.state.value = ConnState.ERROR
+    })
     private val stateMachine = ConnectionStateMachine()
 
     @Volatile private var tunFd: ParcelFileDescriptor? = null
@@ -159,6 +164,19 @@ class ProNetVpnService : VpnService() {
     private var lastReconnectAt = 0L
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        CrashLog.install(this)
+        return try { onStartCommandGuarded(intent, flags, startId) } catch (e: Throwable) {
+            CrashLog.record(this, "onStartCommand", e)
+            VpnState.errorMessage.value = e.message ?: e.javaClass.simpleName
+            VpnState.errorStage.value = "core"
+            VpnState.state.value = ConnState.ERROR
+            runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+            runCatching { stopSelf(startId) }
+            START_NOT_STICKY
+        }
+    }
+
+    private fun onStartCommandGuarded(intent: Intent?, flags: Int, startId: Int): Int {
         latestStartId = startId
         when (intent?.action) {
             ACTION_SWITCH_NEXT -> {
@@ -189,7 +207,7 @@ class ProNetVpnService : VpnService() {
                 val gen = stateMachine.nextGeneration()
                 VpnState.generation.value = gen
                 VpnState.requestId.value = stateMachine.adoptRequestId(null)
-                startForeground(NOTIF_ID, buildNotification(next.name))
+                startForegroundSafe(next.name)
                 VpnState.state.value = ConnState.CONNECTING
                 scope.launch {
                     stateMachine.serialized {
@@ -226,7 +244,7 @@ class ProNetVpnService : VpnService() {
                     // System restart with a null intent (or a start without
                     // config): satisfy the foreground deadline, then stop
                     // cleanly instead of crashing / hanging in foreground.
-                    runCatching { startForeground(NOTIF_ID, buildNotification("ProNet")) }
+                    runCatching { startForegroundSafe("ProNet") }
                     wantConnected = false
                     stateMachine.invalidate()
                     scope.launch {
@@ -262,7 +280,7 @@ class ProNetVpnService : VpnService() {
                 VpnState.errorStage.value = null
                 VpnState.addDiagnostic("connect", "attempt ${requestId.take(8)} for '$name'")
                 // Foreground immediately: startForegroundService has a deadline.
-                startForeground(NOTIF_ID, buildNotification(name))
+                startForegroundSafe(name)
                 VpnState.state.value = ConnState.CONNECTING
                 scope.launch {
                     stateMachine.serialized {
@@ -404,8 +422,9 @@ class ProNetVpnService : VpnService() {
             }
             registerNetworkCallback()
             startStats(gen)
-        } catch (e: Exception) {
-            cleanupTunnel()
+        } catch (e: Throwable) {
+            CrashLog.record(this, "startTunnel:$stage", e)
+            runCatching { cleanupTunnel() }
             if (!stateMachine.isCurrent(gen)) return // superseded; newer op owns state
             val classified = classifyStage(stage, e)
             VpnState.addDiagnostic(classified, "connect failed: ${e.message ?: e.javaClass.simpleName}")
@@ -639,7 +658,7 @@ class ProNetVpnService : VpnService() {
         }
     }
 
-    private fun classifyStage(stage: String, e: Exception): String {
+    private fun classifyStage(stage: String, e: Throwable): String {
         val msg = (e.message ?: "").lowercase()
         return when {
             stage in setOf("dns", "parser", "permission", "timeout", "split", "cap") -> stage
@@ -912,7 +931,7 @@ class ProNetVpnService : VpnService() {
             stateMachine.serialized {
                 // User stopped (or a newer start arrived) while we queued.
                 if (!wantConnected || !stateMachine.isCurrent(gen)) return@serialized
-                startForeground(NOTIF_ID, buildNotification(name))
+                startForegroundSafe(name)
                 startTunnelLocked(gen, configJson, name, id, isReconnect = true)
             }
         }
@@ -959,6 +978,14 @@ class ProNetVpnService : VpnService() {
         }
         scope.cancel()
         super.onDestroy()
+    }
+
+    private fun startForegroundSafe(name: String) {
+        val notif = buildNotification(name)
+        if (Build.VERSION.SDK_INT >= 34) {
+            startForeground(NOTIF_ID, notif,
+                android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        } else startForeground(NOTIF_ID, notif)
     }
 
     private fun buildNotification(name: String): Notification {

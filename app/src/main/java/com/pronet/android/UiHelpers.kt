@@ -167,6 +167,9 @@ internal fun diagnosticsText(
             subscriptionWarning(lang, sub)?.let { add("${sub.name}: $it") }
         }
         Store.secureError.value?.let { add("Secure storage: $it") }
+        CrashLog.read(ctx).takeIf { it.isNotBlank() }?.let {
+            add("--- crash log ---"); add(it)
+        }
         if (VpnState.diagnostics.value.isNotEmpty()) {
             add("---")
             addAll(VpnState.diagnostics.value.takeLast(30))
