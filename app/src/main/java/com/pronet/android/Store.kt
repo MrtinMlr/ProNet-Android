@@ -28,6 +28,7 @@ data class ServerConfig(
     var group: String = "",               // "" = my configs, else subscription group name (kept for compat)
     var groupId: String = "",             // SubscriptionGroup.id this config came from, "" = none/legacy
     var favorite: Boolean = false,
+    var pinned: Boolean = false,
     var pingMs: Long? = null,
     var lastTestAt: Long = 0L,
     var lastUsedAt: Long = 0L,
@@ -54,6 +55,11 @@ data class SubscriptionGroup(
     var expiresAt: Long = 0L,             // epoch millis, 0 = unknown
     var updateIntervalHours: Int = 0,     // 0 = use the global setting
     var enabled: Boolean = true,          // disabled groups are not auto-updated
+    var remarksFilter: String = "",       // regex kept on subscription update
+    var enableUpdate: Boolean = true,
+    var autoUpdate: Boolean = false,
+    var autoUpdateIntervalMinutes: Int = 1440,
+    var allowInsecureHttp: Boolean = false,
 )
 
 data class Settings(
@@ -175,6 +181,7 @@ object Store {
                 group = o.optString("group"),
                 groupId = o.optString("groupId"),
                 favorite = o.optBoolean("favorite"),
+                pinned = o.optBoolean("pinned"),
                 pingMs = if (o.has("ping")) o.optLong("ping") else null,
                 lastTestAt = o.optLong("lastTestAt"),
                 lastUsedAt = o.optLong("lastUsedAt"),
@@ -196,7 +203,7 @@ object Store {
             arr.put(JSONObject().apply {
                 put("id", c.id); put("name", c.name); put("link", c.link)
                 put("protocol", c.protocol); put("group", c.group); put("groupId", c.groupId)
-                put("favorite", c.favorite)
+                put("favorite", c.favorite); put("pinned", c.pinned)
                 c.pingMs?.let { put("ping", it) }
                 put("lastTestAt", c.lastTestAt); put("lastUsedAt", c.lastUsedAt)
                 put("healthScore", c.healthScore); put("expiresAt", c.expiresAt)
@@ -235,6 +242,11 @@ object Store {
                 expiresAt = o.optLong("expiresAt"),
                 updateIntervalHours = o.optInt("updateIntervalHours"),
                 enabled = o.optBoolean("enabled", true),
+                remarksFilter = o.optString("remarksFilter"),
+                enableUpdate = o.optBoolean("enableUpdate", true),
+                autoUpdate = o.optBoolean("autoUpdate"),
+                autoUpdateIntervalMinutes = o.optInt("autoUpdateIntervalMinutes", 1440).coerceAtLeast(15),
+                allowInsecureHttp = o.optBoolean("allowInsecureHttp"),
             )
         }
         return out
@@ -251,7 +263,10 @@ object Store {
                 put("trafficUsed", s.trafficUsed); put("trafficTotal", s.trafficTotal)
                 put("expiresAt", s.expiresAt)
                 put("updateIntervalHours", s.updateIntervalHours)
-                put("enabled", s.enabled)
+                put("enabled", s.enabled); put("remarksFilter", s.remarksFilter)
+                put("enableUpdate", s.enableUpdate); put("autoUpdate", s.autoUpdate)
+                put("autoUpdateIntervalMinutes", s.autoUpdateIntervalMinutes.coerceAtLeast(15))
+                put("allowInsecureHttp", s.allowInsecureHttp)
             })
         }
         return writeSensitive(ctx, "subscriptions", arr.toString())

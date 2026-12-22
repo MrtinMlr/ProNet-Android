@@ -254,7 +254,7 @@ object Updater {
             val digest = a.optString("digest")
                 .removePrefix("sha256:").trim().lowercase()
                 .takeIf { it.matches(Regex("[0-9a-f]{64}")) } ?: ""
-            val m = Regex("""pronet-.+-(\d+)\.apk$""", RegexOption.IGNORE_CASE).find(name)
+            val m = Regex("""pronet-.+-(\d+)(?:-[a-z0-9_]+)?\.apk$""", RegexOption.IGNORE_CASE).find(name)
             if (m != null) {
                 codeFromAsset = m.groupValues[1].toLongOrNull()
                 apkUrl = a.optString("browser_download_url")
@@ -275,7 +275,8 @@ object Updater {
         }
         val codeFromBody = Regex("""versionCode\s*[:=]\s*(\d+)""").find(body)
             ?.groupValues?.get(1)?.toLongOrNull()
-        val releaseCode = codeFromAsset ?: codeFromBody ?: 0L
+        val codeFromTag = Regex("""-(\d+)$""").find(tag)?.groupValues?.get(1)?.toLongOrNull()
+        val releaseCode = codeFromAsset ?: codeFromBody ?: codeFromTag ?: 0L
         val newer = when {
             releaseCode > 0 -> releaseCode > installedCode
             else -> compareVersionNames(versionName, installedName) > 0

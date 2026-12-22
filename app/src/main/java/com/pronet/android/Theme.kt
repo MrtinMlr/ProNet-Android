@@ -224,23 +224,9 @@ fun ProNetBackground(content: @Composable () -> Unit) {
                 )
             )
         ) {
-            if (!LocalPerformanceMode.current) {
-                Blob(Color(0xFFB0CDF8), if (tk.dark) 0.16f else 0.34f, (-90).dp, (-70).dp, 340.dp)
-                Blob(Color(0xFFFAEEC4), if (tk.dark) 0.07f else 0.34f, 240.dp, (-60).dp, 320.dp)
-                Blob(Color(0xFFFAD6DE), if (tk.dark) 0.08f else 0.32f, (-100).dp, 620.dp, 340.dp)
-                Blob(Color(0xFFBED8F8), if (tk.dark) 0.12f else 0.30f, 250.dp, 640.dp, 320.dp)
-            }
         }
         CompositionLocalProvider(LocalBackdrop provides backdrop) { content() }
     }
-}
-
-@Composable
-private fun Blob(color: Color, alpha: Float, x: Dp, y: Dp, size: Dp) {
-    Box(
-        Modifier.offset(x = x, y = y).size(size).clip(CircleShape)
-            .background(color.copy(alpha = alpha)).blur(70.dp)
-    )
 }
 
 /** Small stroke icons matching the page's inline SVGs (24 viewBox paths). */
@@ -431,6 +417,7 @@ object Icons {
     val trash = listOf("M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13")
     val edit = listOf("M4 20h4L19.5 8.5a2.1 2.1 0 0 0-3-3L5 17Z", "m13.5 6.5 3 3")
     val copy = listOf("M9 9h11v11H9Z", "M5 15V4h11")
+    val pin = listOf("M9 4h6l-1 7 3 3H7l3-3Z", "M12 14v7")
     val star = listOf("m12 3.5 2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8L3.5 9.7l5.9-.9Z")
     val sort = listOf("M7 4v13M7 17l-3.5-3.5M7 17l3.5-3.5", "M17 20V7M17 7l-3.5 3.5M17 7l3.5 3.5")
     val gauge = listOf("M4 14a8 8 0 1 1 16 0", "M12 14l4-4", "M4 18h16")

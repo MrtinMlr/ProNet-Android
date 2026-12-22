@@ -379,6 +379,7 @@ internal sealed class Sheet {
     data object Add : Sheet()
     data object More : Sheet()
     data class ConfigMenu(val cfg: ServerConfig) : Sheet()
+    data class GroupMenu(val sub: SubscriptionGroup) : Sheet()
     data class Select(
         val title: String,
         val options: List<Pair<String, String>>,
@@ -396,6 +397,7 @@ internal sealed class Sheet {
 internal sealed class Dlg {
     data class Paste(val proto: String? = null) : Dlg()
     data object Subscription : Dlg()
+    data class EditSubscription(val sub: SubscriptionGroup) : Dlg()
     data class EditConfig(val cfg: ServerConfig) : Dlg()
     data class Rename(val cfg: ServerConfig) : Dlg()
     data object Dns : Dlg()
@@ -528,10 +530,11 @@ private fun MainScreen(
 
     suspend fun fetchSubBody(sub: SubscriptionGroup): SubFetch = withContext(Dispatchers.IO) {
         val rawUrl = sub.url.trim()
-        if (rawUrl.startsWith("http://", ignoreCase = true)) {
+        if (rawUrl.startsWith("http://", ignoreCase = true) && !sub.allowInsecureHttp) {
             return@withContext SubFetch(null, null, t(lang, "httpSubRejected"))
         }
-        if (!rawUrl.startsWith("https://", ignoreCase = true)) {
+        if (!rawUrl.startsWith("https://", ignoreCase = true) &&
+            !(sub.allowInsecureHttp && rawUrl.startsWith("http://", ignoreCase = true))) {
             return@withContext SubFetch(null, null, t(lang, "invalidUrl"))
         }
         var current = rawUrl
@@ -583,7 +586,8 @@ private fun MainScreen(
                         )
                     }
                     val next = URL(URL(current), location)
-                    if (next.protocol != "https") {
+                    if (next.protocol != "https" &&
+                        !(sub.allowInsecureHttp && next.protocol == "http")) {
                         return@withContext SubFetch(null, null, t(lang, "httpSubRejected"))
                     }
                     current = next.toString()
@@ -760,7 +764,13 @@ private fun MainScreen(
         val fetched = fetchSubBody(sub)
         val body = fetched.body ?: return fetched.error ?: t(lang, "subFailed")
         val existing = groupConfigs(sub)
-        val report = withContext(Dispatchers.IO) { ImportEngine.parse(body, emptySet()) }
+        val parsed = withContext(Dispatchers.IO) { ImportEngine.parse(body, emptySet()) }
+        val report = if (sub.remarksFilter.isBlank()) parsed else {
+            val rx = runCatching { Regex(sub.remarksFilter) }.getOrNull()
+            if (rx == null) parsed else parsed.copy(
+                candidates = parsed.candidates.filter { rx.containsMatchIn(it.name) }
+            )
+        }
         if (report.candidates.isEmpty()) {
             applyUserInfo(sub, fetched.userInfo)
             persist()
@@ -1001,9 +1011,8 @@ private fun MainScreen(
         if (probe.ok) {
             lastProbe = "${t(lang, "probeOk")} · ${probe.endpoint} · " +
                 "${Strings.num(lang, probe.latencyMs ?: 0)} ms"
+            // Tunnel probe latency is not server ping; never overwrite pingMs.
             if (idx >= 0) configs[idx] = configs[idx].copy(
-                pingMs = probe.latencyMs ?: configs[idx].pingMs,
-                lastTestAt = System.currentTimeMillis(),
                 lastUsedAt = System.currentTimeMillis(),
             )
             persist()
@@ -1178,7 +1187,7 @@ private fun MainScreen(
         updateBusy = true
         scope.launch {
             try {
-                val release = Updater.check(ctx, force = manual)
+                val release = Updater.check(ctx, force = true)
                 Store.prefs(ctx).edit()
                     .putLong("lastUpdateCheck", System.currentTimeMillis()).apply()
                 if (release != null) updateRelease = release
@@ -1208,15 +1217,14 @@ private fun MainScreen(
             cm?.isActiveNetworkMetered == true
         }.getOrDefault(false)
         if (!(settings.dataSaver && metered)) subscriptions.filter {
-            System.currentTimeMillis() - it.lastUpdateAt >
-                settings.updateIntervalHours.coerceAtLeast(1) * 3_600_000L
+            it.enabled && it.enableUpdate && it.autoUpdate &&
+                System.currentTimeMillis() - it.lastUpdateAt >
+                it.autoUpdateIntervalMinutes.coerceAtLeast(15) * 60_000L
         }.forEach { fetchSubscription(it) }
         // Auto update-check at most once per 24 h, when enabled.
-        val autoUpdate = Store.prefs(ctx).getBoolean("autoUpdateCheck", true)
-        val lastCheck = Store.prefs(ctx).getLong("lastUpdateCheck", 0L)
-        if (autoUpdate &&
-            System.currentTimeMillis() - lastCheck > 24 * 3_600_000L
-        ) checkUpdate(manual = false)
+        if (Store.prefs(ctx).getBoolean("autoUpdateCheck", true)) {
+            checkUpdate(manual = false)
+        }
         // Surface the first expiry/traffic warning once per launch.
         subscriptions.firstNotNullOfOrNull { sub ->
             subscriptionWarning(lang, sub)?.let { sub.name to it }
@@ -1643,6 +1651,9 @@ private fun MainScreen(
                         "ProNet ${release.versionName}" +
                         if (release.versionCode > 0) " (${release.versionCode})" else ""
                 )
+                if (release.apkSize > 0) DialogText(
+                    "${t(lang, "downloadingSize")}: ${formatBytes(release.apkSize)}"
+                )
                 if (release.notes.isNotBlank()) {
                     Text(
                         release.notes.take(600), color = tk.label2, fontSize = 13.5.sp,
@@ -1705,7 +1716,7 @@ private fun MainScreen(
                             .padding(vertical = 14.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text(t(lang, "cancel"), color = tk.label, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
+                        Text(t(lang, "later"), color = tk.label, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
                     }
                 } else {
                     Box(
@@ -1735,7 +1746,7 @@ private fun MainScreen(
     }
 
     sheet?.let { s -> SheetHost(s, lang, settings, configs, subscriptions, actions) { sheet = null } }
-    dialog?.let { d -> DialogHost(d, lang, settings, configs, actions) { dialog = null } }
+    dialog?.let { d -> DialogHost(d, lang, settings, configs, subscriptions, actions) { dialog = null } }
 }
 
 internal fun addedToast(lang: String, n: Int): String = when {
@@ -1836,6 +1847,7 @@ internal fun TabBar(lang: String, page: Int, onSelect: (Int) -> Unit, modifier: 
         Triple(Icons.power, t(lang, "home"), 1),
         Triple(Icons.settings, t(lang, "settings"), 2),
     )
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
     Box(
         modifier.fillMaxWidth().padding(horizontal = 16.dp)
             .liquidGlass(RoundedCornerShape(999.dp), surface = tk.tabbarBg, lensHeight = 18.dp, lensAmount = 36.dp)
@@ -1843,7 +1855,7 @@ internal fun TabBar(lang: String, page: Int, onSelect: (Int) -> Unit, modifier: 
     ) {
         androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
             val tabW = maxWidth / 3
-            val rtl = isRtl()
+            val rtl = false
             Box(
                 Modifier.align(androidx.compose.ui.AbsoluteAlignment.TopLeft).offset {
                     val x = if (rtl) (2f - lensX.value) else lensX.value
@@ -1888,7 +1900,7 @@ internal fun TabBar(lang: String, page: Int, onSelect: (Int) -> Unit, modifier: 
                             ) { change, drag ->
                                 change.consume()
                                 val w = size.width.toFloat()
-                                val dir = if (layoutDir == LayoutDirection.Rtl) -1f else 1f
+                                val dir = 1f
                                 scope.launch {
                                     lensX.snapTo(
                                         (lensX.value + dir * drag.x / w).coerceIn(0f, 2f)
@@ -1909,6 +1921,7 @@ internal fun TabBar(lang: String, page: Int, onSelect: (Int) -> Unit, modifier: 
             }
         }
         }
+    }
     }
 }
 
@@ -1971,7 +1984,7 @@ internal fun HomeScreen(
         connected && connectedSince > 0 -> {
             val sec = ((now - connectedSince) / 1000).coerceAtLeast(0)
             val dur = String.format(Locale.US, "%02d:%02d:%02d", sec / 3600, sec % 3600 / 60, sec % 60)
-            (current?.name?.plus(" · ") ?: "") + dur
+            dur
         }
         failed -> listOfNotNull(
             errorStage?.takeIf { it.isNotBlank() }
@@ -2202,9 +2215,13 @@ private fun LiveInfoCard(
     LaunchedEffect(current?.id, session) {
         configTotal = current?.let { Store.serverUsageBytes(ctx, it.id) } ?: 0L
     }
+    var copied by remember { mutableStateOf(false) }
     Row(
         Modifier.fillMaxWidth()
             .solidCard(RoundedCornerShape(26.dp))
+            .clickable {
+                exitIp?.let { copyToClipboard(ctx, it, sensitive = false); copied = true }
+            }
             .padding(horizontal = 16.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -2223,11 +2240,17 @@ private fun LiveInfoCard(
                 color = tk.label, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
+            if (copied) Text(t(lang, "copiedIp"), color = tk.green, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             Text(
-                "${t(lang, "configTraffic")}: ${t(lang, "sessionUsage")} " +
-                    "${fmtBytes(lang, session)} · ${t(lang, "totalUsage")} " +
-                    "${fmtBytes(lang, configTotal)}" +
-                    " · ${Strings.trafficSourceLabel(lang, trafficSource)}",
+                "${t(lang, "configTraffic")}: ${t(lang, "sessionUsage")} ${fmtBytes(lang, session)}",
+                color = tk.label2, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                "${t(lang, "totalUsage")} ${fmtBytes(lang, configTotal)}",
+                color = tk.label2, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                t(lang, "estimatedOnDevice"),
                 color = tk.label2, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
             )
         }
@@ -2341,12 +2364,6 @@ internal fun ServersScreen(
         derivedStateOf {
             buildList {
                 add("all" to t(lang, "all"))
-                add("favorites" to t(lang, "favorites"))
-                add("recent" to t(lang, "recent"))
-                add("healthy" to t(lang, "healthy"))
-                add("failed" to t(lang, "failedFilter"))
-                add("untested" to t(lang, "untested"))
-                add("mine" to t(lang, "myConfigs"))
                 subscriptions.forEach { add("sub:${it.id}" to it.name) }
             }
         }
@@ -2357,12 +2374,6 @@ internal fun ServersScreen(
     val visible by remember(chip, query, sort) {
         derivedStateOf {
             val filtered = when {
-                chip == "favorites" -> configs.filter { it.favorite }
-                chip == "recent" -> configs.filter { it.lastUsedAt > 0 }
-                chip == "healthy" -> configs.filter { it.pingMs != null }
-                chip == "failed" -> configs.filter { it.pingMs == null && it.lastTestAt > 0 }
-                chip == "untested" -> configs.filter { it.lastTestAt == 0L }
-                chip == "mine" -> configs.filter { it.groupId.isEmpty() && it.group.isEmpty() }
                 chip.startsWith("sub:") -> {
                     val sub = subscriptions.firstOrNull { it.id == chip.removePrefix("sub:") }
                     if (sub == null) emptyList() else configs.filter { inGroup(it, sub) }
@@ -2377,7 +2388,7 @@ internal fun ServersScreen(
                         cachedHost(it.link).lowercase().contains(q)
                 }
             }
-            when (sort) {
+            val sorted = when (sort) {
                 "name" -> searched.sortedBy { it.name.lowercase() }
                 "protocol" -> searched.sortedWith(
                     compareBy({ it.protocol }, { it.name.lowercase() })
@@ -2386,6 +2397,7 @@ internal fun ServersScreen(
                 "recent" -> searched.sortedByDescending { it.lastUsedAt }
                 else -> searched.sortedBy { it.pingMs ?: Long.MAX_VALUE }
             }
+            sorted.sortedByDescending { it.pinned }
         }
     }
     val grouped by remember(visible) {
@@ -2396,12 +2408,6 @@ internal fun ServersScreen(
             chips.associate { (id, _) ->
                 id to when {
                     id == "all" -> configs.size
-                    id == "favorites" -> configs.count { it.favorite }
-                    id == "recent" -> configs.count { it.lastUsedAt > 0 }
-                    id == "healthy" -> configs.count { it.pingMs != null }
-                    id == "failed" -> configs.count { it.pingMs == null && it.lastTestAt > 0 }
-                    id == "untested" -> configs.count { it.lastTestAt == 0L }
-                    id == "mine" -> configs.count { it.groupId.isEmpty() && it.group.isEmpty() }
                     else -> subscriptions.firstOrNull { it.id == id.removePrefix("sub:") }
                         ?.let { sub -> configs.count { inGroup(it, sub) } } ?: 0
                 }
@@ -2570,10 +2576,6 @@ internal fun ServersScreen(
                         Text(
                             when {
                                 query.isNotBlank() -> t(lang, "noResults")
-                                chip == "favorites" -> t(lang, "emptyFavTitle")
-                                chip == "recent" -> t(lang, "emptyRecentTitle")
-                                chip in listOf("healthy", "failed", "untested") ->
-                                    t(lang, "noResults")
                                 else -> t(lang, "emptyMineTitle")
                             },
                             color = tk.label, fontSize = 18.sp, fontWeight = FontWeight.Bold,
@@ -2583,11 +2585,7 @@ internal fun ServersScreen(
                         Text(
                             when {
                                 query.isNotBlank() -> t(lang, "noResultsSub")
-                                chip == "favorites" -> t(lang, "emptyFavSub")
-                                chip == "recent" -> t(lang, "emptyRecentSub")
-                                chip in listOf("healthy", "failed", "untested") ->
-                                    t(lang, "noResultsSub")
-                                chip == "mine" || chip == "all" -> t(lang, "emptyMineSub")
+                                chip == "all" -> t(lang, "emptyMineSub")
                                 else -> t(lang, "emptyGroupSub")
                             },
                             color = tk.label2, fontSize = 14.5.sp,
@@ -2654,15 +2652,13 @@ internal fun ServersScreen(
                             Box(
                                 Modifier.size(48.dp)
                                     .semantics {
-                                        contentDescription = t(lang, "updateSubAction")
+                                        contentDescription = t(lang, "moreActions")
                                         role = Role.Button
                                     }
-                                    .clickable { actions.onFetchSub(sub) },
+                                    .clickable { actions.onSheet(Sheet.GroupMenu(sub)) },
                                 contentAlignment = Alignment.Center,
                             ) {
-                                StrokeIcon(
-                                    Icons.refresh, tk.accent, 16.dp, strokeWidth = 2.2f,
-                                )
+                                StrokeIcon(Icons.dots, tk.label2, 20.dp, strokeWidth = 2.6f)
                             }
                         }
                     }
@@ -2707,10 +2703,10 @@ internal fun ServersScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceEvenly,
             ) {
-                SelectionAction(Icons.star, t(lang, "favoriteSelected"), tk) {
+                SelectionAction(Icons.pin, t(lang, "pinSelected"), tk) {
                     checkedIds.forEach { id ->
                         val idx = configs.indexOfFirst { it.id == id }
-                        if (idx >= 0) configs[idx] = configs[idx].copy(favorite = true)
+                        if (idx >= 0) configs[idx] = configs[idx].copy(pinned = true)
                     }
                     actions.onPersist()
                     exitSelection()
@@ -2882,10 +2878,10 @@ private fun ServerRow(
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
-                    if (cfg.favorite) {
+                    if (cfg.pinned) {
                         Spacer(Modifier.width(5.dp))
                         StrokeIcon(
-                            Icons.star, tk.amber, 14.dp,
+                            Icons.pin, tk.accent, 14.dp,
                             strokeWidth = 2.2f, filled = true,
                         )
                     }
@@ -3779,6 +3775,33 @@ internal fun SheetHost(
                         )
                     }
                 }
+                is Sheet.GroupMenu -> {
+                    val sub = subscriptions.firstOrNull { it.id == sheet.sub.id } ?: sheet.sub
+                    SheetTitle(sub.name)
+                    MenuOption(Icons.refresh, t(lang, "updateSubAction"), "") {
+                        onDismiss(); actions.onFetchSub(sub)
+                    }
+                    MenuOption(Icons.edit, t(lang, "groupSettings"), "") {
+                        actions.onDialog(Dlg.EditSubscription(sub))
+                    }
+                    MenuOption(
+                        Icons.shield,
+                        if (sub.enabled) t(lang, "disableGroup") else t(lang, "enableGroup"), "",
+                    ) {
+                        val idx = subscriptions.indexOfFirst { it.id == sub.id }
+                        if (idx >= 0) subscriptions[idx] = sub.copy(enabled = !sub.enabled)
+                        actions.onPersist(); onDismiss()
+                    }
+                    MenuOption(Icons.trash, t(lang, "deleteGroup"), "", danger = true) {
+                        actions.onDialog(
+                            Dlg.Confirm(t(lang, "deleteGroup"), sub.name, t(lang, "delete")) {
+                                subscriptions.removeAll { it.id == sub.id }
+                                configs.removeAll { it.groupId == sub.id }
+                                actions.onPersist()
+                            }
+                        )
+                    }
+                }
                 is Sheet.ConfigMenu -> {
                     val cfg = configs.firstOrNull { it.id == sheet.cfg.id } ?: sheet.cfg
                     SheetTitle(cfg.name)
@@ -3786,11 +3809,11 @@ internal fun SheetHost(
                         actions.onSheet(Sheet.ConfigDetails(cfg))
                     }
                     MenuOption(
-                        Icons.star,
-                        if (cfg.favorite) t(lang, "unfavorite") else t(lang, "favorite"), "",
+                        Icons.pin,
+                        if (cfg.pinned) t(lang, "unpin") else t(lang, "pin"), "",
                     ) {
                         val idx = configs.indexOfFirst { it.id == cfg.id }
-                        if (idx >= 0) configs[idx] = configs[idx].copy(favorite = !cfg.favorite)
+                        if (idx >= 0) configs[idx] = configs[idx].copy(pinned = !cfg.pinned)
                         actions.onPersist(); onDismiss()
                     }
                     MenuOption(Icons.gauge, t(lang, "testPing"), "") {
@@ -4296,6 +4319,7 @@ internal fun DialogHost(
     lang: String,
     settings: Settings,
     configs: MutableList<ServerConfig>,
+    subscriptions: MutableList<SubscriptionGroup>,
     actions: Actions,
     onDismiss: () -> Unit,
 ) {
@@ -4587,6 +4611,79 @@ internal fun DialogHost(
                             }
                         }
                     }
+                }
+                is Dlg.EditSubscription -> {
+                    val sub = dialog.sub
+                    var name by remember { mutableStateOf(sub.name) }
+                    var url by remember { mutableStateOf(sub.url) }
+                    var userAgent by remember { mutableStateOf(sub.userAgent) }
+                    var filter by remember { mutableStateOf(sub.remarksFilter) }
+                    var enableUpdate by remember { mutableStateOf(sub.enableUpdate) }
+                    var autoUpdate by remember { mutableStateOf(sub.autoUpdate) }
+                    var interval by remember { mutableStateOf(sub.autoUpdateIntervalMinutes.toString()) }
+                    var allowHttp by remember { mutableStateOf(sub.allowInsecureHttp) }
+                    DialogTitle(t(lang, "groupSettings"))
+                    FieldLabel(t(lang, "remarks"))
+                    GlassField(name, { name = it }, t(lang, "subNamePh"))
+                    Spacer(Modifier.height(12.dp))
+                    FieldLabel(t(lang, "subUrlLabel"))
+                    GlassField(url, { url = it }, "https://…", ltr = true, multiline = true)
+                    Spacer(Modifier.height(12.dp))
+                    FieldLabel(t(lang, "userAgentLabel"))
+                    GlassField(userAgent, { userAgent = it }, "ProNet/1.0.0", ltr = true)
+                    Spacer(Modifier.height(12.dp))
+                    FieldLabel(t(lang, "remarksFilter"))
+                    GlassField(filter, { filter = it }, ".*", ltr = true)
+                    Spacer(Modifier.height(12.dp))
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(t(lang, "enableUpdate"), color = tk.label, modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                        GlassToggle(enableUpdate) { enableUpdate = it }
+                    }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(t(lang, "enableAutoUpdate"), color = tk.label, modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                        GlassToggle(autoUpdate) { autoUpdate = it }
+                    }
+                    FieldLabel(t(lang, "autoInterval"))
+                    GlassField(interval, { interval = it.filter { c -> c.isDigit() } }, "1440", ltr = true, keyboardType = KeyboardType.Number)
+                    Spacer(Modifier.height(12.dp))
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(t(lang, "allowInsecureHttp"), color = tk.label, modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                        GlassToggle(allowHttp) { allowHttp = it }
+                    }
+                    Spacer(Modifier.height(18.dp))
+                    SaveButton(t(lang, "save")) {
+                        val u = url.trim()
+                        val rxOk = filter.isBlank() || runCatching { Regex(filter) }.isSuccess
+                        when {
+                            u.startsWith("http://", true) && !allowHttp ->
+                                actions.onToast(t(lang, "httpSubRejected"))
+                            !u.startsWith("https://", true) &&
+                                !(allowHttp && u.startsWith("http://", true)) ->
+                                actions.onToast(t(lang, "invalidUrl"))
+                            !rxOk -> actions.onToast(t(lang, "invalidUrl"))
+                            else -> {
+                                val idx = subscriptions.indexOfFirst { it.id == sub.id }
+                                if (idx >= 0) {
+                                    val newName = name.ifBlank { sub.name }
+                                    subscriptions[idx] = sub.copy(
+                                        name = newName, url = u,
+                                        userAgent = userAgent.trim(),
+                                        remarksFilter = filter.trim(),
+                                        enableUpdate = enableUpdate,
+                                        autoUpdate = autoUpdate,
+                                        autoUpdateIntervalMinutes = (interval.toIntOrNull() ?: 1440).coerceAtLeast(15),
+                                        allowInsecureHttp = allowHttp,
+                                    )
+                                    configs.forEachIndexed { i, c ->
+                                        if (c.groupId == sub.id) configs[i] = c.copy(group = newName)
+                                    }
+                                }
+                                actions.onPersist(); onDismiss()
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    CancelButton(lang) { onDismiss() }
                 }
                 is Dlg.EditConfig -> {
                     var name by remember { mutableStateOf(dialog.cfg.name) }
@@ -5735,7 +5832,7 @@ internal fun backupJson(
             put(JSONObject().apply {
                 put("name", c.name); put("link", c.link); put("protocol", c.protocol)
                 put("group", c.group); put("groupId", c.groupId)
-                put("favorite", c.favorite)
+                put("favorite", c.favorite); put("pinned", c.pinned)
             })
         }
     })
@@ -5744,6 +5841,11 @@ internal fun backupJson(
             put(
                 JSONObject().put("id", sub.id).put("name", sub.name).put("url", sub.url)
                     .put("userAgent", sub.userAgent).put("headersJson", sub.headersJson)
+                    .put("remarksFilter", sub.remarksFilter)
+                    .put("enableUpdate", sub.enableUpdate).put("autoUpdate", sub.autoUpdate)
+                    .put("autoUpdateIntervalMinutes", sub.autoUpdateIntervalMinutes)
+                    .put("allowInsecureHttp", sub.allowInsecureHttp)
+                    .put("enabled", sub.enabled)
             )
         }
     })
@@ -5799,6 +5901,12 @@ internal fun restoreBackup(
                     name = o.optString("name", "Subscription"), url = url,
                     userAgent = o.optString("userAgent"),
                     headersJson = o.optString("headersJson"),
+                    remarksFilter = o.optString("remarksFilter"),
+                    enableUpdate = o.optBoolean("enableUpdate", true),
+                    autoUpdate = o.optBoolean("autoUpdate"),
+                    autoUpdateIntervalMinutes = o.optInt("autoUpdateIntervalMinutes", 1440).coerceAtLeast(15),
+                    allowInsecureHttp = o.optBoolean("allowInsecureHttp"),
+                    enabled = o.optBoolean("enabled", true),
                 )
             )
         }
@@ -5819,7 +5927,7 @@ internal fun restoreBackup(
                     link = link,
                     protocol = o.optString("protocol", ConfigParser.protocolOf(link)),
                     group = groupName, groupId = groupId,
-                    favorite = o.optBoolean("favorite"),
+                    favorite = o.optBoolean("favorite"), pinned = o.optBoolean("pinned"),
                 )
             )
         }
