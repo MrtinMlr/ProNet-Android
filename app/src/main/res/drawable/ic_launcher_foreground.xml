@@ -1,17 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- ProNet mark: the header P + orbit arc/dot, inside the adaptive safe zone. -->
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp" android:height="108dp"
-    android:viewportWidth="108" android:viewportHeight="108">
-    <path
-        android:pathData="M39,80 L39,31 C39,28.8 40.8,27 43,27 L55.5,27 C63.8,27 70.5,33.2 70.5,41.5 C70.5,49.8 63.8,56 55.5,56 L39,56"
-        android:strokeWidth="8.5" android:strokeColor="#FFFFFF"
-        android:strokeLineCap="round" android:fillColor="#00000000" />
-    <path
-        android:pathData="M55,83 C62,75.5 69,71.5 78,70"
-        android:strokeWidth="7" android:strokeColor="#BFE3FF"
-        android:strokeLineCap="round" android:fillColor="#00000000" />
-    <path
-        android:pathData="M79,76.5 m-5.5,0 a5.5,5.5 0 1,0 11,0 a5.5,5.5 0 1,0 -11,0"
-        android:fillColor="#FFFFFF" />
+<!-- PN logo P mark, bright electric blue on deep navy, high contrast. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:pathData="M38,82 L38,30 C38,27 40,25 43,25 L58,25 C68,25 76,32.5 76,42 C76,51.5 68,59 58,59 L47,59 L38,68"
+        android:strokeWidth="10" android:strokeColor="#1E9BFF" android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000" />
+    <path android:pathData="M47,59 L38,82 L52,68"
+        android:strokeWidth="8" android:strokeColor="#4DE8FF" android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000" />
 </vector>

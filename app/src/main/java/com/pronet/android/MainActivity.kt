@@ -931,7 +931,12 @@ private fun MainScreen(
             putExtra(QuickConnect.EXTRA_REQUEST_ID, requestId)
             putExtra(ProNetVpnService.EXTRA_LINK, cfg.link)
         }
-        ContextCompat.startForegroundService(ctx, intent)
+        try {
+            ContextCompat.startForegroundService(ctx, intent)
+        } catch (e: Throwable) {
+            lastProbe = e.message?.take(160) ?: t(lang, "connectTimeout")
+            return false
+        }
 
         var seenConnecting = false
         var result: ConnState? = null
@@ -977,7 +982,7 @@ private fun MainScreen(
             return false
         }
 
-        val probe = probeTunnel(lang)
+        val probe = runCatching { probeTunnel(lang) }.getOrElse { ProbeResult(false, null, null, it.message ?: "probe") }
         if (attemptGeneration.get() != generation) return false
         if (VpnState.state.value != ConnState.CONNECTED ||
             (VpnState.activeConfigId.value != null &&
@@ -1054,6 +1059,14 @@ private fun MainScreen(
             } catch (e: CancellationException) {
                 if (attemptGeneration.get() == generation) stopService()
                 throw e
+            } catch (e: Throwable) {
+                // Never let a connect failure kill the app: surface it.
+                if (attemptGeneration.get() == generation) {
+                    VpnState.state.value = ConnState.ERROR
+                    lastProbe = e.message?.take(160) ?: t(lang, "connectTimeout")
+                    showToast(lastProbe!!)
+                    runCatching { stopService() }
+                }
             } finally {
                 if (attemptGeneration.get() == generation) connectJob = null
             }
@@ -1747,17 +1760,12 @@ internal fun HeaderBubble(lang: String) {
                 ),
             contentAlignment = Alignment.Center,
         ) {
-            Canvas(Modifier.size(27.dp)) {
-                val s = size.minDimension / 24f
-                val p = parseSvgPath("M7 20V5.2C7 4.5 7.5 4 8.2 4h4.1a4.6 4.6 0 0 1 0 9.2H7", s)
-                drawPath(p, Color.White, style = Stroke(2.1f * s, cap = androidx.compose.ui.graphics.StrokeCap.Round))
-                drawCircle(Color.White, 2.1f * s, Offset(17.6f * s, 17.4f * s))
-                val arc = parseSvgPath("M13.8 20.4a7.4 7.4 0 0 1 6.4-6.2", s)
-                drawPath(
-                    arc, Color.White.copy(alpha = 0.75f),
-                    style = Stroke(2.1f * s, cap = androidx.compose.ui.graphics.StrokeCap.Round),
-                )
-            }
+            androidx.compose.foundation.Image(
+                painter = androidx.compose.ui.res.painterResource(R.drawable.pronet_logo),
+                contentDescription = "ProNet",
+                modifier = Modifier.size(45.dp).clip(RoundedCornerShape(15.dp)),
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+            )
         }
         Column(Modifier.weight(1f)) {
             Text("ProNet", color = tk.label, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
@@ -3022,11 +3030,11 @@ internal fun SettingsScreen(
                 settings.autoConnect,
             ) { v -> upd { autoConnect = v } }
             SettingToggleRow(
-                Icons.bolt, Color(0xFF0A84FF), t(lang, "dataSaver"), t(lang, "dataSaverSub"),
+                Icons.database, Color(0xFF0A84FF), t(lang, "dataSaver"), t(lang, "dataSaverSub"),
                 settings.dataSaver,
             ) { v -> upd { dataSaver = v } }
             SettingToggleRow(
-                Icons.info, Color(0xFF5E5CE6), t(lang, "darkSchedule"), t(lang, "darkScheduleSub"),
+                Icons.moon, Color(0xFF5E5CE6), t(lang, "darkSchedule"), t(lang, "darkScheduleSub"),
                 settings.darkSchedule,
             ) { v -> upd { darkSchedule = v } }
             // Honest kill switch: Android owns Always-on VPN; ProNet cannot
@@ -3051,12 +3059,12 @@ internal fun SettingsScreen(
                 settings.failover,
             ) { v -> upd { failover = v } }
             SettingRow(
-                Icons.globe, Color(0xFF0AA5C4), "DNS", t(lang, "dnsSub"),
+                Icons.dns, Color(0xFF0AA5C4), "DNS", t(lang, "dnsSub"),
                 value = Store.prefs(ctx).getString("dnsServers", null)
                     ?.takeIf { it.isNotBlank() } ?: settings.customDns,
             ) { actions.onDialog(Dlg.Dns) }
             SettingRow(
-                Icons.bars, Color(0xFF5E5CE6), t(lang, "ipVersion"), t(lang, "ipVersionSub"),
+                Icons.ip, Color(0xFF5E5CE6), t(lang, "ipVersion"), t(lang, "ipVersionSub"),
                 value = when (settings.ipVersion) {
                     "ipv4" -> "IPv4"; "ipv6" -> "IPv6"; else -> "IPv4 + IPv6"
                 },
@@ -3082,7 +3090,7 @@ internal fun SettingsScreen(
                 settings.fragment,
             ) { v -> upd { fragment = v } }
             SettingRow(
-                Icons.proto, Color(0xFF34C759), t(lang, "routing"), t(lang, "routingSub"),
+                Icons.route, Color(0xFF34C759), t(lang, "routing"), t(lang, "routingSub"),
                 value = if (settings.routingMode == "bypassLan") t(lang, "routingBypassLan")
                 else t(lang, "routingGlobal"),
             ) {
@@ -3192,7 +3200,7 @@ internal fun SettingsScreen(
                 ) { v -> upd { theme = v } }
             }
             SettingRow(
-                Icons.globe, Color(0xFF0AA5C4), t(lang, "language"), t(lang, "languageSub"),
+                Icons.language, Color(0xFF0AA5C4), t(lang, "language"), t(lang, "languageSub"),
                 value = when (settings.language) {
                     "fa" -> "فارسی"; "en" -> "English"; else -> t(lang, "system")
                 },
@@ -3240,7 +3248,7 @@ internal fun SettingsScreen(
         /* ----- Tools ----- */
         SectionLabel(t(lang, "tools"))
         SettingsGroup {
-            SettingRow(Icons.globe, Color(0xFF0A63D8), t(lang, "exitIp"), t(lang, "exitIpSub"), "") {
+            SettingRow(Icons.ip, Color(0xFF0A63D8), t(lang, "exitIp"), t(lang, "exitIpSub"), "") {
                 scope.launch {
                     actions.onSheet(
                         Sheet.Info(t(lang, "exitIp"), t(lang, "running"), copyable = false)
@@ -3355,12 +3363,12 @@ internal fun SettingsScreen(
                 actions.onSheet(Sheet.Info(t(lang, "aboutRow"), t(lang, "aboutText")))
             }
             SettingRow(
-                Icons.info, Color(0xFF8E8E93), t(lang, "licenses"), "GPL-3.0 · MPL-2.0 · LGPL-3.0", "",
+                Icons.file, Color(0xFF8E8E93), t(lang, "licenses"), "GPL-3.0 · MPL-2.0 · LGPL-3.0", "",
             ) {
                 actions.onSheet(Sheet.Info(t(lang, "licenses"), t(lang, "licensesText")))
             }
             SettingRow(
-                Icons.refresh, Color(0xFF34C759), t(lang, "checkUpdate"),
+                Icons.download, Color(0xFF34C759), t(lang, "checkUpdate"),
                 "GitHub · MrtinMlr/pronet", "",
             ) { actions.onCheckUpdate() }
             SettingToggleRow(
@@ -3374,7 +3382,7 @@ internal fun SettingsScreen(
                 actions.onSheet(Sheet.Info(t(lang, "privacy"), t(lang, "privacyText")))
             }
             SettingRow(
-                Icons.globe, Color(0xFF0AA5C4), t(lang, "thirdParties"),
+                Icons.link, Color(0xFF0AA5C4), t(lang, "thirdParties"),
                 "GitHub · ipify/ipapi · Cloudflare · DNS", "",
             ) {
                 actions.onSheet(Sheet.Info(t(lang, "thirdParties"), t(lang, "privacyText")))
@@ -3383,7 +3391,7 @@ internal fun SettingsScreen(
                 ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/ProNety")))
             }
             SettingRow(
-                Icons.pulse, Color(0xFF8E8E93), t(lang, "backendStatus"),
+                Icons.servers, Color(0xFF8E8E93), t(lang, "backendStatus"),
                 "${t(lang, "backendSub")} · ${t(lang, "soon")}", t(lang, "soon"),
             ) {
                 actions.onSheet(Sheet.Info(t(lang, "backendStatus"), t(lang, "backendSub")))
