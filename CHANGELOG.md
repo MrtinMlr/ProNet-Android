@@ -2,6 +2,51 @@
 
 Version name stays 1.0.0 during testing; internal versionCode increases.
 
+## versionCode 16
+- Security: diagnostics second-stage redaction, SSRF/private-host blocking
+  for subscription/DoH/update fetches, hop-by-hop header stripping,
+  updater digest fail-closed, crash-log rotation, hashed parser cache,
+  backup/import size limits, dangerous Xray fields stripped.
+- Connection: underlying-network handover, SOCKS port reservation,
+  crash quarantine, false-connect probe, reconnect backoff+jitter,
+  pause/resume without disconnecting, battery (no idle polling,
+  slower screen-off stats).
+- UI: liquid glass closer to web page, green-ring connect button,
+  switch tap fix, opaque nav with transparent backdrop, small-screen
+  padding, smaller testing pill, fast parallel TCP ping pre-check
+  (native probe stays serial), flag leak/IP results, QS tile logo,
+  1x1 resizable widget power button, notification speeds + actions.
+
+## versionCode 15
+- Standard CERT signer name for V1 signature.
+
+## versionCode 14
+- Pin instead of Favorite, group edit/disable/delete, subscription
+  group settings, update dialog on open, IP tap-to-copy, no background
+  circles, Persian nav fix.
+
+## versionCode 13
+- Stable signing key outside temp, fingerprint gate, probe blocked
+  while VPN active, 12-stage connection log, arm64-only release.
+
+## versionCode 12
+- Serialized native probes, smaller header logo, splash fix,
+  manual update check bypasses cache.
+
+## versionCode 11
+- Missing-class fix (versionedparcelable/livedata), new P logo,
+  settings icons fixed, verify-dex gate.
+
+## versionCode 10
+- Transparent logo, crash guards (Throwable), crash log in diagnostics.
+
+## versionCode 9
+- V1+V2+V3 signing, PN logo/icons, connect crash guard.
+
+## versionCode 8
+- Data saver, scheduled dark theme, update-check cache, server RBAC
+  and hardening.
+
 ## versionCode 7
 - Optional biometric/PIN app lock, rooted-device and changed-signature
   warnings, sensitive clipboard auto-clear after 60 s.

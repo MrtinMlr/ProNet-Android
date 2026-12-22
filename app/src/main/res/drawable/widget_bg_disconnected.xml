@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Widget power button, disconnected: blue gradient like the web
+     page's connect button, pale top ring. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="oval">
+            <gradient
+                android:type="linear"
+                android:angle="315"
+                android:startColor="#6FB1FF"
+                android:centerColor="#1D5FE0"
+                android:endColor="#0B2E7A" />
+            <stroke
+                android:width="2dp"
+                android:color="#BFD9FF" />
+        </shape>
+    </item>
+    <item
+        android:left="10dp"
+        android:top="6dp"
+        android:right="10dp"
+        android:bottom="34dp">
+        <shape android:shape="oval">
+            <gradient
+                android:type="linear"
+                android:angle="270"
+                android:startColor="#59FFFFFF"
+                android:endColor="#00FFFFFF" />
+        </shape>
+    </item>
+</layer-list>

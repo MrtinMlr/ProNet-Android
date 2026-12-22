@@ -124,7 +124,7 @@ internal fun diagnosticsText(
 ): String {
     val connected = VpnState.state.value == ConnState.CONNECTED
     val socks = currentSocksEndpoint()
-    return buildList {
+    val raw = buildList {
         add(
             "${t(lang, "diagApp")}: ${Updater.currentVersionName(ctx)}" +
                 " (${Updater.currentVersionCode(ctx)})"
@@ -175,6 +175,17 @@ internal fun diagnosticsText(
             addAll(VpnState.diagnostics.value.takeLast(30))
         }
     }.joinToString("\n")
+    // Second-stage redaction of the WHOLE text: fields assembled above
+    // (error message, config/subscription names, DNS value, secure-storage
+    // error, crash log) were not individually redacted, so a credential
+    // embedded in any of them must not survive into a copied bug report.
+    // Diagnostics.redact caps its input at 500 chars, so it is applied
+    // line by line over the whole text instead of in one call that would
+    // truncate the report; a multi-line xray-json blob is stripped first
+    // because the per-line pass cannot see across lines.
+    val withoutRawJson = Regex("""xray-json:\{.*""", RegexOption.DOT_MATCHES_ALL)
+        .replace(raw, "xray-json:{...}")
+    return withoutRawJson.lines().joinToString("\n") { Diagnostics.redact(it) }
 }
 
 /* ---------- DNS input (multiple IPs + optional DoH) ---------- */

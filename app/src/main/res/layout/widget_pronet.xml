@@ -1,24 +1,34 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<!-- 1x1 power-button widget: the whole cell is the button, tap
+     toggles connect/disconnect (see ProNetWidgetProvider). The
+     provider swaps widget_power's background (blue/green/amber)
+     and the state label. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:orientation="vertical"
-    android:gravity="center"
-    android:padding="12dp"
-    android:background="#0A63D8">
-    <TextView
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:text="ProNet"
-        android:textColor="#FFFFFF"
-        android:textSize="20sp"
-        android:textStyle="bold" />
+    android:padding="4dp">
+    <ImageView
+        android:id="@+id/widget_power"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@drawable/widget_bg_disconnected"
+        android:padding="15dp"
+        android:scaleType="fitCenter"
+        android:src="@drawable/ic_widget_power"
+        android:contentDescription="ProNet VPN" />
     <TextView
         android:id="@+id/widget_state"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:text="Tap to open"
-        android:textColor="#D6E8FF"
-        android:textSize="13sp" />
-</LinearLayout>
+        android:layout_gravity="bottom|center_horizontal"
+        android:layout_marginBottom="7dp"
+        android:text="Off"
+        android:textColor="#FFFFFF"
+        android:textSize="11sp"
+        android:textStyle="bold"
+        android:shadowColor="#66000000"
+        android:shadowDx="0"
+        android:shadowDy="1"
+        android:shadowRadius="3" />
+</FrameLayout>

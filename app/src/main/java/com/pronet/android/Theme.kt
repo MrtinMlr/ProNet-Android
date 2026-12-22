@@ -85,19 +85,19 @@ fun tokens(dark: Boolean): Tokens = if (!dark) Tokens(
     green = Color(0xFF2F9E44),
     amber = Color(0xFFE8890C),
     red = Color(0xFFE03131),
-    glassSurface = Color.White.copy(alpha = 0.42f),
-    glassSurfaceSoft = Color.White.copy(alpha = 0.28f),
+    glassSurface = Color(0xFFDCE9FD).copy(alpha = 0.55f),
+    glassSurfaceSoft = Color(0xFFDCE9FD).copy(alpha = 0.38f),
     hairline = Color(0xFF14161C).copy(alpha = 0.09f),
-    powerFace = Color(0xFFC4D8FA).copy(alpha = 0.62f),
-    powerHalo = Color(0xFFCDE0FC).copy(alpha = 0.50f),
-    powerInk = Color(0xFF16294D),
+    powerFace = Color(0xFF2E7CF6),
+    powerHalo = Color(0xFF9CC4FF).copy(alpha = 0.45f),
+    powerInk = Color.White,
     toggleOff = Color(0xFF788296).copy(alpha = 0.32f),
     toggleOn = Color(0xFF3291FF),
     section = Color(0xFF4A5A78),
     segBg = Color(0xFF788CB4).copy(alpha = 0.16f),
-    lensBg = Color.White.copy(alpha = 0.88f),
-    tabbarBg = Color.White.copy(alpha = 0.52f),
-    sheetBg = Color(0xFFFCFDFF).copy(alpha = 0.92f),
+    lensBg = Color(0xFFB9D4FB).copy(alpha = 0.92f),
+    tabbarBg = Color(0xFFF2F7FF).copy(alpha = 0.90f),
+    sheetBg = Color(0xFFF4F8FF).copy(alpha = 0.97f),
     fieldBg = Color(0xFF788CB4).copy(alpha = 0.14f),
     rowActive = Color.White.copy(alpha = 0.35f),
     rowSelected = Color(0xFFC4D8FA).copy(alpha = 0.50f),
@@ -106,40 +106,40 @@ fun tokens(dark: Boolean): Tokens = if (!dark) Tokens(
     chipUpBg = Color(0xFFBCE4C8).copy(alpha = 0.60f),
     chipUpInk = Color(0xFF1E6B3A),
     usageTrack = Color(0xFF788CB4).copy(alpha = 0.20f),
-    cardSurface = Color.White.copy(alpha = 0.82f),
-    cardBorder = Color(0xFF14161C).copy(alpha = 0.07f),
+    cardSurface = Color(0xFFEAF1FE).copy(alpha = 0.94f),
+    cardBorder = Color(0xFF2E5AA8).copy(alpha = 0.16f),
 ) else Tokens(
     dark = true,
     label = Color(0xFFF2F5FB),
     label2 = Color(0xFFE8EEFA).copy(alpha = 0.75f),
     label3 = Color(0xFFE8EEFA).copy(alpha = 0.62f),
-    accent = Color(0xFF4DA3FF),
-    green = Color(0xFF4CC96F),
+    accent = Color(0xFF5EA9FF),
+    green = Color(0xFF3DDC74),
     amber = Color(0xFFF5A83D),
     red = Color(0xFFFF6B6B),
-    glassSurface = Color(0xFF344262).copy(alpha = 0.46f),
-    glassSurfaceSoft = Color(0xFF344262).copy(alpha = 0.34f),
-    hairline = Color.White.copy(alpha = 0.10f),
-    powerFace = Color(0xFF466EBE).copy(alpha = 0.50f),
-    powerHalo = Color(0xFF3C64B4).copy(alpha = 0.34f),
-    powerInk = Color(0xFFDBE9FF),
+    glassSurface = Color(0xFF1D3A73).copy(alpha = 0.62f),
+    glassSurfaceSoft = Color(0xFF1D3A73).copy(alpha = 0.46f),
+    hairline = Color(0xFF8FB6FF).copy(alpha = 0.16f),
+    powerFace = Color(0xFF2E7CF6),
+    powerHalo = Color(0xFF1D4FA3).copy(alpha = 0.42f),
+    powerInk = Color.White,
     toggleOff = Color(0xFF96A5C3).copy(alpha = 0.30f),
     toggleOn = Color(0xFF3291FF),
     section = Color(0xFF9DB1D4),
     segBg = Color(0xFF8CA0C8).copy(alpha = 0.16f),
-    lensBg = Color(0xFF698AC6).copy(alpha = 0.55f),
-    tabbarBg = Color(0xFF1E2840).copy(alpha = 0.55f),
-    sheetBg = Color(0xFF1A2236).copy(alpha = 0.95f),
+    lensBg = Color(0xFF3D6FD1).copy(alpha = 0.78f),
+    tabbarBg = Color(0xFF10245A).copy(alpha = 0.94f),
+    sheetBg = Color(0xFF0E1E48).copy(alpha = 0.98f),
     fieldBg = Color(0xFF8CA0C8).copy(alpha = 0.16f),
     rowActive = Color.White.copy(alpha = 0.08f),
-    rowSelected = Color(0xFF5082DC).copy(alpha = 0.34f),
+    rowSelected = Color(0xFF2E6BE0).copy(alpha = 0.42f),
     chipDownBg = Color(0xFF5082DC).copy(alpha = 0.34f),
     chipDownInk = Color(0xFFBCD6FF),
     chipUpBg = Color(0xFF3CAA69).copy(alpha = 0.30f),
     chipUpInk = Color(0xFFA9E8C0),
     usageTrack = Color(0xFF96AAD2).copy(alpha = 0.22f),
-    cardSurface = Color(0xFF1B2438).copy(alpha = 0.88f),
-    cardBorder = Color.White.copy(alpha = 0.08f),
+    cardSurface = Color(0xFF142C63).copy(alpha = 0.95f),
+    cardBorder = Color(0xFF9CC4FF).copy(alpha = 0.20f),
 )
 
 val LocalTokens = staticCompositionLocalOf<Tokens> { tokens(false) }
@@ -147,6 +147,13 @@ val LocalBackdrop = staticCompositionLocalOf<Backdrop> { error("No backdrop prov
 
 /** When true, glass becomes a cheap translucent surface (no blur/lens). */
 val LocalPerformanceMode = staticCompositionLocalOf { false }
+
+/**
+ * Bottom padding scrollable content needs so the floating tab bar
+ * (66dp tall, 16dp above the navigation bar) never covers the last
+ * card on short screens, where the gesture-bar inset adds on top.
+ */
+val BottomNavClearance = 132.dp
 
 /** Invisible 48dp minimum touch target without changing the drawn size. */
 fun Modifier.minTouchTarget(): Modifier = this.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
@@ -167,9 +174,14 @@ fun Modifier.liquidGlass(
     val backdrop = LocalBackdrop.current
     val surf = surface ?: tk.glassSurface
     if (LocalPerformanceMode.current) {
+        // Cheap path stays cheap: a static vertical sheen, no blur/lens.
         return this
             .clip(shape)
-            .background(surf)
+            .background(
+                Brush.verticalGradient(
+                    listOf(surf, surf.copy(alpha = (surf.alpha * 0.82f).coerceIn(0f, 1f)))
+                )
+            )
             .border(0.5.dp, tk.cardBorder, shape)
     }
     return this
@@ -181,7 +193,18 @@ fun Modifier.liquidGlass(
                 blur(7f.dp.toPx())
                 if (size.isSpecified) lens(lensHeight.toPx(), lensAmount.toPx())
             },
-            onDrawSurface = { drawRect(surf) },
+            onDrawSurface = {
+                drawRect(surf)
+                // Top-lit sheen, like the web page's glass highlight.
+                drawRect(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color.White.copy(alpha = if (tk.dark) 0.13f else 0.34f),
+                            Color.Transparent,
+                        )
+                    )
+                )
+            },
         )
         .border(
             0.5.dp,
@@ -204,10 +227,27 @@ fun Modifier.liquidGlass(
 @Composable
 fun Modifier.solidCard(shape: Shape = RoundedCornerShape(26.dp)): Modifier {
     val tk = LocalTokens.current
+    // Blue glass gradient matching the web cards (bright top-left,
+    // deep navy bottom-right in dark; pale blue in light). A static
+    // brush, so performance mode pays nothing extra for it.
+    val brush = if (tk.dark) Brush.linearGradient(
+        listOf(Color(0xFF1E3E7E), Color(0xFF122A5E), Color(0xFF0C1E47))
+    ) else Brush.linearGradient(
+        listOf(Color(0xFFFFFFFF), Color(0xFFE9F1FE))
+    )
     return this
         .clip(shape)
-        .background(tk.cardSurface)
-        .border(0.5.dp, tk.cardBorder, shape)
+        .background(brush)
+        .border(
+            0.7.dp,
+            Brush.verticalGradient(
+                listOf(
+                    Color.White.copy(alpha = if (tk.dark) 0.28f else 0.90f),
+                    tk.cardBorder,
+                )
+            ),
+            shape,
+        )
 }
 
 /** Page ground: soft color fields over a near-white / deep blue-black base. */
@@ -215,15 +255,48 @@ fun Modifier.solidCard(shape: Shape = RoundedCornerShape(26.dp)): Modifier {
 fun ProNetBackground(content: @Composable () -> Unit) {
     val tk = LocalTokens.current
     val backdrop = rememberLayerBackdrop()
+    val performance = LocalPerformanceMode.current
     Box(Modifier.fillMaxSize()) {
         Box(
             Modifier.fillMaxSize().layerBackdrop(backdrop).background(
                 Brush.verticalGradient(
-                    if (tk.dark) listOf(Color(0xFF0A0F1E), Color(0xFF0D1326), Color(0xFF090E1C))
-                    else listOf(Color(0xFFF4F7FD), Color(0xFFFBFCFE), Color(0xFFF6F8FC))
+                    if (tk.dark) listOf(Color(0xFF071331), Color(0xFF050B20), Color(0xFF04081A))
+                    else listOf(Color(0xFFEAF1FE), Color(0xFFFBFCFE), Color(0xFFF0F5FD))
                 )
             )
         ) {
+            if (!performance) {
+                // Static radial glows the glass refracts, like the web
+                // page's blue field. One canvas, no blur pass; skipped
+                // entirely in performance mode.
+                Canvas(Modifier.fillMaxSize()) {
+                    val glow = if (tk.dark) Color(0xFF1D5FE0) else Color(0xFF9CC4FF)
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            listOf(
+                                glow.copy(alpha = if (tk.dark) 0.34f else 0.30f),
+                                Color.Transparent,
+                            ),
+                            center = Offset(size.width * 0.82f, size.height * 0.06f),
+                            radius = size.width * 0.85f,
+                        ),
+                        radius = size.width * 0.85f,
+                        center = Offset(size.width * 0.82f, size.height * 0.06f),
+                    )
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            listOf(
+                                glow.copy(alpha = if (tk.dark) 0.20f else 0.18f),
+                                Color.Transparent,
+                            ),
+                            center = Offset(size.width * 0.08f, size.height * 0.88f),
+                            radius = size.width * 0.75f,
+                        ),
+                        radius = size.width * 0.75f,
+                        center = Offset(size.width * 0.08f, size.height * 0.88f),
+                    )
+                }
+            }
         }
         CompositionLocalProvider(LocalBackdrop provides backdrop) { content() }
     }
@@ -380,6 +453,8 @@ private fun arcTo(
 
 object Icons {
     val power = listOf("M12 3.2v7.6", "M6.3 6.1a8.2 8.2 0 1 0 11.4 0")
+    val pause = listOf("M9 5v14M15 5v14")
+    val play = listOf("M8 5.5v13l10-6.5Z")
     val servers = listOf("M4 6.5h16M4 12h16M4 17.5h16", "M7 6.5h.01M7 12h.01M7 17.5h.01")
     val home = listOf("M4 11.2 12 4l8 7.2", "M6.5 9.8V20h11V9.8")
     val settings = listOf(

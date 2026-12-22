@@ -52,6 +52,10 @@ hold-drag tab lens and switches.
 - In-app updates: the app checks GitHub Releases, downloads the new APK
   and prompts to install it. Version name stays 1.0.0 during testing;
   the internal versionCode increases so Android accepts the update.
+- Releases ship one APK per CPU architecture (arm64-v8a for modern
+  phones, armeabi-v7a for older ones) instead of a fat universal APK,
+  so downloads stay small. Build with `PRONET_ABI=arm64-v8a` (default)
+  or `PRONET_ABI=armeabi-v7a`.
 - Feature set follows the v2rayNG reference (GPL-3.0, like this repo),
   reimplemented on ProNet's own shell with a simpler one-button flow.
 

@@ -34,26 +34,204 @@ object HttpPolicy {
         val allowHttp: Boolean = false,
         val userAgent: String = "ProNet",
         val maxRedirects: Int = 5,
+        // SSRF guard: private/loopback/link-local/metadata hosts are
+        // refused unless a caller explicitly opts in (none does today).
+        val allowPrivateHosts: Boolean = false,
     )
 
     private val SENSITIVE_HEADERS = setOf(
         "authorization", "cookie", "proxy-authorization", "x-api-key",
     )
 
+    /**
+     * Headers a caller may never set: Host (must match the URL or the
+     * request can be routed to a different vhost than the one validated)
+     * and hop-by-hop headers (meaningful only to the next hop; forwarding
+     * them enables request-smuggling style confusion). Stripped on the
+     * first request and on every redirect hop.
+     */
+    private val FORBIDDEN_HEADERS = setOf(
+        "host", "connection", "keep-alive", "proxy-connection",
+        "content-length", "transfer-encoding", "te", "trailer", "trailers",
+        "upgrade", "proxy-authenticate", "expect",
+    )
+
+    const val MAX_URL_CHARS = 8_192
+    const val MAX_HEADERS = 32
+    const val MAX_HEADER_NAME_CHARS = 128
+    const val MAX_HEADER_VALUE_CHARS = 8_192
+    private val HEADER_NAME_RE = Regex("""^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$""")
+
     fun isSensitiveHeader(name: String): Boolean =
         name.lowercase() in SENSITIVE_HEADERS
 
+    fun isForbiddenHeader(name: String): Boolean =
+        name.lowercase() in FORBIDDEN_HEADERS
+
+    /**
+     * Drops forbidden/oversized/malformed headers. Throws when the header
+     * count itself is unreasonable, so a hostile header map fails loudly
+     * instead of being silently truncated into a different request.
+     */
+    fun sanitizeHeaders(headers: Map<String, String>): Map<String, String> {
+        require(headers.size <= MAX_HEADERS) { "Too many headers (max $MAX_HEADERS)" }
+        return headers.filter { (name, value) ->
+            name.length in 1..MAX_HEADER_NAME_CHARS &&
+                HEADER_NAME_RE.matches(name) &&
+                !isForbiddenHeader(name) &&
+                value.length <= MAX_HEADER_VALUE_CHARS &&
+                value.none { it == '\r' || it == '\n' || (it.code < 0x20 && it != '\t') }
+        }
+    }
+
     /** Null when [url] may be fetched under this policy, else the reason. */
-    fun validateUrl(url: String, allowHttp: Boolean = false): String? {
+    fun validateUrl(
+        url: String,
+        allowHttp: Boolean = false,
+        allowPrivateHosts: Boolean = false,
+    ): String? {
+        if (url.length > MAX_URL_CHARS) return "URL too long (max $MAX_URL_CHARS chars)"
         val parsed = runCatching { URL(url.trim()) }.getOrNull()
             ?: return "Invalid URL"
-        return when {
+        val schemeError = when {
             parsed.protocol == "https" -> null
             parsed.protocol == "http" && allowHttp -> null
             parsed.protocol == "http" -> "Plain http is not allowed here (use https)"
             else -> "Unsupported URL scheme '${parsed.protocol}'"
         }
+        if (schemeError != null) return schemeError
+        val host = parsed.host.orEmpty()
+        if (host.isBlank()) return "URL has no host"
+        if (!allowPrivateHosts && isPrivateOrLocalHost(host)) {
+            return "Refused private/local/metadata host '$host'"
+        }
+        return null
     }
+
+    /**
+     * True for loopback, private, link-local (incl. the cloud metadata
+     * address 169.254.169.254), CGNAT, benchmarking, multicast/reserved
+     * and unspecified literal addresses, localhost names, and inet_aton
+     * style encodings of them (2130706433, 0x7f000001, 0177.0.0.1,
+     * 127.1). Hostnames are NOT resolved here: resolution inside
+     * validation would race the connection's own resolution (DNS
+     * rebinding), so this blocks literal/name forms only; a public name
+     * that resolves privately is a documented residual risk.
+     */
+    fun isPrivateOrLocalHost(rawHost: String): Boolean {
+        val host = rawHost.trim().trimEnd('.').lowercase()
+            .removeSurrounding("[", "]")
+        if (host.isEmpty()) return true
+        if (host == "localhost" || host.endsWith(".localhost")) return true
+        if (host.contains(':')) return isPrivateIpv6(host)
+        val ipv4 = parseIpv4Loose(host)
+        if (ipv4 != null) return isPrivateIpv4(ipv4)
+        // Numeric-looking but unparsable (overflow, bad octal, ...):
+        // some resolver would still interpret it as an address, so fail
+        // closed instead of treating it as a hostname.
+        if (host.all { it.isDigit() || it == '.' || it in "abcdefx" } &&
+            host.any { it.isDigit() }
+        ) {
+            return true
+        }
+        return false
+    }
+
+    /** inet_aton forms: 1-4 dot parts, each decimal/octal(0..)/hex(0x..). */
+    private fun parseIpv4Loose(host: String): Long? {
+        val parts = host.split('.')
+        if (parts.size !in 1..4 || parts.any { it.isEmpty() }) return null
+        val values = parts.map { part ->
+            val value = when {
+                part.startsWith("0x") -> part.drop(2).toLongOrNull(16)
+                part.length > 1 && part.startsWith("0") -> part.toLongOrNull(8)
+                part.all { it.isDigit() } -> part.toLongOrNull(10)
+                else -> null
+            } ?: return null
+            if (value < 0) return null
+            value
+        }
+        // Last part carries the remaining bytes; earlier parts are bytes.
+        for (i in 0 until values.lastIndex) if (values[i] > 255) return null
+        val lastMax = when (values.size) {
+            1 -> 0xFFFF_FFFFL
+            2 -> 0xFF_FFFFL
+            3 -> 0xFFFFL
+            else -> 0xFFL
+        }
+        if (values.last() > lastMax) return null
+        var addr = values.last()
+        for (i in 0 until values.lastIndex) {
+            addr = addr or (values[i] shl (24 - 8 * i))
+        }
+        return addr
+    }
+
+    private fun isPrivateIpv4(addr: Long): Boolean {
+        val a = (addr shr 24) and 0xFF
+        val b = (addr shr 16) and 0xFF
+        return when {
+            a == 0L -> true                       // 0.0.0.0/8 "this host"
+            a == 10L -> true                      // private
+            a == 127L -> true                     // loopback
+            a == 169L && b == 254L -> true        // link-local + metadata
+            a == 172L && b in 16..31 -> true      // private
+            a == 192L && b == 168L -> true        // private
+            a == 192L && b == 0L -> true          // 192.0.0.0/24 special
+            a == 100L && b in 64..127 -> true     // CGNAT shared space
+            a == 198L && (b == 18L || b == 19L) -> true // benchmarking
+            a >= 224L -> true                     // multicast + reserved
+            else -> false
+        }
+    }
+
+    private fun isPrivateIpv6(host: String): Boolean {
+        // Zone ids (fe80::1%25wlan0) never belong in a fetched URL.
+        if (host.contains('%')) return true
+        // Only literal characters: never let getByName fall back to DNS.
+        if (!host.all { it in "0123456789abcdef:." }) return true
+        val addr = runCatching { java.net.InetAddress.getByName(host) }.getOrNull()
+            ?: return true // unparsable colon host: fail closed
+        val bytes = addr.address
+        if (bytes.size == 4) { // mapped/compatible form resolved to IPv4
+            var v = 0L
+            for (byte in bytes) v = (v shl 8) or (byte.toLong() and 0xFF)
+            return isPrivateIpv4(v)
+        }
+        if (bytes.size != 16) return true
+        val first = bytes[0].toInt() and 0xFF
+        val second = bytes[1].toInt() and 0xFF
+        val allZeroExceptLast = bytes.dropLast(1).all { it.toInt() == 0 }
+        return when {
+            bytes.all { it.toInt() == 0 } -> true            // :: unspecified
+            allZeroExceptLast && bytes[15].toInt() == 1 -> true // ::1 loopback
+            first == 0xFE && (second and 0xC0) == 0x80 -> true  // fe80::/10
+            (first and 0xFE) == 0xFC -> true                    // fc00::/7 ULA
+            first == 0xFF -> true                               // multicast
+            // IPv4-mapped ::ffff:a.b.c.d and NAT64 64:ff9b::/96 embedding
+            // a private IPv4 must not slip through as "public IPv6".
+            isEmbeddedIpv4(bytes, mapped = true) ||
+                isEmbeddedIpv4(bytes, mapped = false) -> {
+                var v = 0L
+                for (i in 12..15) v = (v shl 8) or (bytes[i].toLong() and 0xFF)
+                isPrivateIpv4(v)
+            }
+            else -> false
+        }
+    }
+
+    private fun isEmbeddedIpv4(bytes: ByteArray, mapped: Boolean): Boolean =
+        if (mapped) {
+            bytes.take(10).all { it.toInt() == 0 } &&
+                (bytes[10].toInt() and 0xFF) == 0xFF &&
+                (bytes[11].toInt() and 0xFF) == 0xFF
+        } else {
+            (bytes[0].toInt() and 0xFF) == 0x00 &&
+                (bytes[1].toInt() and 0xFF) == 0x64 &&
+                (bytes[2].toInt() and 0xFF) == 0xFF &&
+                (bytes[3].toInt() and 0xFF) == 0x9B &&
+                bytes.slice(4..11).all { it.toInt() == 0 }
+        }
 
     /**
      * Headers to send on a redirect hop: sensitive headers survive only a
@@ -65,10 +243,13 @@ object HttpPolicy {
         to: URL,
         headers: Map<String, String>,
     ): Map<String, String> {
+        // Host/hop-by-hop headers are stripped on every hop, same-host
+        // included: the new request's Host must come from its own URL.
+        val cleaned = sanitizeHeaders(headers)
         val sameHost = from.host.equals(to.host, ignoreCase = true)
         val downgrade = from.protocol == "https" && to.protocol == "http"
-        if (sameHost && !downgrade) return headers
-        return headers.filterKeys { !isSensitiveHeader(it) }
+        if (sameHost && !downgrade) return cleaned
+        return cleaned.filterKeys { !isSensitiveHeader(it) }
     }
 
     fun isRedirect(code: Int): Boolean = code in setOf(301, 302, 303, 307, 308)
@@ -84,9 +265,10 @@ object HttpPolicy {
         policy: Policy = Policy(),
         method: String = "GET",
     ): HttpURLConnection {
-        validateUrl(url, policy.allowHttp)?.let { throw IllegalStateException(it) }
+        validateUrl(url, policy.allowHttp, policy.allowPrivateHosts)
+            ?.let { throw IllegalStateException(it) }
         var current = URL(url.trim())
-        var currentHeaders = headers
+        var currentHeaders = sanitizeHeaders(headers)
         var redirects = 0
         while (true) {
             val conn = (current.openConnection() as HttpURLConnection).apply {
@@ -94,7 +276,11 @@ object HttpPolicy {
                 readTimeout = policy.readTimeoutMs
                 instanceFollowRedirects = false
                 requestMethod = method
-                setRequestProperty("User-Agent", policy.userAgent)
+                setRequestProperty(
+                    "User-Agent",
+                    policy.userAgent.filter { it.code >= 0x20 && it.code != 0x7F }
+                        .take(MAX_HEADER_VALUE_CHARS).ifBlank { "ProNet" },
+                )
                 currentHeaders.forEach { (k, v) -> setRequestProperty(k, v) }
             }
             val code = conn.responseCode
@@ -103,6 +289,9 @@ object HttpPolicy {
             conn.disconnect()
             if (location.isNullOrBlank()) {
                 throw IllegalStateException("Redirect without a Location header")
+            }
+            if (location.length > MAX_URL_CHARS) {
+                throw IllegalStateException("Redirect Location too long")
             }
             if (++redirects > policy.maxRedirects) {
                 throw IllegalStateException("Too many redirects")
@@ -113,7 +302,9 @@ object HttpPolicy {
             ) {
                 throw IllegalStateException("Refused https -> http redirect downgrade")
             }
-            validateUrl(next.toString(), policy.allowHttp)
+            // Every hop is re-validated, so a public URL cannot redirect
+            // into a private/local/metadata address (SSRF via redirect).
+            validateUrl(next.toString(), policy.allowHttp, policy.allowPrivateHosts)
                 ?.let { throw IllegalStateException(it) }
             currentHeaders = headersForRedirect(current, next, currentHeaders)
             current = next
@@ -162,8 +353,8 @@ object HttpPolicy {
  * `pronet-1.0.0-<versionCode>.apk` or a `versionCode: N` line in the
  * release body) is greater than the installed one. When no versionCode
  * is published, the tag's version name is compared semver-style.
- * Downloads are cancellable, checksum-verified when the release publishes
- * a digest, and signature-verified against the installed app before the
+ * Downloads are cancellable, checksum-verified against a digest the release
+ * must publish (fail-closed: no digest, no download), and signature-verified against the installed app before the
  * installer is invoked. Nothing here fakes success.
  */
 object Updater {
@@ -309,8 +500,8 @@ object Updater {
      * Downloads the APK into cacheDir/updates with progress (0f..1f, or
      * -1f when the size is unknown). Cooperative cancellation: cancelling
      * the calling coroutine aborts the transfer and deletes the partial
-     * file. Verifies size, SHA-256 (when published, fetching the .sha256
-     * asset if needed) and the APK signing certificate before returning.
+     * file. Verifies size, SHA-256 (required; fetched from the .sha256
+     * asset before downloading when not inline) and the APK signing certificate before returning.
      */
     suspend fun download(
         ctx: Context,
@@ -326,6 +517,22 @@ object Updater {
         var conn: HttpURLConnection? = null
         try {
             currentCoroutineContext().ensureActive()
+            // Fail closed BEFORE downloading: a release that publishes no
+            // usable SHA-256 (neither inline digest nor a fetchable
+            // .sha256 asset) is not downloaded at all. Signature checks
+            // after the fact do not substitute for a digest pinned by the
+            // release metadata.
+            val expectedSha = release.sha256.trim().lowercase().ifBlank {
+                fetchChecksum(ctx, release.checksumUrl)
+            }
+            if (!expectedSha.matches(Regex("[0-9a-f]{64}"))) {
+                throw IllegalStateException(
+                    "Update has no published SHA-256 digest; refusing to download"
+                )
+            }
+            if (release.apkSize > MAX_APK_BYTES) {
+                throw IllegalStateException("Update file too large")
+            }
             conn = HttpPolicy.open(
                 release.apkUrl,
                 policy = HttpPolicy.Policy(
@@ -362,16 +569,11 @@ object Updater {
             }
             if (done == 0L) throw IllegalStateException("Download was empty")
 
-            val expectedSha = release.sha256.ifBlank {
-                fetchChecksum(ctx, release.checksumUrl)
-            }
-            if (expectedSha.isNotBlank()) {
-                val actual = digest.digest().joinToString("") { "%02x".format(it) }
-                if (!actual.equals(expectedSha, ignoreCase = true)) {
-                    throw IllegalStateException(
-                        "Update checksum mismatch (expected $expectedSha, got $actual)"
-                    )
-                }
+            val actual = digest.digest().joinToString("") { "%02x".format(it) }
+            if (!actual.equals(expectedSha, ignoreCase = true)) {
+                throw IllegalStateException(
+                    "Update checksum mismatch (expected $expectedSha, got $actual)"
+                )
             }
             verifyApkSignature(ctx, part)?.let { throw IllegalStateException(it) }
 

@@ -4,6 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLDecoder
 import java.net.URLEncoder
+import java.security.MessageDigest
 import java.util.Base64
 
 /**
@@ -35,6 +36,9 @@ object ConfigParser {
     /** Protocols that are never the primary proxy outbound of a full config. */
     private val NON_PROXY_PROTOCOLS = setOf("freedom", "blackhole", "dns")
 
+    private const val MAX_OUTBOUNDS_SCAN = 1_024
+    private const val MAX_CHAIN_OUTBOUNDS = 32
+
     /**
      * Outbound protocols the bundled Xray core can actually run. Anything
      * else (hysteria2, tuic, snell, sing-box types, ...) is rejected at
@@ -47,9 +51,17 @@ object ConfigParser {
 
     // Bounded parse caches: subscription refresh re-validates hundreds of
     // links; JSONObject results are always handed out as fresh copies.
+    // Keys are SHA-256 hashes of the link, never the link itself: a raw
+    // link key would keep credentials (UUIDs, passwords, keys) alive in
+    // heap dumps / cache introspection for the process lifetime.
     private const val CACHE_MAX = 256
     private val validateCache = LinkedHashMap<String, String?>()
     private val outboundCache = LinkedHashMap<String, String>()
+
+    internal fun cacheKey(link: String): String =
+        MessageDigest.getInstance("SHA-256")
+            .digest(link.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
 
     @Synchronized
     fun clearCaches() {
@@ -130,10 +142,11 @@ object ConfigParser {
     fun validate(link: String): String? {
         val t = link.trim()
         if (t.isEmpty()) return "Empty link"
-        synchronized(this) { if (validateCache.containsKey(t)) return validateCache[t] }
+        val key = cacheKey(t)
+        synchronized(this) { if (validateCache.containsKey(key)) return validateCache[key] }
         val result = runCatching { validateInner(t) }
             .getOrElse { "Could not parse link: ${it.message ?: it.javaClass.simpleName}" }
-        cachePut(validateCache, t, result)
+        cachePut(validateCache, key, result)
         return result
     }
 
@@ -357,8 +370,9 @@ object ConfigParser {
     fun toOutbound(link: String): JSONObject? {
         val t = link.trim()
         if (validate(t) != null) return null
+        val key = cacheKey(t)
         synchronized(this) {
-            outboundCache[t]?.let { return runCatching { JSONObject(it) }.getOrNull() }
+            outboundCache[key]?.let { return runCatching { JSONObject(it) }.getOrNull() }
         }
         val built = runCatching {
             when {
@@ -373,7 +387,7 @@ object ConfigParser {
                 else -> null
             }
         }.getOrNull()?.let { normalizeOutbound(it) } ?: return null
-        cachePut(outboundCache, t, built.toString())
+        cachePut(outboundCache, key, built.toString())
         return JSONObject(built.toString())
     }
 
@@ -435,8 +449,10 @@ object ConfigParser {
      * For a full Xray config, returns its primary outbound (first outbound that
      * is not freedom/blackhole/dns). For a custom outbound object, returns it
      * as-is. The tag is normalized to "proxy" on a copy; everything else
-     * (settings, streamSettings incl. TLS, mux, sendThrough, ...) is
-     * preserved, then [normalizeOutbound] rewrites equivalent-but-core-
+     * (settings, streamSettings incl. TLS, mux, ...) is preserved —
+     * except dangerous fields (sendThrough, api/inbounds sections,
+     * cert/key file paths), which [normalizeOutbound] strips — then
+     * [normalizeOutbound] rewrites equivalent-but-core-
      * rejected shapes (string ports, username/password, raw transport).
      */
     internal fun extractPrimaryOutbound(obj: JSONObject): JSONObject? =
@@ -452,6 +468,10 @@ object ConfigParser {
      * which case the dependency is renamed and references rewritten.
      */
     internal fun extractOutboundChain(obj: JSONObject): List<JSONObject> {
+        // Only outbounds are ever extracted from a full config: its api,
+        // inbounds, log, routing, dns and policy sections are dropped
+        // here and rebuilt by XrayConfig, so an imported config cannot
+        // open extra listeners or a management API.
         val outbounds = obj.optJSONArray("outbounds")
             ?: return if (obj.optString("protocol").isNotBlank()) {
                 listOf(normalizeOutbound(JSONObject(obj.toString()).put("tag", "proxy")))
@@ -460,7 +480,9 @@ object ConfigParser {
             }
         val byTag = LinkedHashMap<String, JSONObject>()
         var primary: JSONObject? = null
-        for (i in 0 until outbounds.length()) {
+        // Bounded scan: a hostile config with a huge outbounds array
+        // must not turn extraction into unbounded work.
+        for (i in 0 until minOf(outbounds.length(), MAX_OUTBOUNDS_SCAN)) {
             val candidate = outbounds.optJSONObject(i) ?: continue
             val tag = candidate.optString("tag")
             if (tag.isNotBlank() && tag !in byTag) byTag[tag] = candidate
@@ -477,6 +499,9 @@ object ConfigParser {
         val renames = mutableMapOf<String, String>()
 
         fun include(source: JSONObject, isPrimary: Boolean) {
+            // Cap chain length: recursion depth and core config size stay
+            // bounded even for a crafted self-referential chain.
+            if (result.size >= MAX_CHAIN_OUTBOUNDS) return
             val originalTag = source.optString("tag")
             if (!isPrimary && originalTag in included) return
             if (originalTag.isNotBlank()) included += originalTag
@@ -577,7 +602,8 @@ object ConfigParser {
     /**
      * Rewrites an outbound copy into the exact shape the core's JSON parser
      * accepts, preserving every other field (streamSettings, mux,
-     * sendThrough, sockopt, custom fields) verbatim:
+     * sockopt, custom fields) verbatim, minus the dangerous fields
+     * [stripDangerousFields] removes:
      *  - string-typed numbers/booleans ("port": "8443") become real ones;
      *    Go's json.Unmarshal rejects the string form and the core will not
      *    start — a common subscription-generator quirk.
@@ -592,6 +618,7 @@ object ConfigParser {
      */
     internal fun normalizeOutbound(source: JSONObject): JSONObject {
         val o = JSONObject(source.toString())
+        stripDangerousFields(o)
         coerceTypes(o)
         val protocol = o.optString("protocol").lowercase()
         if (protocol.isNotBlank()) o.put("protocol", protocol)
@@ -601,6 +628,89 @@ object ConfigParser {
         normalizeSettingsShape(protocol, settings)
         normalizeStreamSettings(o)
         return o
+    }
+
+    /**
+     * Full-config sections that must never ride along inside an outbound
+     * object: an imported config's `api` (gRPC management), extra
+     * `inbounds` (extra listeners), log/routing/dns/policy/stats etc.
+     * are the app's to define, not the subscription's. Matching is
+     * case-insensitive because Go's JSON decoder (the core) matches keys
+     * case-insensitively, so "SendThrough" would otherwise slip through.
+     */
+    private val DANGEROUS_TOP_LEVEL_KEYS = setOf(
+        "sendthrough", "api", "inbounds", "inbound", "log", "routing",
+        "dns", "policy", "stats", "reverse", "fakedns", "observatory",
+        "burstobservatory", "metrics", "transport",
+    )
+
+    /** Keys that make the core read files from disk (cert/key paths). */
+    private val FILE_ACCESS_KEYS = setOf(
+        "certificatefile", "keyfile", "certfile", "cacertificatefile",
+        "privatekeyfile", "certificatepath", "keypath", "certpath",
+        "capath", "filepath", "file",
+    )
+
+    /**
+     * Strips dangerous fields from an outbound copy in place. This runs
+     * inside [normalizeOutbound], the single choke point every outbound
+     * passes through (validate, extract, tunnel build, probe), so even
+     * configs stored before this hardening are neutralized at use time:
+     *  - `sendThrough` (binds egress to a chosen local address, can
+     *    bypass the tunnel's routing assumptions);
+     *  - full-config sections (`api`, extra `inbounds`, ...) smuggled
+     *    inside an outbound object;
+     *  - certificate/key *file paths* anywhere (tlsSettings.certificates
+     *    entries keep inline certificate/key material, lose the paths;
+     *    entries left empty are dropped);
+     *  - `streamSettings.sockopt.interface` (binds to a named network
+     *    interface, same bypass class as sendThrough).
+     * The stored link is unchanged; only the built outbound is stripped.
+     */
+    internal fun stripDangerousFields(outbound: JSONObject) {
+        val topKeys = outbound.keys().asSequence().toList()
+        for (key in topKeys) {
+            if (key.lowercase() in DANGEROUS_TOP_LEVEL_KEYS) outbound.remove(key)
+        }
+        scrubFileAccessKeys(outbound)
+        outbound.optJSONObject("streamSettings")?.optJSONObject("sockopt")
+            ?.let { sockopt ->
+                val keys = sockopt.keys().asSequence().toList()
+                for (key in keys) {
+                    if (key.equals("interface", ignoreCase = true)) sockopt.remove(key)
+                }
+            }
+        // Drop certificate entries that only pointed at files.
+        val tls = outbound.optJSONObject("streamSettings")
+            ?.optJSONObject("tlsSettings")
+        val certs = tls?.optJSONArray("certificates")
+        if (tls != null && certs != null) {
+            val kept = JSONArray()
+            for (i in 0 until certs.length()) {
+                val entry = certs.optJSONObject(i) ?: continue
+                if (entry.length() > 0) kept.put(entry)
+            }
+            if (kept.length() == 0) tls.remove("certificates")
+            else tls.put("certificates", kept)
+        }
+    }
+
+    private fun scrubFileAccessKeys(value: Any?) {
+        when (value) {
+            is JSONObject -> {
+                val keys = value.keys().asSequence().toList()
+                for (key in keys) {
+                    if (key.lowercase() in FILE_ACCESS_KEYS) {
+                        value.remove(key)
+                    } else {
+                        scrubFileAccessKeys(value.opt(key))
+                    }
+                }
+            }
+            is JSONArray -> for (i in 0 until value.length()) {
+                scrubFileAccessKeys(value.opt(i))
+            }
+        }
     }
 
     private fun coerceTypes(value: Any?) {
@@ -1164,11 +1274,128 @@ object ConfigParser {
 }
 
 /**
+ * User "direct" routing domains: plain hostnames (routed with Xray's
+ * domain: matcher, so subdomains match too) plus explicit domain:/full:/
+ * geosite: entries passed through. Input is cleaned of scheme/path/port
+ * so pasting a URL works; anything else is dropped, never guessed.
+ */
+object RoutingDomains {
+
+    const val MAX_DOMAINS = 200
+    private val HOSTNAME = Regex(
+        """^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$"""
+    )
+
+    fun isHostname(value: String): Boolean =
+        value.length in 4..253 && HOSTNAME.matches(value.lowercase())
+
+    fun normalize(entries: List<String>): List<String> {
+        val out = LinkedHashSet<String>()
+        for (entry in entries) {
+            if (out.size >= MAX_DOMAINS) break
+            var v = entry.trim().lowercase()
+            if (v.isEmpty()) continue
+            val prefix = listOf("domain:", "full:", "geosite:")
+                .firstOrNull { v.startsWith(it) }
+            if (prefix != null) {
+                val rest = v.removePrefix(prefix).trim()
+                val ok = if (prefix == "geosite:") {
+                    rest.matches(Regex("""^[a-z0-9][a-z0-9!@._-]*$"""))
+                } else isHostname(rest)
+                if (ok) out += prefix + rest
+                continue
+            }
+            v = v.substringAfter("://").substringBefore('/')
+                .substringBefore('?').substringBefore('#')
+                .substringAfter('@').substringBefore(':')
+                .removePrefix("*.").trim('.')
+            if (isHostname(v)) out += v
+        }
+        return out.toList()
+    }
+
+    /** Parses the settings-dialog form: one domain per line/comma/space. */
+    fun parse(text: String): List<String> =
+        normalize(text.split('\n', ',', ';', ' ', '\t'))
+}
+
+/**
+ * TLS streamSettings overrides from settings. Blank means "keep the
+ * config's own value"; allowInsecure only ever turns verification OFF
+ * (true) and never forces it on, so configs that ship allowInsecure=1
+ * keep working for users who never touch the toggle.
+ */
+object TlsOverrides {
+
+    val FINGERPRINTS = setOf(
+        "chrome", "firefox", "safari", "ios", "android", "edge",
+        "360", "qq", "random", "randomized",
+    )
+
+    /** Normalized comma list, invalid tokens dropped; "" = no override. */
+    fun normalizeAlpn(value: String): String = value.split(',')
+        .map { it.trim().lowercase() }
+        .filter { it.matches(Regex("""^[a-z0-9][a-z0-9./_-]*$""")) }
+        .distinct().take(8).joinToString(",")
+
+    /**
+     * Applies the overrides to the primary outbound's streamSettings.
+     * security=tls -> tlsSettings (SNI/ALPN/fingerprint/allowInsecure);
+     * security=reality -> realitySettings (SNI/fingerprint only: REALITY
+     * has no ALPN or allowInsecure field). No TLS security = no-op; TLS
+     * is never invented for a plaintext outbound.
+     */
+    fun apply(
+        outbound: JSONObject,
+        sniOverride: String,
+        alpn: String,
+        fingerprint: String,
+        allowInsecure: Boolean,
+    ) {
+        val stream = outbound.optJSONObject("streamSettings") ?: return
+        val sni = sniOverride.trim().takeIf { RoutingDomains.isHostname(it) }
+        val fp = fingerprint.trim().lowercase().takeIf { it in FINGERPRINTS }
+        when (stream.optString("security")) {
+            "tls" -> {
+                val tls = stream.optJSONObject("tlsSettings")
+                    ?: JSONObject().also { stream.put("tlsSettings", it) }
+                sni?.let { tls.put("serverName", it) }
+                normalizeAlpn(alpn).takeIf { it.isNotBlank() }?.let {
+                    tls.put("alpn", JSONArray(it.split(',')))
+                }
+                fp?.let { tls.put("fingerprint", it) }
+                if (allowInsecure) tls.put("allowInsecure", true)
+            }
+            "reality" -> {
+                val reality = stream.optJSONObject("realitySettings") ?: return
+                sni?.let { reality.put("serverName", it) }
+                fp?.let { reality.put("fingerprint", it) }
+            }
+        }
+    }
+}
+
+/**
  * Builds the full Xray JSON config: TUN inbound -> selected outbound, DNS
  * through tunnel. The caller's outbound is never mutated (a normalized copy
  * is embedded), so the same object can be reused for probing afterwards.
  */
 object XrayConfig {
+
+    /**
+     * Latest settings registered by Store.loadSettings/saveSettings.
+     * Connect builds whose call sites cannot pass the v16 fields
+     * (notification switch-server in the VPN service, quick connect)
+     * load settings first, so their builds still apply direct domains,
+     * TLS overrides, ad-block DNS and the IPv6-leak block. Explicit
+     * build parameters always win over this snapshot.
+     */
+    @Volatile
+    private var registeredSettings: Settings? = null
+
+    fun registerSettings(settings: Settings) {
+        registeredSettings = settings.snapshot()
+    }
 
     fun build(
         outbound: JSONObject,
@@ -1191,16 +1418,79 @@ object XrayConfig {
         blockDomains: List<String> = emptyList(),
         extraOutbounds: List<JSONObject> = emptyList(),
         onDiagnostic: ((String) -> Unit)? = null,
+        // v16 settings; null = take the registered settings snapshot.
+        directDomains: List<String>? = null,
+        tlsSniOverride: String? = null,
+        tlsAlpn: String? = null,
+        tlsFingerprint: String? = null,
+        tlsAllowInsecure: Boolean? = null,
+        adBlock: Boolean? = null,
+        preventIpv6Leak: Boolean? = null,
+        bypassBittorrent: Boolean? = null,
+        blockUdp443: Boolean? = null,
+        blockAdsGeosite: Boolean? = null,
+        directLan: Boolean? = null,
+        bypassIran: Boolean? = null,
+        httpProxy: Boolean? = null,
+        httpProxyPort: Int? = null,
+        autoOptimize: Boolean? = null,
+        obfuscation: Boolean? = null,
+        muxConcurrency: Int? = null,
+        muxXudpConcurrency: Int? = null,
+        muxQuicReject: Boolean? = null,
     ): String {
+        val reg = registeredSettings
+        val effDirectDomains = RoutingDomains.normalize(
+            bypassDomains + (directDomains ?: reg?.directDomains ?: emptyList())
+        )
+        val effPreventIpv6 = preventIpv6Leak ?: reg?.preventIpv6Leak ?: false
+        val effAdBlock = adBlock ?: reg?.adBlock ?: false
+        // Routing preset defaults match Settings (LAN/Iran/BitTorrent
+        // direct) for builds with no registered settings either.
+        val effBittorrent = bypassBittorrent ?: reg?.bypassBittorrent ?: true
+        val effBlockUdp443 = blockUdp443 ?: reg?.blockUdp443 ?: false
+        val effBlockAds = blockAdsGeosite ?: reg?.blockAdsGeosite ?: false
+        val effDirectLan = directLan ?: reg?.directLan ?: true
+        val effBypassIran = bypassIran ?: reg?.bypassIran ?: true
+        val effHttpProxy = httpProxy ?: reg?.httpProxy ?: false
+        val effHttpProxyPort = (httpProxyPort ?: reg?.httpProxyPort ?: 10809)
+            .coerceIn(1024, 65535)
+        val effAutoOptimize = autoOptimize ?: reg?.autoOptimize ?: false
+        // Obfuscation and auto-optimize both use the TLS-fragment dialer.
+        val effFragment = fragment || (obfuscation ?: reg?.obfuscation ?: false) ||
+            effAutoOptimize
+        val effSniffing = sniffing || effAutoOptimize
         val primary = ConfigParser.normalizeOutbound(outbound)
+        TlsOverrides.apply(
+            primary,
+            sniOverride = tlsSniOverride ?: reg?.tlsSniOverride ?: "",
+            alpn = tlsAlpn ?: reg?.tlsAlpn ?: "",
+            fingerprint = tlsFingerprint ?: reg?.tlsFingerprint ?: "",
+            allowInsecure = tlsAllowInsecure ?: reg?.tlsAllowInsecure ?: false,
+        )
         if (primary.optString("tag").isBlank()) primary.put("tag", "proxy")
         val protocol = primary.optString("protocol")
-        // mux setting only *adds* mux when the outbound has none: a
-        // subscription outbound's own mux block is preserved verbatim.
-        if (mux && protocol != "wireguard" && !primary.has("mux")) {
-            primary.put("mux", JSONObject().put("enabled", true).put("concurrency", 8))
+        // Detailed mux settings merge into the outbound's mux block when
+        // mux is on (other existing keys are kept); when off, a config's
+        // own mux block is left untouched.
+        if (mux && protocol != "wireguard") {
+            val muxObj = primary.optJSONObject("mux")
+                ?: JSONObject().also { primary.put("mux", it) }
+            muxObj.put("enabled", true)
+            muxObj.put(
+                "concurrency",
+                (muxConcurrency ?: reg?.muxConcurrency ?: 8).coerceIn(1, 128),
+            )
+            muxObj.put(
+                "xudpConcurrency",
+                (muxXudpConcurrency ?: reg?.muxXudpConcurrency ?: 8).coerceIn(1, 128),
+            )
+            muxObj.put(
+                "xudpProxyUDP443",
+                if (muxQuicReject ?: reg?.muxQuicReject ?: true) "reject" else "allow",
+            )
         }
-        if (fragment && protocol != "wireguard") {
+        if (effFragment && protocol != "wireguard") {
             val stream = primary.optJSONObject("streamSettings")
                 ?: JSONObject().also { primary.put("streamSettings", it) }
             val sockopt = stream.optJSONObject("sockopt")
@@ -1210,17 +1500,25 @@ object XrayConfig {
                 sockopt.put("dialerProxy", "fragment")
             }
         }
-        val servers = DnsConfig.normalizeDnsServers(
-            dnsServers.ifEmpty {
-                listOf(doh, dnsServer).filter { it.isNotBlank() }
-            }
-        ).ifEmpty { listOf("1.1.1.1") }
-        val effectiveBypassLan = bypassLan || routingMode == "bypassLan"
+        // Ad/tracker blocking is DNS-based: AdGuard's filtering DoH
+        // replaces the configured resolver while the toggle is on. (The
+        // VPN service also re-applies Settings.dnsServers(), which does
+        // the same, so both layers agree.)
+        val servers = if (effAdBlock) {
+            listOf(DnsConfig.ADBLOCK_DOH, DnsConfig.ADBLOCK_IP)
+        } else {
+            DnsConfig.normalizeDnsServers(
+                dnsServers.ifEmpty {
+                    listOf(doh, dnsServer).filter { it.isNotBlank() }
+                }
+            ).ifEmpty { listOf("1.1.1.1") }
+        }
+        val effectiveBypassLan = bypassLan || routingMode == "bypassLan" || effDirectLan
         val outbounds = JSONArray().apply {
             put(primary)
             extraOutbounds.forEach { put(ConfigParser.normalizeOutbound(it)) }
             put(JSONObject().apply { put("tag", "direct"); put("protocol", "freedom") })
-            if (fragment) put(JSONObject().apply {
+            if (effFragment) put(JSONObject().apply {
                 put("tag", "fragment"); put("protocol", "freedom")
                 put("settings", JSONObject().put("fragment", JSONObject().apply {
                     put("packets", "tlshello"); put("length", "100-200"); put("interval", "10-20")
@@ -1239,7 +1537,10 @@ object XrayConfig {
             put("log", JSONObject().put("loglevel", "warning"))
             put("dns", JSONObject().apply {
                 put("servers", JSONArray(servers))
-                put("queryStrategy", if (ipv6) "UseIP" else "UseIPv4")
+                put(
+                    "queryStrategy",
+                    if (ipv6 && !effPreventIpv6) "UseIP" else "UseIPv4",
+                )
             })
             put("inbounds", JSONArray().apply {
                 put(JSONObject().apply {
@@ -1250,8 +1551,19 @@ object XrayConfig {
                         put("mtu", mtu.coerceIn(576, 9000))
                     })
                     put("sniffing", JSONObject().apply {
-                        put("enabled", sniffing)
-                        put("destOverride", JSONArray(listOf("http", "tls", "quic")))
+                        put("enabled", effSniffing)
+                        // bittorrent override is what lets the protocol
+                        // routing rule below actually match.
+                        put(
+                            "destOverride",
+                            JSONArray(
+                                if (effBittorrent) {
+                                    listOf("http", "tls", "quic", "bittorrent")
+                                } else {
+                                    listOf("http", "tls", "quic")
+                                }
+                            ),
+                        )
                     })
                 })
                 put(JSONObject().apply {
@@ -1272,6 +1584,17 @@ object XrayConfig {
                         }
                     })
                 })
+                if (effHttpProxy) {
+                    // Local HTTP proxy for apps that take a proxy address;
+                    // loopback only, runs while the tunnel is connected.
+                    put(JSONObject().apply {
+                        put("tag", "http-in")
+                        put("listen", "127.0.0.1")
+                        put("port", effHttpProxyPort)
+                        put("protocol", "http")
+                        put("settings", JSONObject().put("allowTransparent", false))
+                    })
+                }
             })
             put("outbounds", outbounds)
             put("routing", JSONObject().apply {
@@ -1285,6 +1608,38 @@ object XrayConfig {
                         put("type", "field"); put("port", 53)
                         put("network", "tcp"); put("outboundTag", "dns-out")
                     })
+                    if (effPreventIpv6) {
+                        // IPv6 leak guard: the TUN may still capture IPv6
+                        // (dual-stack builder), but no IPv6 packet leaves
+                        // through any outbound, direct included. Apps
+                        // fall back to IPv4; DNS above is IPv4-only too.
+                        put(JSONObject().apply {
+                            put("type", "field")
+                            put("ip", JSONArray(listOf("::/0")))
+                            put("outboundTag", "block")
+                        })
+                    }
+                    if (effBlockAds) {
+                        // geosite.dat in the bundled core has category-ads.
+                        put(JSONObject().apply {
+                            put("type", "field")
+                            put("domain", JSONArray(listOf("geosite:category-ads")))
+                            put("outboundTag", "block")
+                        })
+                    }
+                    if (effBlockUdp443) {
+                        put(JSONObject().apply {
+                            put("type", "field"); put("port", 443)
+                            put("network", "udp"); put("outboundTag", "block")
+                        })
+                    }
+                    if (effBittorrent) {
+                        put(JSONObject().apply {
+                            put("type", "field")
+                            put("protocol", JSONArray(listOf("bittorrent")))
+                            put("outboundTag", "direct")
+                        })
+                    }
                     fun domainRule(domains: List<String>, tag: String) {
                         val cleaned = domains.map { it.trim() }.filter { it.isNotEmpty() }
                         if (cleaned.isEmpty()) return
@@ -1298,7 +1653,22 @@ object XrayConfig {
                     }
                     domainRule(blockDomains, "block")
                     domainRule(proxyDomains, "proxy")
-                    domainRule(bypassDomains, "direct")
+                    // "My direct domains" + caller bypass list -> freedom.
+                    domainRule(effDirectDomains, "direct")
+                    if (effBypassIran) {
+                        // category-ir is in the bundled geosite.dat;
+                        // domain:ir covers .ir hosts it may miss. geoip:ir
+                        // is deliberately not used (unverified in assets;
+                        // a missing geoip code would fail core start).
+                        domainRule(
+                            listOf("geosite:category-ir", "domain:ir"), "direct",
+                        )
+                    }
+                    if (effDirectLan) {
+                        domainRule(
+                            listOf("geosite:private", "domain:local"), "direct",
+                        )
+                    }
                     put(JSONObject().apply {
                         put("type", "field")
                         put("ip", JSONArray(listOf(
@@ -1338,6 +1708,26 @@ object XrayConfig {
         proxyDomains: List<String> = emptyList(),
         blockDomains: List<String> = emptyList(),
         onDiagnostic: ((String) -> Unit)? = null,
+        // v16 settings; null = registered settings snapshot (see build).
+        directDomains: List<String>? = null,
+        tlsSniOverride: String? = null,
+        tlsAlpn: String? = null,
+        tlsFingerprint: String? = null,
+        tlsAllowInsecure: Boolean? = null,
+        adBlock: Boolean? = null,
+        preventIpv6Leak: Boolean? = null,
+        bypassBittorrent: Boolean? = null,
+        blockUdp443: Boolean? = null,
+        blockAdsGeosite: Boolean? = null,
+        directLan: Boolean? = null,
+        bypassIran: Boolean? = null,
+        httpProxy: Boolean? = null,
+        httpProxyPort: Int? = null,
+        autoOptimize: Boolean? = null,
+        obfuscation: Boolean? = null,
+        muxConcurrency: Int? = null,
+        muxXudpConcurrency: Int? = null,
+        muxQuicReject: Boolean? = null,
     ): String? {
         val chain = ConfigParser.toOutboundChain(link)
         val primary = chain.firstOrNull() ?: return null
@@ -1362,6 +1752,25 @@ object XrayConfig {
             blockDomains = blockDomains,
             extraOutbounds = chain.drop(1),
             onDiagnostic = onDiagnostic,
+            directDomains = directDomains,
+            tlsSniOverride = tlsSniOverride,
+            tlsAlpn = tlsAlpn,
+            tlsFingerprint = tlsFingerprint,
+            tlsAllowInsecure = tlsAllowInsecure,
+            adBlock = adBlock,
+            preventIpv6Leak = preventIpv6Leak,
+            bypassBittorrent = bypassBittorrent,
+            blockUdp443 = blockUdp443,
+            blockAdsGeosite = blockAdsGeosite,
+            directLan = directLan,
+            bypassIran = bypassIran,
+            httpProxy = httpProxy,
+            httpProxyPort = httpProxyPort,
+            autoOptimize = autoOptimize,
+            obfuscation = obfuscation,
+            muxConcurrency = muxConcurrency,
+            muxXudpConcurrency = muxXudpConcurrency,
+            muxQuicReject = muxQuicReject,
         )
     }
 
@@ -1410,6 +1819,10 @@ object XrayConfig {
  * resolves it), "localhost", or a DoH URL (https://host[:port]/path).
  */
 object DnsConfig {
+
+    /** AdGuard filtering DNS used by the ad/tracker-blocking toggle. */
+    const val ADBLOCK_DOH = "https://dns.adguard-dns.com/dns-query"
+    const val ADBLOCK_IP = "94.140.14.14"
 
     data class DohEndpoint(val host: String, val port: Int, val path: String)
 

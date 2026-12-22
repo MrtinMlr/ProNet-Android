@@ -62,9 +62,9 @@ class CoreAuditTest {
         assertEquals("de1.example.com", tls.optString("serverName")) // filled
         assertEquals("h2", tls.getJSONArray("alpn").optString(0))
         assertEquals(false, tls.get("allowInsecure"))
-        // mux + sendThrough preserved verbatim.
+        // mux preserved; sendThrough stripped (bypass risk).
         assertEquals(4, outbound.getJSONObject("mux").get("concurrency"))
-        assertEquals("0.0.0.0", outbound.optString("sendThrough"))
+        assertFalse(outbound.has("sendThrough"))
         assertEquals("HTTPS", ConfigParser.protocolOf(link))
     }
 

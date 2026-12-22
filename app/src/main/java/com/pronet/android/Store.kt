@@ -92,20 +92,60 @@ data class Settings(
     var secondaryDns: String = "",        // second DNS server, "" = none
     var dataSaver: Boolean = false,       // skip auto subscription updates on cellular
     var darkSchedule: Boolean = false,    // dark theme 19:00-07:00 when theme=system
+    // v16 settings additions (defaults keep old JSON/backups working):
+    var directDomains: MutableList<String> = mutableListOf(), // routed direct, rest via tunnel
+    var tlsSniOverride: String = "",      // "" = keep the config's SNI
+    var tlsAlpn: String = "",             // comma list e.g. "h2,http/1.1", "" = config's
+    var tlsFingerprint: String = "",      // "" = config's, else a uTLS fingerprint name
+    var tlsAllowInsecure: Boolean = false, // true = skip TLS certificate verification
+    var adBlock: Boolean = false,         // AdGuard filtering DNS (see dnsServers)
+    var preventIpv6Leak: Boolean = false, // block IPv6 in core routing, force IPv4 DNS
+    // Routing preset defaults: LAN + Iran + BitTorrent direct, rest off.
+    var bypassBittorrent: Boolean = true, // sniffed bittorrent protocol -> direct
+    var blockUdp443: Boolean = false,     // block QUIC (UDP/443), forces TCP fallback
+    var blockAdsGeosite: Boolean = false, // geosite:category-ads -> block
+    var directLan: Boolean = true,        // LAN IPs + .local/private domains direct
+    var bypassIran: Boolean = true,       // geosite:category-ir + .ir direct
+    var proxyMode: String = "vpn",        // vpn | proxy (proxy-only: see UI note)
+    var httpProxy: Boolean = false,       // local HTTP proxy inbound while connected
+    var httpProxyPort: Int = 10809,
+    var socksProxyPort: Int = 10808,      // documented fixed SOCKS5 port (proxy mode)
+    var autoOptimize: Boolean = false,    // auto fragment + sniffing (+ MTU preset in UI)
+    var obfuscation: Boolean = false,     // TLS fragment obfuscation (same core dialer)
+    var muxConcurrency: Int = 8,
+    var muxXudpConcurrency: Int = 8,
+    var muxQuicReject: Boolean = true,    // xudpProxyUDP443 reject vs allow
 ) {
-    /** Deep-enough copy: the splitApps set is not shared with the original. */
+    /** Deep-enough copy: collections are not shared with the original. */
     @Suppress("DEPRECATION")
-    fun snapshot(): Settings = copy(splitApps = splitApps.toMutableSet())
+    fun snapshot(): Settings = copy(
+        splitApps = splitApps.toMutableSet(),
+        directDomains = directDomains.toMutableList(),
+    )
 
-    /** Effective DNS entries in order: DoH first, then custom + secondary. */
-    fun dnsServers(): List<String> = DnsConfig.normalizeDnsServers(
-        listOf(doh, customDns, secondaryDns).filter { it.isNotBlank() }
-    ).ifEmpty { listOf("1.1.1.1") }
+    /**
+     * Effective DNS entries in order. Ad/tracker blocking replaces the
+     * resolver with AdGuard's filtering DoH (plus its plain IP, which the
+     * Android VpnService.Builder needs as an IP literal); the service
+     * re-applies this list into the core config, so the toggle is real
+     * even though the built JSON is rewritten at start. A per-config
+     * WireGuard dns= still wins over this in the service.
+     */
+    fun dnsServers(): List<String> = if (adBlock) {
+        listOf(DnsConfig.ADBLOCK_DOH, DnsConfig.ADBLOCK_IP)
+    } else {
+        DnsConfig.normalizeDnsServers(
+            listOf(doh, customDns, secondaryDns).filter { it.isNotBlank() }
+        ).ifEmpty { listOf("1.1.1.1") }
+    }
 }
 
 object Store {
     private const val PREFS = "pronet"
     const val SCHEMA_VERSION = 2
+    private const val MAX_SETTINGS_BACKUP_CHARS = 1_000_000
+    private const val MAX_SPLIT_APPS = 1_000
+    private const val MAX_STORED_ENTRIES = 20_000
     fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     /**
@@ -168,7 +208,7 @@ object Store {
         val raw = readSensitive(ctx, "configs") ?: return mutableListOf()
         val arr = runCatching { JSONArray(raw) }.getOrNull() ?: return mutableListOf()
         val out = mutableListOf<ServerConfig>()
-        for (i in 0 until arr.length()) {
+        for (i in 0 until minOf(arr.length(), MAX_STORED_ENTRIES)) {
             val o = arr.optJSONObject(i) ?: continue
             if (o.optBoolean("sample")) continue // old MVP placeholders are dropped
             val link = o.optString("link")
@@ -228,7 +268,7 @@ object Store {
         }
         val arr = runCatching { JSONArray(raw) }.getOrNull() ?: return mutableListOf()
         val out = mutableListOf<SubscriptionGroup>()
-        for (i in 0 until arr.length()) {
+        for (i in 0 until minOf(arr.length(), MAX_STORED_ENTRIES)) {
             val o = arr.optJSONObject(i) ?: continue
             out += SubscriptionGroup(
                 name = o.optString("name"),
@@ -279,11 +319,16 @@ object Store {
         val settings = if (raw == null) Settings()
         else runCatching { settingsFromJson(JSONObject(raw)) }.getOrDefault(Settings())
         settingsCache = settings.snapshot()
+        // Register for XrayConfig builds whose call sites cannot pass the
+        // v16 fields (notification switch-server, quick connect): they all
+        // loadSettings() first, so the build sees current values.
+        XrayConfig.registerSettings(settings)
         return settings
     }
 
     fun saveSettings(ctx: Context, s: Settings) {
         settingsCache = s.snapshot()
+        XrayConfig.registerSettings(s)
         prefs(ctx).edit().putString("settings", settingsToJson(s).toString()).apply()
     }
 
@@ -302,6 +347,22 @@ object Store {
         put("mtu", s.mtu.coerceIn(576, 9000))
         put("doh", s.doh); put("secondaryDns", s.secondaryDns)
         put("dataSaver", s.dataSaver); put("darkSchedule", s.darkSchedule)
+        put("directDomains", JSONArray(RoutingDomains.normalize(s.directDomains)))
+        put("tlsSniOverride", s.tlsSniOverride); put("tlsAlpn", s.tlsAlpn)
+        put("tlsFingerprint", s.tlsFingerprint)
+        put("tlsAllowInsecure", s.tlsAllowInsecure)
+        put("adBlock", s.adBlock); put("preventIpv6Leak", s.preventIpv6Leak)
+        put("bypassBittorrent", s.bypassBittorrent)
+        put("blockUdp443", s.blockUdp443)
+        put("blockAdsGeosite", s.blockAdsGeosite)
+        put("directLan", s.directLan); put("bypassIran", s.bypassIran)
+        put("proxyMode", s.proxyMode); put("httpProxy", s.httpProxy)
+        put("httpProxyPort", s.httpProxyPort.coerceIn(1024, 65535))
+        put("socksProxyPort", s.socksProxyPort.coerceIn(1024, 65535))
+        put("autoOptimize", s.autoOptimize); put("obfuscation", s.obfuscation)
+        put("muxConcurrency", s.muxConcurrency.coerceIn(1, 128))
+        put("muxXudpConcurrency", s.muxXudpConcurrency.coerceIn(1, 128))
+        put("muxQuicReject", s.muxQuicReject)
     }
 
     /**
@@ -324,14 +385,27 @@ object Store {
             else -> fallback
         }
         fun str(key: String, fallback: String): String =
-            o.optString(key).ifBlank { fallback }
+            o.optString(key).take(4_096).ifBlank { fallback }
         val apps = mutableSetOf<String>()
         o.optJSONArray("splitApps")?.let { a ->
-            for (i in 0 until a.length()) a.optString(i).takeIf { it.isNotBlank() }
-                ?.let { apps += it }
+            // Bounded section: a backup cannot stuff unbounded entries in.
+            for (i in 0 until minOf(a.length(), MAX_SPLIT_APPS)) {
+                a.optString(i).takeIf { it.isNotBlank() && it.length <= 256 }
+                    ?.let { apps += it }
+            }
         }
         val customDns = str("customDns", base.customDns)
         val doh = o.optString("doh")
+        // directDomains: array of strings, or one comma/newline string in
+        // hand-edited backups. Normalized + capped either way.
+        val directDomains = when {
+            o.optJSONArray("directDomains") != null -> RoutingDomains.normalize(
+                (0 until minOf(o.optJSONArray("directDomains")!!.length(), 500))
+                    .map { o.optJSONArray("directDomains")!!.optString(it) }
+            )
+            o.has("directDomains") -> RoutingDomains.parse(o.optString("directDomains"))
+            else -> RoutingDomains.normalize(base.directDomains)
+        }
         return Settings(
             protocol = str("protocol", base.protocol),
             autoConnect = bool("autoConnect", base.autoConnect),
@@ -362,6 +436,37 @@ object Store {
                 .takeIf { it.isBlank() || DnsConfig.validateDnsServer(it) == null } ?: "",
             dataSaver = bool("dataSaver", base.dataSaver),
             darkSchedule = bool("darkSchedule", base.darkSchedule),
+            directDomains = directDomains.toMutableList(),
+            tlsSniOverride = o.optString("tlsSniOverride").trim().take(253)
+                .takeIf { it.isEmpty() || RoutingDomains.isHostname(it) }
+                ?: base.tlsSniOverride,
+            tlsAlpn = TlsOverrides.normalizeAlpn(o.optString("tlsAlpn"))
+                .ifBlank { if (o.has("tlsAlpn")) "" else base.tlsAlpn },
+            tlsFingerprint = o.optString("tlsFingerprint").trim().lowercase()
+                .takeIf { it.isEmpty() || it in TlsOverrides.FINGERPRINTS }
+                ?: base.tlsFingerprint,
+            tlsAllowInsecure = bool("tlsAllowInsecure", base.tlsAllowInsecure),
+            adBlock = bool("adBlock", base.adBlock),
+            preventIpv6Leak = bool("preventIpv6Leak", base.preventIpv6Leak),
+            bypassBittorrent = bool("bypassBittorrent", base.bypassBittorrent),
+            blockUdp443 = bool("blockUdp443", base.blockUdp443),
+            blockAdsGeosite = bool("blockAdsGeosite", base.blockAdsGeosite),
+            directLan = bool("directLan", base.directLan),
+            bypassIran = bool("bypassIran", base.bypassIran),
+            proxyMode = str("proxyMode", base.proxyMode)
+                .takeIf { it in setOf("vpn", "proxy") } ?: base.proxyMode,
+            httpProxy = bool("httpProxy", base.httpProxy),
+            httpProxyPort = int("httpProxyPort", base.httpProxyPort)
+                .coerceIn(1024, 65535),
+            socksProxyPort = int("socksProxyPort", base.socksProxyPort)
+                .coerceIn(1024, 65535),
+            autoOptimize = bool("autoOptimize", base.autoOptimize),
+            obfuscation = bool("obfuscation", base.obfuscation),
+            muxConcurrency = int("muxConcurrency", base.muxConcurrency)
+                .coerceIn(1, 128),
+            muxXudpConcurrency = int("muxXudpConcurrency", base.muxXudpConcurrency)
+                .coerceIn(1, 128),
+            muxQuicReject = bool("muxQuicReject", base.muxQuicReject),
         )
     }
 
@@ -383,6 +488,8 @@ object Store {
         jsonText: String,
         keepAppearance: Boolean = false,
     ): Settings? {
+        // Settings section limit, checked before parsing the backup.
+        if (jsonText.length > MAX_SETTINGS_BACKUP_CHARS) return null
         val root = runCatching { JSONObject(jsonText.trim()) }.getOrNull() ?: return null
         val obj = root.optJSONObject("settings") ?: root
         val current = loadSettings(ctx)
@@ -415,13 +522,39 @@ object Store {
 
     fun todayUsageBytes(ctx: Context) = prefs(ctx).getLong(todayKey(), 0L)
 
+    private fun monthKey() =
+        "usage_month_" + SimpleDateFormat("yyyyMM", Locale.US).format(Date())
+
     fun addUsageBytes(ctx: Context, bytes: Long) {
         if (bytes <= 0) return
         // Service stats thread and UI can race here; read-modify-write
         // must be atomic or increments are lost.
         synchronized(usageLock) {
-            prefs(ctx).edit().putLong(todayKey(), todayUsageBytes(ctx) + bytes).apply()
+            val p = prefs(ctx)
+            p.edit()
+                .putLong(todayKey(), todayUsageBytes(ctx) + bytes)
+                // Monthly counter kept alongside the daily keys so the
+                // month total survives daily-history pruning.
+                .putLong(monthKey(), p.getLong(monthKey(), 0L) + bytes)
+                .apply()
         }
+    }
+
+    /**
+     * Usage in the current calendar month: the sum of this month's daily
+     * usage_yyyyMMdd keys (data recorded before the monthly counter
+     * existed), or the monthly counter when it is larger (daily keys
+     * pruned/cleared since). Never double-counts the two.
+     */
+    fun monthUsageBytes(ctx: Context): Long {
+        val p = prefs(ctx)
+        val prefix = "usage_" + SimpleDateFormat("yyyyMM", Locale.US).format(Date())
+        val dailySum = p.all.entries.sumOf { (key, value) ->
+            if (key.length == 14 && key.startsWith(prefix)) {
+                (value as? Number)?.toLong() ?: 0L
+            } else 0L
+        }
+        return maxOf(dailySum, p.getLong(monthKey(), 0L))
     }
 
 
@@ -567,8 +700,14 @@ object Store {
         }
         val cutoffKey = "usage_" +
             SimpleDateFormat("yyyyMMdd", Locale.US).format(cutoff.time)
+        val monthCutoff = "usage_month_" + SimpleDateFormat("yyyyMM", Locale.US).format(
+            Calendar.getInstance().apply { add(Calendar.MONTH, -13) }.time
+        )
         val stale = prefs(ctx).all.keys
-            .filter { it.startsWith("usage_") && it < cutoffKey }
+            .filter {
+                (it.startsWith("usage_") && !it.startsWith("usage_month_") && it < cutoffKey) ||
+                    (it.startsWith("usage_month_") && it < monthCutoff)
+            }
         if (stale.isNotEmpty()) {
             val editor = prefs(ctx).edit()
             stale.forEach { editor.remove(it) }
@@ -714,15 +853,23 @@ object BackupCrypto {
     private const val MIN_ITERATIONS = 10_000
     private const val MAX_ITERATIONS = 2_000_000
     private const val FORMAT = "pronet-backup-enc"
+    // Backup section size limits, enforced BEFORE any Base64 decode or
+    // PBKDF2 work so a hostile backup file cannot force huge allocations
+    // or key-derivation DoS on restore.
+    private const val MAX_BACKUP_CHARS = 5_000_000
+    private const val MAX_SALT_B64_CHARS = 128
+    private const val MAX_IV_B64_CHARS = 64
+    private const val MAX_DATA_B64_CHARS = MAX_BACKUP_CHARS
 
     fun isEncryptedBackup(text: String): Boolean {
-        if (text.length > 5_000_000) return false
+        if (text.length > MAX_BACKUP_CHARS) return false
         val root = runCatching { JSONObject(text.trim()) }.getOrNull() ?: return false
         return root.optString("format") == FORMAT && root.optString("app") == "ProNet"
     }
 
     /** Iteration count recorded in an encrypted backup file, if present. */
     fun iterationsOf(text: String): Int? {
+        if (text.length > MAX_BACKUP_CHARS) return null
         val root = runCatching { JSONObject(text.trim()) }.getOrNull() ?: return null
         return root.optInt("iterations", 0).takeIf { it > 0 }
     }
@@ -750,13 +897,25 @@ object BackupCrypto {
 
     /** Null on wrong password, corrupt file, or unsupported format. */
     fun decrypt(text: String, password: String): String? = runCatching {
+        if (text.length > MAX_BACKUP_CHARS) return null
         val root = JSONObject(text.trim())
         if (root.optString("format") != FORMAT) return null
         val iterations = root.optInt("iterations", LEGACY_ITERATIONS)
             .coerceIn(MIN_ITERATIONS, MAX_ITERATIONS)
-        val salt = Base64.getDecoder().decode(root.optString("salt"))
-        val iv = Base64.getDecoder().decode(root.optString("iv"))
-        val data = Base64.getDecoder().decode(root.optString("data"))
+        // Section sizes are checked before decoding each section.
+        val saltB64 = root.optString("salt")
+        val ivB64 = root.optString("iv")
+        val dataB64 = root.optString("data")
+        if (saltB64.length !in 1..MAX_SALT_B64_CHARS ||
+            ivB64.length !in 1..MAX_IV_B64_CHARS ||
+            dataB64.length !in 1..MAX_DATA_B64_CHARS
+        ) {
+            return null
+        }
+        val salt = Base64.getDecoder().decode(saltB64)
+        val iv = Base64.getDecoder().decode(ivB64)
+        val data = Base64.getDecoder().decode(dataB64)
+        if (salt.size !in 8..64 || iv.size !in 12..32) return null
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(
             Cipher.DECRYPT_MODE,

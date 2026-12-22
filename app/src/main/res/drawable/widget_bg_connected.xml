@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Widget power button, connected: deep green face with the bright
+     green ring from the web page's connected state. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="oval">
+            <gradient
+                android:type="linear"
+                android:angle="315"
+                android:startColor="#2FAE62"
+                android:centerColor="#0E6B45"
+                android:endColor="#063D2A" />
+            <stroke
+                android:width="3dp"
+                android:color="#3DFF7A" />
+        </shape>
+    </item>
+    <item
+        android:left="10dp"
+        android:top="6dp"
+        android:right="10dp"
+        android:bottom="34dp">
+        <shape android:shape="oval">
+            <gradient
+                android:type="linear"
+                android:angle="270"
+                android:startColor="#4DFFFFFF"
+                android:endColor="#00FFFFFF" />
+        </shape>
+    </item>
+</layer-list>

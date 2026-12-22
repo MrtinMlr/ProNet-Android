@@ -18,6 +18,7 @@ object ConnectCandidates {
         selectedId: String?,
         smartFast: Boolean,
         wireguardOnly: Boolean,
+        quarantinedIds: Set<String> = emptySet(),
     ): List<ServerConfig> {
         var list = configs.filter { it.link.isNotBlank() }
         if (wireguardOnly) list = list.filter { it.protocol == "WireGuard" }
@@ -33,8 +34,7 @@ object ConnectCandidates {
             // the button to connect; smart ordering fills failover after it.
             list.firstOrNull { it.id == selectedId },
         ).distinctBy { it.id }
-        val rest = if (smartFast || head.isEmpty()) sorted
-            else sorted
+        val rest = sorted.filter { it.id !in quarantinedIds }
         return (head + rest.filter { c -> head.none { it.id == c.id } })
             .take(MAX_ATTEMPTS)
     }

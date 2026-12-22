@@ -2,6 +2,7 @@ package com.pronet.android
 
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlin.random.Random
 
 /** One importable config found in user input. [link] is the stored form. */
 data class ImportCandidate(
@@ -49,6 +50,48 @@ object ImportEngine {
     private const val MAX_BASE64_DEPTH = 2
     private const val MAX_JSON_DEPTH = 64
     private const val MAX_CONFIGS = 2000
+    // Section limits, checked BEFORE decoding/validating each section so
+    // a hostile subscription or backup cannot force unbounded work:
+    // one stored link, one JSON array, one line list.
+    private const val MAX_LINK_CHARS = 262_144
+    private const val MAX_JSON_ELEMENTS = 10_000
+    private const val MAX_LINES = 10_000
+
+    /**
+     * Delay before retrying a failed subscription fetch: exponential
+     * backoff (base doubling per attempt, capped at [maxMs]) with equal
+     * jitter — half the capped delay is fixed, half is random — so many
+     * clients failing together do not retry in lockstep, and a retry
+     * never fires immediately. [attempt] is the consecutive-failure
+     * count starting at 0. [randomFraction] is injectable for tests.
+     */
+    fun subscriptionRetryDelayMs(
+        attempt: Int,
+        baseMs: Long = 30_000L,
+        maxMs: Long = 6L * 3_600_000L,
+        randomFraction: Double = Random.nextDouble(),
+    ): Long {
+        val base = baseMs.coerceIn(1_000L, maxMs.coerceAtLeast(1_000L))
+        val cap = maxMs.coerceAtLeast(base)
+        val shift = attempt.coerceIn(0, 20)
+        // Overflow-safe doubling up to the cap.
+        var exponential = base
+        repeat(shift) {
+            exponential = if (exponential >= cap / 2) cap else exponential * 2
+        }
+        exponential = minOf(exponential, cap)
+        val fraction = randomFraction.coerceIn(0.0, 1.0)
+        return exponential / 2 + (exponential / 2 * fraction).toLong()
+    }
+
+    /** Absolute retry time for [subscriptionRetryDelayMs]. */
+    fun subscriptionRetryAtMs(
+        nowMs: Long,
+        attempt: Int,
+        baseMs: Long = 30_000L,
+        maxMs: Long = 6L * 3_600_000L,
+        randomFraction: Double = Random.nextDouble(),
+    ): Long = nowMs + subscriptionRetryDelayMs(attempt, baseMs, maxMs, randomFraction)
 
     fun parse(input: String, existingLinks: Set<String> = emptySet()): ImportReport {
         val collector = Collector(existingLinks)
@@ -137,6 +180,11 @@ object ImportEngine {
                 return
             }
             val t = link.trim()
+            if (t.length > MAX_LINK_CHARS) {
+                invalid++
+                addError("Config is too large (${t.length} chars, max $MAX_LINK_CHARS)")
+                return
+            }
             if (t in seen) {
                 duplicates++
                 return
@@ -229,7 +277,13 @@ object ImportEngine {
         val lines = nonBlankLines(text)
         val recognized = lines.any { isRecognizedLine(it) }
         if (recognized) {
-            lines.forEachIndexed { index, line -> processLine(line, c, "Line ${index + 1}") }
+            if (lines.size > MAX_LINES) {
+                c.reject("Too many lines (${lines.size}, max $MAX_LINES); " +
+                    "only the first $MAX_LINES were read")
+            }
+            lines.take(MAX_LINES).forEachIndexed { index, line ->
+                processLine(line, c, "Line ${index + 1}")
+            }
             return if (lines.size == 1) "single link" else "share links"
         }
 
@@ -293,7 +347,14 @@ object ImportEngine {
         when (parsed) {
             is JSONArray -> {
                 if (parsed.length() == 0) c.reject("JSON array is empty", context)
-                for (i in 0 until parsed.length()) {
+                if (parsed.length() > MAX_JSON_ELEMENTS) {
+                    c.reject(
+                        "JSON array too large (${parsed.length()} entries, " +
+                            "max $MAX_JSON_ELEMENTS); excess entries ignored",
+                        context,
+                    )
+                }
+                for (i in 0 until minOf(parsed.length(), MAX_JSON_ELEMENTS)) {
                     processJsonElement(parsed.opt(i), c, context ?: "Config ${i + 1}")
                 }
                 "JSON array"
@@ -402,6 +463,10 @@ object ImportEngine {
             return
         }
 
+        if (peers.size > MAX_CONFIGS) {
+            c.reject("WireGuard file has too many peers (${peers.size}, max $MAX_CONFIGS)")
+            return
+        }
         peers.forEachIndexed { index, peer ->
             val context = if (peers.size > 1) "Peer ${index + 1}" else null
             val publicKey = peer["publickey"].orEmpty()
@@ -459,6 +524,8 @@ object ImportEngine {
     private fun tryDecodeSubscription(text: String): String? {
         val stripped = text.replace(Regex("\\s"), "")
         if (stripped.length < 16 || stripped.length % 4 == 1) return null
+        // Size-check the decoded form BEFORE allocating it.
+        if (stripped.length / 4L * 3L > MAX_INPUT_CHARS) return null
         if (!Regex("^[A-Za-z0-9+/_-]+={0,2}$").matches(stripped)) return null
         val decoded = runCatching { ConfigParser.b64DecodeToString(stripped) }.getOrNull()
             ?: return null
@@ -486,7 +553,11 @@ object ImportEngine {
             c.reject("Clash YAML has no readable proxies list")
             return
         }
-        proxies.forEachIndexed { index, proxy ->
+        if (proxies.size > MAX_JSON_ELEMENTS) {
+            c.reject("Clash YAML has too many proxies (${proxies.size}, " +
+                "max $MAX_JSON_ELEMENTS); excess ignored")
+        }
+        proxies.take(MAX_JSON_ELEMENTS).forEachIndexed { index, proxy ->
             val context = "Proxy ${index + 1}"
             val name = clashStr(proxy, "name")
             val type = clashStr(proxy, "type").lowercase()

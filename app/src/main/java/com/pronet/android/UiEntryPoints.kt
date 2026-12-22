@@ -4,9 +4,11 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
+import android.content.ComponentName
 import android.content.Context
 import android.widget.RemoteViews
 import android.content.Intent
+import android.graphics.drawable.Icon
 import android.net.VpnService
 import android.os.Build
 import android.service.quicksettings.Tile
@@ -71,6 +73,28 @@ internal object QuickConnect {
     const val EXTRA_REQUEST_ID = "requestId"
 }
 
+/** Repaint every placed widget from the current [VpnState]. */
+internal fun refreshProNetWidgets(ctx: Context) {
+    runCatching {
+        val manager = AppWidgetManager.getInstance(ctx)
+        val ids = manager.getAppWidgetIds(
+            ComponentName(ctx, ProNetWidgetProvider::class.java)
+        )
+        if (ids.isNotEmpty()) {
+            ProNetWidgetProvider().onUpdate(ctx, manager, ids)
+        }
+    }
+}
+
+/** Ask the system to rebind the QS tile so its state catches up. */
+internal fun requestTileRefresh(ctx: Context) {
+    runCatching {
+        TileService.requestListeningState(
+            ctx, ComponentName(ctx, ProNetTileService::class.java)
+        )
+    }
+}
+
 class ProNetTileService : TileService() {
     override fun onStartListening() {
         super.onStartListening()
@@ -91,6 +115,7 @@ class ProNetTileService : TileService() {
             else -> if (!QuickConnect.start(this)) openApp()
         }
         refreshTile()
+        refreshProNetWidgets(this)
     }
 
     private fun refreshTile() {
@@ -103,6 +128,7 @@ class ProNetTileService : TileService() {
             else -> Tile.STATE_INACTIVE
         }
         tile.label = "ProNet"
+        tile.icon = Icon.createWithResource(this, R.drawable.ic_launcher_monochrome)
         if (Build.VERSION.SDK_INT >= 29) {
             tile.subtitle = VpnState.activeConfigName.value ?: when (state) {
                 ConnState.CONNECTED -> "Connected"
@@ -155,27 +181,95 @@ class BootReceiver : BroadcastReceiver() {
     }
 }
 
-/** Home-screen widget: shows state, tap opens the app (VPN permission
- *  flow stays in the app where it belongs). */
+/**
+ * Home-screen widget: a single power button (1x1, resizable). Blue
+ * when disconnected, green with a bright ring when connected, amber
+ * while connecting. Tapping broadcasts [ACTION_TOGGLE] back to this
+ * provider, which toggles through [QuickConnect] — the same path as
+ * the QS tile, so VPN permission/config rules are identical; when
+ * permission or a config is missing it opens the app instead.
+ */
 class ProNetWidgetProvider : AppWidgetProvider() {
+
+    override fun onReceive(context: Context, intent: Intent?) {
+        if (intent?.action == ACTION_TOGGLE) {
+            // QuickConnect.start parses a config off disk; keep it off
+            // the broadcast thread like BootReceiver does.
+            val pending = goAsync()
+            val appCtx = context.applicationContext
+            Thread {
+                try {
+                    when (VpnState.state.value) {
+                        ConnState.CONNECTED, ConnState.CONNECTING,
+                        ConnState.RECONNECTING -> QuickConnect.stop(appCtx)
+                        ConnState.DISCONNECTING -> Unit
+                        else -> if (!QuickConnect.start(appCtx)) {
+                            runCatching {
+                                appCtx.startActivity(
+                                    Intent(appCtx, MainActivity::class.java)
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                )
+                            }
+                        }
+                    }
+                    refreshProNetWidgets(appCtx)
+                    requestTileRefresh(appCtx)
+                    // The service flips state asynchronously; repaint
+                    // once more so the button settles on the real state
+                    // instead of the pre-toggle one.
+                    Thread.sleep(1_400)
+                    refreshProNetWidgets(appCtx)
+                    requestTileRefresh(appCtx)
+                } catch (_: Exception) {
+                    // State repaint on next update still applies.
+                } finally {
+                    pending.finish()
+                }
+            }.start()
+            return
+        }
+        super.onReceive(context, intent)
+    }
+
     override fun onUpdate(
         context: Context, manager: AppWidgetManager, ids: IntArray,
     ) {
-        val open = PendingIntent.getActivity(
-            context, 0,
-            Intent(context, MainActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        val toggle = PendingIntent.getBroadcast(
+            context, 1,
+            Intent(context, ProNetWidgetProvider::class.java)
+                .setAction(ACTION_TOGGLE),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val connected = VpnState.state.value == ConnState.CONNECTED
+        val state = VpnState.state.value
+        val (bg, label) = when (state) {
+            ConnState.CONNECTED ->
+                R.drawable.widget_bg_connected to "Connected"
+            ConnState.CONNECTING, ConnState.RECONNECTING ->
+                R.drawable.widget_bg_connecting to "Connecting"
+            ConnState.DISCONNECTING ->
+                R.drawable.widget_bg_connecting to "Disconnecting"
+            ConnState.ERROR ->
+                R.drawable.widget_bg_disconnected to "Failed"
+            ConnState.DISCONNECTED ->
+                R.drawable.widget_bg_disconnected to "Off"
+        }
         ids.forEach { id ->
             val views = RemoteViews(context.packageName, R.layout.widget_pronet)
-            views.setTextViewText(
-                R.id.widget_state,
-                if (connected) "Connected · tap to open" else "Tap to open",
-            )
-            views.setOnClickPendingIntent(R.id.widget_root, open)
+            views.setInt(R.id.widget_power, "setBackgroundResource", bg)
+            views.setTextViewText(R.id.widget_state, label)
+            views.setOnClickPendingIntent(R.id.widget_root, toggle)
+            if (Build.VERSION.SDK_INT >= 31) {
+                views.setContentDescription(
+                    R.id.widget_root,
+                    "ProNet VPN $label. Tap to " +
+                        if (state == ConnState.CONNECTED) "disconnect" else "connect",
+                )
+            }
             manager.updateAppWidget(id, views)
         }
+    }
+
+    companion object {
+        const val ACTION_TOGGLE = "com.pronet.android.WIDGET_TOGGLE"
     }
 }

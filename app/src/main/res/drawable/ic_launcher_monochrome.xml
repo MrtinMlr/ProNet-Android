@@ -1,8 +1,28 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- PN logo P mark, bright electric blue on deep navy, high contrast. -->
-<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <path android:pathData="M38,82 L38,30 C38,27 40,25 43,25 L58,25 C68,25 76,32.5 76,42 C76,51.5 68,59 58,59 L47,59 L38,68"
-        android:strokeWidth="10" android:strokeColor="#1E9BFF" android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000" />
-    <path android:pathData="M47,59 L38,82 L52,68"
-        android:strokeWidth="8" android:strokeColor="#4DE8FF" android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000" />
+<!--
+  ProNet ribbon-P logo traced as a vector: rounded bowl, diagonal
+  fold cut across the stem and the pointed tail sweeping to the
+  lower left, matching pronet_logo.png. This drawable is both the
+  themed launcher monochrome and the Quick Settings tile icon
+  (manifest android:icon on ProNetTileService), so the shape stays
+  inside the tile/launcher safe zone and reads at 24dp. The system
+  tints it on the tile; the blue/cyan fills keep it visible where
+  no tint is applied.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Main ribbon silhouette with the bowl counter and the fold
+         notch cut out (even-odd). -->
+    <path
+        android:fillColor="#1E8CFF"
+        android:fillType="evenOdd"
+        android:pathData="M33,90 L33,28 C33,21 38,17 45,17 L59,17 C74,17 85,28 85,43 C85,58 74,69 59,69 L47,69 L33,90 Z M46,31 L58,31 C65,31 70,36 70,43 C70,50 65,55 58,55 L46,55 Z M33,60 L46,49 L46,55 L33,68 Z" />
+    <!-- Fold flap below the notch, lighter cyan like the logo's
+         turned ribbon face. -->
+    <path
+        android:fillColor="#4DE8FF"
+        android:pathData="M33,68 L46,55 L46,63 L39,76 L33,83 Z" />
 </vector>

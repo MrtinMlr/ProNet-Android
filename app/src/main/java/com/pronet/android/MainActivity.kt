@@ -88,6 +88,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -392,6 +393,7 @@ internal sealed class Sheet {
     data class QrShow(val cfg: ServerConfig) : Sheet()
     data object SplitApps : Sheet()
     data object KillSwitch : Sheet()
+    data object FakeGps : Sheet()
 }
 
 internal sealed class Dlg {
@@ -401,6 +403,8 @@ internal sealed class Dlg {
     data class EditConfig(val cfg: ServerConfig) : Dlg()
     data class Rename(val cfg: ServerConfig) : Dlg()
     data object Dns : Dlg()
+    /** Text setting editor; kind = "directDomains" | "tlsSni". */
+    data class TextSetting(val kind: String) : Dlg()
     data class Confirm(
         val title: String, val body: String, val actionLabel: String,
         val onConfirm: () -> Unit,
@@ -469,6 +473,13 @@ private fun MainScreen(
     var persistJob by remember { mutableStateOf<Job?>(null) }
 
     val connState by VpnState.state.collectAsState()
+    // UI-side pause flag: the service owns the tunnel, this only
+    // remembers which of PAUSE/RESUME the button sends next. Reset
+    // whenever the tunnel is no longer connected.
+    var paused by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(connState) {
+        if (connState != ConnState.CONNECTED) paused = false
+    }
     val activeId by VpnState.activeConfigId.collectAsState()
     val errorMsg by VpnState.errorMessage.collectAsState()
     val errorStage by VpnState.errorStage.collectAsState()
@@ -835,6 +846,37 @@ private fun MainScreen(
         return ms
     }
 
+    /** Parallel-safe TCP connect timing to the config endpoint; null when
+     *  unreachable. Never touches the native core. */
+    fun tcpPrecheckMs(cfg: ServerConfig): Long? {
+        val outbound = runCatching { ConfigParser.toOutbound(cfg.link) }.getOrNull() ?: return null
+        fun findAddr(o: org.json.JSONObject): Pair<String, Int>? {
+            val addr = o.optString("address"); val port = o.optInt("port", 0)
+            if (addr.isNotBlank() && port in 1..65535) return addr to port
+            val ep = o.optString("endpoint")
+            if (ep.isNotBlank()) {
+                val h = ep.substringBeforeLast(':').trim('[', ']')
+                val pp = ep.substringAfterLast(':').toIntOrNull()
+                if (h.isNotBlank() && pp != null) return h to pp
+            }
+            val keys = o.keys()
+            while (keys.hasNext()) {
+                val v = o.opt(keys.next())
+                if (v is org.json.JSONObject) findAddr(v)?.let { return it }
+                if (v is org.json.JSONArray) for (i in 0 until v.length()) {
+                    (v.opt(i) as? org.json.JSONObject)?.let { findAddr(it)?.let { r -> return r } }
+                }
+            }
+            return null
+        }
+        val (host, port) = findAddr(outbound) ?: return null
+        val t0 = System.nanoTime()
+        return runCatching {
+            Socket().use { it.connect(InetSocketAddress(host, port), 1200) }
+            ((System.nanoTime() - t0) / 1_000_000).coerceAtLeast(1)
+        }.getOrNull()
+    }
+
     fun pingAll() {
         if (busy) return
         if (NativeProbeGate.vpnActive()) { showToast(t(lang, "disconnectFirst")); return }
@@ -850,19 +892,34 @@ private fun MainScreen(
         pingProgress = 0 to targets.size
         pingJob = scope.launch {
             try {
-                val sem = Semaphore(1) // native probe serialized in pingOne
+                // Fast path: parallel TCP connect pre-check (24-way, 1.2s)
+                // filters dead servers in seconds; the crash-prone native
+                // probe stays strictly serial and only runs for reachable
+                // servers, fastest TCP first.
+                val doneCount = java.util.concurrent.atomic.AtomicInteger(0)
                 var done = 0
-                coroutineScope {
+                val tcpSem = Semaphore(24)
+                val reachable = coroutineScope {
                     targets.map { cfg ->
-                        async {
-                            sem.withPermit {
+                        async(Dispatchers.IO) {
+                            tcpSem.withPermit {
                                 ensureActive()
-                                pingOne(cfg)
-                                done++
-                                pingProgress = done to targets.size
+                                val tcp = tcpPrecheckMs(cfg)
+                                if (tcp == null) {
+                                    val idx = configs.indexOfFirst { it.id == cfg.id }
+                                    if (idx >= 0) configs[idx] = configs[idx].copy(
+                                        pingMs = null, lastTestAt = System.currentTimeMillis())
+                                    pingProgress = doneCount.incrementAndGet() to targets.size
+                                }
+                                cfg to tcp
                             }
                         }
                     }.awaitAll()
+                }.filter { it.second != null }.sortedBy { it.second }
+                for ((cfg, _) in reachable) {
+                    ensureActive()
+                    pingOne(cfg)
+                    pingProgress = doneCount.incrementAndGet() to targets.size
                 }
                 persist()
                 showToast(
@@ -885,6 +942,7 @@ private fun MainScreen(
         ConnectCandidates.select(
             configs, preferredId, selectedId, settings.smartFast,
             wireguardOnly = settings.protocol == "wireguard",
+            quarantinedIds = VpnState.quarantinedIds.value,
         )
 
     /** Non-blocking ping refresh after a successful connect: capped,
@@ -915,6 +973,24 @@ private fun MainScreen(
         })
     }
 
+    /** Pause/resume the live tunnel without disconnecting it. */
+    fun togglePause() {
+        if (connState != ConnState.CONNECTED) return
+        haptic()
+        val action = if (paused) {
+            "com.pronet.android.RESUME"
+        } else {
+            "com.pronet.android.PAUSE"
+        }
+        runCatching {
+            ctx.startService(Intent(ctx, ProNetVpnService::class.java).apply {
+                this.action = action
+            })
+        }
+        paused = !paused
+        showToast(t(lang, if (paused) "paused" else "connected"))
+    }
+
     /**
      * One connection attempt. Stale-state guard: the attempt carries a
      * local generation + request id (sent as an intent extra and compared
@@ -932,9 +1008,31 @@ private fun MainScreen(
         val json = withContext(Dispatchers.IO) {
             XrayConfig.buildForLink(
                 cfg.link, settings.customDns,
-                ipv6 = settings.ipVersion != "ipv4",
+                ipv6 = settings.ipVersion != "ipv4" && !settings.preventIpv6Leak,
                 sniffing = settings.sniffing, mux = settings.mux, fragment = settings.fragment,
                 bypassLan = settings.routingMode == "bypassLan",
+                mtu = settings.mtu,
+                dnsServers = settings.dnsServers(),
+                routingMode = settings.routingMode,
+                directDomains = settings.directDomains,
+                tlsSniOverride = settings.tlsSniOverride,
+                tlsAlpn = settings.tlsAlpn,
+                tlsFingerprint = settings.tlsFingerprint,
+                tlsAllowInsecure = settings.tlsAllowInsecure,
+                adBlock = settings.adBlock,
+                preventIpv6Leak = settings.preventIpv6Leak,
+                bypassBittorrent = settings.bypassBittorrent,
+                blockUdp443 = settings.blockUdp443,
+                blockAdsGeosite = settings.blockAdsGeosite,
+                directLan = settings.directLan,
+                bypassIran = settings.bypassIran,
+                httpProxy = settings.httpProxy,
+                httpProxyPort = settings.httpProxyPort,
+                autoOptimize = settings.autoOptimize,
+                obfuscation = settings.obfuscation,
+                muxConcurrency = settings.muxConcurrency,
+                muxXudpConcurrency = settings.muxXudpConcurrency,
+                muxQuicReject = settings.muxQuicReject,
             )
         } ?: run {
             lastProbe = t(lang, "invalidConfig")
@@ -943,7 +1041,12 @@ private fun MainScreen(
         if (attemptGeneration.get() != generation) return false
         val initialError = VpnState.errorMessage.value
         val intent = Intent(ctx, ProNetVpnService::class.java).apply {
-            action = ProNetVpnService.ACTION_START
+            // Proxy-only: core + loopback SOCKS/HTTP, no TUN/VPN permission.
+            action = if (settings.proxyMode == "proxy") {
+                ProNetVpnService.ACTION_PROXY_START
+            } else {
+                ProNetVpnService.ACTION_START
+            }
             putExtra(ProNetVpnService.EXTRA_CONFIG, json)
             putExtra(ProNetVpnService.EXTRA_NAME, cfg.name)
             putExtra(ProNetVpnService.EXTRA_ID, cfg.id)
@@ -1097,6 +1200,10 @@ private fun MainScreen(
 
     fun connectWithVpnPermission(preferredId: String? = null) {
         try {
+            if (settings.proxyMode == "proxy") {
+                connect(preferredId) // proxy-only needs no VPN permission
+                return
+            }
             val prepare = VpnService.prepare(ctx)
             if (prepare != null) vpnPermission.launch(prepare) else connect(preferredId)
         } catch (e: Throwable) {
@@ -1238,7 +1345,7 @@ private fun MainScreen(
         }
         if (settings.autoConnect && configs.isNotEmpty() &&
             VpnState.state.value == ConnState.DISCONNECTED &&
-            VpnService.prepare(ctx) == null
+            (settings.proxyMode == "proxy" || VpnService.prepare(ctx) == null)
         ) connect()
     }
     LaunchedEffect(Unit) {
@@ -1549,6 +1656,8 @@ private fun MainScreen(
                             session = sessionRx + sessionTx,
                             speedDown = speedDown, speedUp = speedUp,
                             probeNote = lastProbe,
+                            paused = paused,
+                            onPauseToggle = { togglePause() },
                             onToggle = { toggleConnection() },
                             onServerCard = { scope.launch { pager.animateScrollToPage(0) } },
                         )
@@ -1573,7 +1682,7 @@ private fun MainScreen(
         )
         toast?.let { (msg, undo) ->
             Row(
-                Modifier.align(Alignment.BottomCenter).padding(bottom = 104.dp)
+                Modifier.align(Alignment.BottomCenter).padding(bottom = BottomNavClearance)
                     .liquidGlass(RoundedCornerShape(999.dp), surface = tk.sheetBg)
                     .padding(horizontal = 20.dp, vertical = 13.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1601,15 +1710,15 @@ private fun MainScreen(
     pingProgress?.let { (done, total) ->
         Box(Modifier.fillMaxSize().navigationBarsPadding().displayCutoutPadding()) {
             Row(
-                Modifier.align(Alignment.BottomCenter).padding(bottom = 104.dp)
+                Modifier.align(Alignment.BottomCenter).padding(bottom = BottomNavClearance)
                     .solidCard(RoundedCornerShape(999.dp))
-                    .padding(horizontal = 18.dp, vertical = 11.dp),
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
                     "${t(lang, "pingProgress")} ${Strings.num(lang, done)}/${Strings.num(lang, total)}",
-                    color = tk.label, fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                    color = tk.label, fontSize = 12.5.sp, fontWeight = FontWeight.Bold,
                 )
                 Box(
                     Modifier.minTouchTarget()
@@ -1770,19 +1879,30 @@ internal fun HeaderBubble(lang: String) {
         Modifier.fillMaxWidth().padding(top = 10.dp)
             .liquidGlass(
                 RoundedCornerShape(999.dp),
-                surface = if (tk.dark) Color(0xFF3E4E74).copy(alpha = 0.42f)
-                else Color.White.copy(alpha = 0.36f),
+                surface = if (tk.dark) Color(0xFF17356E).copy(alpha = 0.72f)
+                else Color.White.copy(alpha = 0.55f),
             )
             .padding(horizontal = 12.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(11.dp),
     ) {
-        androidx.compose.foundation.Image(
-            painter = androidx.compose.ui.res.painterResource(R.drawable.pronet_logo),
-            contentDescription = "ProNet",
-            modifier = Modifier.size(32.dp),
-            contentScale = androidx.compose.ui.layout.ContentScale.Fit,
-        )
+        Box(
+            Modifier.size(42.dp).clip(RoundedCornerShape(13.dp))
+                .background(
+                    Brush.linearGradient(
+                        listOf(Color(0xFF37B6FF), Color(0xFF0A63D8))
+                    )
+                )
+                .padding(5.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            androidx.compose.foundation.Image(
+                painter = androidx.compose.ui.res.painterResource(R.drawable.pronet_logo),
+                contentDescription = "ProNet",
+                modifier = Modifier.size(32.dp),
+                contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+            )
+        }
         Column(Modifier.weight(1f)) {
             Text("ProNet", color = tk.label, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
             Text("v${Updater.currentVersionName(ctx)}", color = tk.label2, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
@@ -1809,8 +1929,8 @@ private fun HeaderButton(kind: String, onClick: () -> Unit) {
             Modifier.size(43.dp)
                 .liquidGlass(
                     CircleShape,
-                    surface = if (tk.dark) Color(0xFF7896D2).copy(alpha = 0.20f)
-                    else Color.White.copy(alpha = 0.38f),
+                    surface = if (tk.dark) Color(0xFF2A4E8F).copy(alpha = 0.55f)
+                    else Color.White.copy(alpha = 0.45f),
                     lensHeight = 10.dp, lensAmount = 20.dp,
                 ),
             contentAlignment = Alignment.Center,
@@ -1843,7 +1963,7 @@ internal fun TabBar(lang: String, page: Int, onSelect: (Int) -> Unit, modifier: 
         if (!held) lensX.animateTo(page.toFloat(), spring(dampingRatio = 0.72f, stiffness = 320f))
     }
     val tabs = listOf(
-        Triple(Icons.servers, t(lang, "servers"), 0),
+        Triple(Icons.globe, t(lang, "servers"), 0),
         Triple(Icons.power, t(lang, "home"), 1),
         Triple(Icons.settings, t(lang, "settings"), 2),
     )
@@ -1865,14 +1985,14 @@ internal fun TabBar(lang: String, page: Int, onSelect: (Int) -> Unit, modifier: 
                     .scale(if (held) 1.06f else 1f)
                     .liquidGlass(
                         RoundedCornerShape(999.dp),
-                        surface = tk.lensBg.copy(alpha = if (held) 0.62f else 0.92f),
+                        surface = tk.lensBg.copy(alpha = if (held) 0.72f else 0.95f),
                         lensHeight = 12.dp, lensAmount = 24.dp,
                     )
             )
         Row(Modifier.fillMaxWidth()) {
             tabs.forEach { (icon, label, index) ->
                 val active = page == index
-                val color = if (active) Color(0xFF0A6CFF) else tk.label2
+                val color = if (active) tk.accent else tk.label2
                 Column(
                     Modifier.weight(1f).height(52.dp)
                         .semantics {
@@ -1938,6 +2058,8 @@ internal fun HomeScreen(
     speedDown: Long,
     speedUp: Long,
     probeNote: String? = null,
+    paused: Boolean = false,
+    onPauseToggle: () -> Unit = {},
     onToggle: () -> Unit,
     onServerCard: () -> Unit,
 ) {
@@ -1970,15 +2092,19 @@ internal fun HomeScreen(
         label = "pulse",
     )
     val lastOk = Store.lastConnectedAt(ctx)
-    val statusTitle = when (connState) {
-        ConnState.CONNECTED -> t(lang, "connected")
-        ConnState.CONNECTING -> t(lang, "connecting")
-        ConnState.RECONNECTING -> t(lang, "reconnecting")
-        ConnState.DISCONNECTING -> t(lang, "disconnecting")
-        ConnState.ERROR -> t(lang, "failed")
-        ConnState.DISCONNECTED -> t(lang, "notConnected")
+    val statusTitle = when {
+        connected && paused -> t(lang, "paused")
+        else -> when (connState) {
+            ConnState.CONNECTED -> t(lang, "connected")
+            ConnState.CONNECTING -> t(lang, "connecting")
+            ConnState.RECONNECTING -> t(lang, "reconnecting")
+            ConnState.DISCONNECTING -> t(lang, "disconnecting")
+            ConnState.ERROR -> t(lang, "failed")
+            ConnState.DISCONNECTED -> t(lang, "notConnected")
+        }
     }
     val statusSub = when {
+        connected && paused -> t(lang, "pausedSub")
         connected && !probeNote.isNullOrBlank() &&
             probeNote.contains(t(lang, "probeFailed")) -> probeNote
         connected && connectedSince > 0 -> {
@@ -2008,40 +2134,79 @@ internal fun HomeScreen(
     }
 
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
-    val tallEnough = maxHeight > 640.dp
+    // Pause pill adds a row when connected; scroll sooner.
+    val tallEnough = maxHeight > 700.dp
     Column(
         Modifier.fillMaxSize()
             .then(if (tallEnough) Modifier else Modifier.verticalScroll(rememberScrollState()))
             .padding(horizontal = 4.dp, vertical = 6.dp)
-            .padding(bottom = 104.dp),
+            .padding(bottom = BottomNavClearance),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Spacer(Modifier.height(14.dp))
-        // Big connect button with halo, exactly like the page.
+        // Big connect button like the web page: vivid blue gradient
+        // face disconnected, deep green face with a bright green
+        // ring connected, white power glyph, glass sheen on top.
+        // Static brushes only, so performance mode stays cheap.
+        val faceBrush = when {
+            connected && paused -> Brush.linearGradient(
+                listOf(Color(0xFF8A93A6), Color(0xFF4A5266), Color(0xFF2A3040))
+            )
+            connected -> Brush.linearGradient(
+                listOf(Color(0xFF2FAE62), Color(0xFF0E6B45), Color(0xFF063D2A))
+            )
+            reconnecting -> Brush.linearGradient(
+                listOf(Color(0xFFFFC65C), Color(0xFFE8890C), Color(0xFF9A5A00))
+            )
+            failed -> Brush.linearGradient(
+                listOf(Color(0xFFF0564F), Color(0xFFD92D20), Color(0xFF8F1D14))
+            )
+            else -> Brush.linearGradient(
+                listOf(Color(0xFF6FB1FF), Color(0xFF1D5FE0), Color(0xFF0B2E7A))
+            )
+        }
+        val ringBrush = when {
+            connected && !paused -> Brush.linearGradient(
+                listOf(Color(0xFF7DFFA8), Color(0xFF3DFF7A))
+            )
+            connected -> Brush.linearGradient(
+                listOf(Color(0xFFFFC65C), Color(0xFFE8890C))
+            )
+            reconnecting -> Brush.linearGradient(
+                listOf(Color(0xFFFFE3B3), Color(0xFFF5A83D))
+            )
+            failed -> Brush.linearGradient(
+                listOf(Color(0xFFFFB3AE), Color(0xFFFF6B6B))
+            )
+            else -> Brush.linearGradient(
+                listOf(
+                    Color.White.copy(alpha = 0.85f),
+                    Color(0xFF9CC4FF).copy(alpha = 0.45f),
+                )
+            )
+        }
         Box(contentAlignment = Alignment.Center) {
+            // Soft halo behind the ring.
             Box(
-                Modifier.size(204.dp).clip(CircleShape)
+                Modifier.size(212.dp).clip(CircleShape)
                     .background(
                         when {
-                            connected -> Color(0xFFC4F0D8).copy(alpha = if (tk.dark) 0.30f else 0.55f)
-                            reconnecting -> Color(0xFFFBE3B9).copy(alpha = if (tk.dark) 0.28f else 0.55f)
-                            failed -> Color(0xFFF6CACA).copy(alpha = 0.45f)
+                            connected && !paused ->
+                                Color(0xFF1FAE62).copy(alpha = 0.28f)
+                            reconnecting || (connected && paused) ->
+                                Color(0xFFE8890C).copy(alpha = 0.24f)
+                            failed -> Color(0xFFD92D20).copy(alpha = 0.22f)
                             else -> tk.powerHalo
                         }
                     )
             )
             Box(
-                Modifier.size(172.dp).scale(pulse)
-                    .liquidGlass(
-                        CircleShape,
-                        surface = when {
-                            connected -> Color(0xFFA8E2C4).copy(alpha = if (tk.dark) 0.50f else 0.66f)
-                            reconnecting -> Color(0xFFF6D9A8).copy(alpha = if (tk.dark) 0.50f else 0.72f)
-                            connecting -> Color(0xFFD6E6FC).copy(alpha = if (tk.dark) 0.55f else 0.78f)
-                            failed -> Color(0xFFF6CACA).copy(alpha = 0.66f)
-                            else -> tk.powerFace
-                        },
-                        lensHeight = 26.dp, lensAmount = 52.dp,
+                Modifier.size(188.dp).scale(pulse)
+                    .clip(CircleShape)
+                    .background(faceBrush)
+                    .border(
+                        if (connected && !paused) 5.dp else 2.dp,
+                        ringBrush, CircleShape,
                     )
                     .semantics {
                         contentDescription = statusTitle
@@ -2051,10 +2216,22 @@ internal fun HomeScreen(
                     .clickable { onToggle() },
                 contentAlignment = Alignment.Center,
             ) {
+                // Glass sheen across the top half.
+                Box(
+                    Modifier.size(188.dp).clip(CircleShape).background(
+                        Brush.verticalGradient(
+                            listOf(
+                                Color.White.copy(alpha = 0.30f),
+                                Color.Transparent,
+                            )
+                        )
+                    )
+                )
                 if (busyState) {
-                    Canvas(Modifier.size(150.dp).rotate(spin)) {
+                    Canvas(Modifier.size(164.dp).rotate(spin)) {
                         drawArc(
-                            color = if (reconnecting) tk.amber else tk.accent,
+                            color = if (reconnecting) Color(0xFFFFE3B3)
+                            else Color.White.copy(alpha = 0.9f),
                             startAngle = -90f, sweepAngle = 100f,
                             useCenter = false,
                             style = Stroke(5.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round),
@@ -2062,24 +2239,19 @@ internal fun HomeScreen(
                     }
                 }
                 StrokeIcon(
-                    Icons.power,
-                    when {
-                        connected -> if (tk.dark) Color(0xFFA9E8C0) else Color(0xFF14532D)
-                        reconnecting -> tk.amber
-                        failed -> tk.red
-                        else -> tk.powerInk
-                    },
-                    74.dp, strokeWidth = 1.55f,
+                    if (connected && paused) Icons.pause else Icons.power,
+                    if (connected && !paused) Color(0xFFD8FFE6) else Color.White,
+                    76.dp, strokeWidth = 1.55f,
                 )
             }
         }
-        Spacer(Modifier.height(44.dp))
+        Spacer(Modifier.height(30.dp))
         Text(
             statusTitle,
             color = when {
                 failed -> tk.red
-                reconnecting || connState == ConnState.DISCONNECTING -> tk.amber
-                connected -> if (tk.dark) Color(0xFFA9E8C0) else Color(0xFF1E6B3A)
+                paused || reconnecting ||
+                    connState == ConnState.DISCONNECTING -> tk.amber
                 else -> tk.label
             },
             fontSize = 30.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center,
@@ -2090,6 +2262,32 @@ internal fun HomeScreen(
                 statusSub, color = tk.label2, fontSize = 13.5.sp,
                 fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center,
             )
+        }
+        if (connected) {
+            Spacer(Modifier.height(14.dp))
+            Row(
+                Modifier.heightIn(min = 48.dp)
+                    .liquidGlass(RoundedCornerShape(999.dp), surface = tk.glassSurface)
+                    .semantics {
+                        contentDescription =
+                            t(lang, if (paused) "resume" else "pause")
+                        role = Role.Button
+                    }
+                    .clickable { onPauseToggle() }
+                    .padding(horizontal = 22.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                StrokeIcon(
+                    if (paused) Icons.play else Icons.pause,
+                    tk.label, 18.dp, strokeWidth = 2.4f,
+                )
+                Text(
+                    t(lang, if (paused) "resume" else "pause"),
+                    color = tk.label, fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
         }
         if (failed) {
             Spacer(Modifier.height(10.dp))
@@ -2174,13 +2372,13 @@ private fun SpeedCard(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(
-            Modifier.size(34.dp).clip(RoundedCornerShape(12.dp)).background(chipBg),
+            Modifier.size(36.dp).clip(CircleShape).background(chipBg),
             contentAlignment = Alignment.Center,
         ) { StrokeIcon(icon, chipInk, 20.dp, strokeWidth = 2.3f) }
         Spacer(Modifier.height(7.dp))
         val mbps = bytesPerSec / 1_000_000.0
         Text(
-            "${Strings.num(lang, String.format(Locale.US, "%.1f", mbps).removeSuffix(".0"))} MB/s",
+            "\u2066${Strings.num(lang, String.format(Locale.US, "%.1f", mbps).removeSuffix(".0"))} MB/s\u2069",
             color = tk.label, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold,
         )
         Spacer(Modifier.height(2.dp))
@@ -2227,30 +2425,30 @@ private fun LiveInfoCard(
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Box(
-            Modifier.size(54.dp).clip(CircleShape).background(tk.fieldBg),
+            Modifier.size(54.dp).clip(CircleShape).background(
+                Brush.linearGradient(
+                    listOf(Color(0xFF37B6FF), Color(0xFF0A63D8))
+                )
+            ),
             contentAlignment = Alignment.Center,
-        ) { StrokeIcon(Icons.globe, tk.accent, 26.dp, strokeWidth = 2.2f) }
+        ) { StrokeIcon(Icons.globe, Color.White, 26.dp, strokeWidth = 2.2f) }
         Column(Modifier.weight(1f)) {
             Text(
                 if (connected) t(lang, "exitIpViaTunnel") else t(lang, "toolDirect"),
                 color = tk.label2, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
             )
             Text(
-                exitIp ?: "—",
+                exitIp?.let { "\u2066$it\u2069" } ?: "—",
                 color = tk.label, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
             if (copied) Text(t(lang, "copiedIp"), color = tk.green, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             Text(
-                "${t(lang, "configTraffic")}: ${t(lang, "sessionUsage")} ${fmtBytes(lang, session)}",
+                "${t(lang, "configTraffic")}: ${fmtBytes(lang, session)}",
                 color = tk.label2, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
             )
             Text(
-                "${t(lang, "totalUsage")} ${fmtBytes(lang, configTotal)}",
-                color = tk.label2, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-            )
-            Text(
-                t(lang, "estimatedOnDevice"),
+                "${t(lang, "totalUsage")}: ${fmtBytes(lang, configTotal)}",
                 color = tk.label2, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
             )
         }
@@ -2423,7 +2621,7 @@ internal fun ServersScreen(
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
             Modifier.fillMaxSize().padding(horizontal = 4.dp)
-                .padding(bottom = if (selectionMode) 190.dp else 118.dp),
+                .padding(bottom = if (selectionMode) BottomNavClearance + 84.dp else BottomNavClearance),
         ) {
             item(key = "servers-header") {
                 Row(
@@ -2696,7 +2894,7 @@ internal fun ServersScreen(
         if (selectionMode) {
             Row(
                 Modifier.align(Alignment.BottomCenter)
-                    .padding(bottom = 104.dp, start = 8.dp, end = 8.dp)
+                    .padding(bottom = BottomNavClearance, start = 8.dp, end = 8.dp)
                     .fillMaxWidth()
                     .liquidGlass(RoundedCornerShape(999.dp), surface = tk.sheetBg)
                     .padding(horizontal = 10.dp, vertical = 6.dp),
@@ -2957,7 +3155,7 @@ internal fun SettingsScreen(
     CompositionLocalProvider(LocalSettingsQuery provides settingsQuery.trim().lowercase()) {
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-            .padding(horizontal = 4.dp).padding(bottom = 118.dp),
+            .padding(horizontal = 4.dp).padding(bottom = BottomNavClearance),
     ) {
         Text(
             t(lang, "settings"), color = tk.label, fontSize = 34.sp,
@@ -3075,21 +3273,92 @@ internal fun SettingsScreen(
                         t(lang, "ipVersion"),
                         listOf("dual" to "IPv4 + IPv6", "ipv4" to "IPv4", "ipv6" to "IPv6"),
                         settings.ipVersion,
-                    ) { v -> upd { ipVersion = v } }
+                    ) { v ->
+                        upd {
+                            ipVersion = v
+                            // IPv6-only tunnel and the IPv6 leak guard
+                            // contradict each other; last choice wins.
+                            if (v == "ipv6") preventIpv6Leak = false
+                        }
+                    }
                 )
             }
+        }
+
+        /* ----- Mode / local proxy ----- */
+        SectionLabel(t(lang, "proxyMode"))
+        SettingsGroup {
+            if (settingsQuery.isBlank() ||
+                "mode proxy vpn socks http حالت پروکسی".contains(
+                    settingsQuery.trim().lowercase()
+                )
+            ) Column(Modifier.padding(horizontal = 20.dp, vertical = 15.dp)) {
+                Text(
+                    t(lang, "proxyMode"), color = tk.label, fontSize = 16.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    if (lang == "fa") {
+                        "VPN همه ترافیک را از تونل می‌فرستد. فقط پروکسی بدون مجوز VPN " +
+                            "فقط SOCKS روی 127.0.0.1:" +
+                            Strings.num(lang, settings.socksProxyPort) +
+                            " می‌دهد؛ هر برنامه‌ای که به این آدرس وصل شود پروکسی می‌شود."
+                    } else {
+                        "VPN tunnels all traffic. Proxy only needs no VPN " +
+                            "permission: it serves SOCKS at 127.0.0.1:" +
+                            settings.socksProxyPort +
+                            " and only apps pointed at that address are proxied."
+                    },
+                    color = tk.label2, fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+                Spacer(Modifier.height(12.dp))
+                Segmented(
+                    options = listOf(
+                        "vpn" to t(lang, "modeVpn"),
+                        "proxy" to t(lang, "modeProxy"),
+                    ),
+                    current = settings.proxyMode,
+                ) { v -> upd { proxyMode = v } }
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    t(lang, "deviceRouting"), color = tk.label, fontSize = 16.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(Modifier.height(10.dp))
+                Segmented(
+                    options = listOf(
+                        "whole" to t(lang, "wholeDevice"),
+                        "selected" to t(lang, "selectedApps"),
+                    ),
+                    current = if (settings.splitTunneling) "selected" else "whole",
+                ) { v ->
+                    if (v == "selected") {
+                        upd { splitTunneling = true }
+                        actions.onSheet(Sheet.SplitApps)
+                    } else upd { splitTunneling = false }
+                }
+            }
+            val liveSocksPort by VpnState.socksPort.collectAsState()
+            SettingRow(
+                Icons.link, Color(0xFF0AA5C4), t(lang, "socksAddr"),
+                t(lang, "socksAddrSub"),
+                value = "127.0.0.1:" + Strings.num(
+                    lang,
+                    if (liveSocksPort > 0) liveSocksPort else settings.socksProxyPort,
+                ),
+            ) { actions.onDialog(Dlg.TextSetting("socksPort")) }
             SettingToggleRow(
-                Icons.pulse, Color(0xFF5E5CE6), t(lang, "sniffing"), t(lang, "sniffingSub"),
-                settings.sniffing,
-            ) { v -> upd { sniffing = v } }
-            SettingToggleRow(
-                Icons.split, Color(0xFF0AA5C4), t(lang, "mux"), t(lang, "muxSub"),
-                settings.mux,
-            ) { v -> upd { mux = v } }
-            SettingToggleRow(
-                Icons.bolt, Color(0xFFE8890C), t(lang, "fragment"), t(lang, "fragmentSub"),
-                settings.fragment,
-            ) { v -> upd { fragment = v } }
+                Icons.globe, Color(0xFF34C759), t(lang, "httpProxy"),
+                t(lang, "httpProxySub") +
+                    " · 127.0.0.1:${Strings.num(lang, settings.httpProxyPort)}",
+                settings.httpProxy,
+            ) { v -> upd { httpProxy = v } }
+        }
+
+        /* ----- Routing rules ----- */
+        SectionLabel(t(lang, "routingSec"))
+        SettingsGroup {
             SettingRow(
                 Icons.route, Color(0xFF34C759), t(lang, "routing"), t(lang, "routingSub"),
                 value = if (settings.routingMode == "bypassLan") t(lang, "routingBypassLan")
@@ -3106,6 +3375,193 @@ internal fun SettingsScreen(
                     ) { v -> upd { routingMode = v } }
                 )
             }
+            SettingRow(
+                Icons.globe, Color(0xFF0A63D8), t(lang, "directDomains"),
+                t(lang, "directDomainsSub"),
+                value = if (settings.directDomains.isEmpty()) t(lang, "directDomainsNone")
+                else Strings.num(lang, settings.directDomains.size),
+            ) { actions.onDialog(Dlg.TextSetting("directDomains")) }
+            SettingToggleRow(
+                Icons.shieldCheck, Color(0xFF34C759), t(lang, "adBlock"),
+                t(lang, "adBlockSub"), settings.adBlock,
+            ) { v -> upd { adBlock = v } }
+            SettingToggleRow(
+                Icons.route, Color(0xFF34C759), t(lang, "directLan"),
+                t(lang, "directLanSub"), settings.directLan,
+            ) { v -> upd { directLan = v } }
+            SettingToggleRow(
+                Icons.globe, Color(0xFF0A63D8), t(lang, "bypassIran"),
+                t(lang, "bypassIranSub"), settings.bypassIran,
+            ) { v -> upd { bypassIran = v } }
+            SettingToggleRow(
+                Icons.down, Color(0xFFE8890C), t(lang, "bypassBittorrent"),
+                t(lang, "bypassBittorrentSub"), settings.bypassBittorrent,
+            ) { v -> upd { bypassBittorrent = v } }
+            SettingToggleRow(
+                Icons.shieldCheck, Color(0xFF7D5AE0), t(lang, "blockAdsGeosite"),
+                t(lang, "blockAdsGeositeSub"), settings.blockAdsGeosite,
+            ) { v -> upd { blockAdsGeosite = v } }
+            SettingToggleRow(
+                Icons.bolt, Color(0xFFFF383C), t(lang, "blockUdp443"),
+                t(lang, "blockUdp443Sub"), settings.blockUdp443,
+            ) { v -> upd { blockUdp443 = v } }
+            SettingToggleRow(
+                Icons.ip, Color(0xFFFF383C), t(lang, "preventIpv6"),
+                t(lang, "preventIpv6Sub"), settings.preventIpv6Leak,
+            ) { v ->
+                upd {
+                    preventIpv6Leak = v
+                    if (v && ipVersion == "ipv6") ipVersion = "ipv4"
+                }
+            }
+            SettingRow(
+                Icons.info, Color(0xFF8E8E93), t(lang, "webrtc"), t(lang, "webrtcSub"), "",
+            ) {
+                actions.onSheet(
+                    Sheet.Info(t(lang, "webrtc"), t(lang, "webrtcText"), copyable = false)
+                )
+            }
+            SettingRow(
+                Icons.pin, Color(0xFFE8890C), t(lang, "fakeGps"), t(lang, "fakeGpsSub"), "",
+            ) { actions.onSheet(Sheet.FakeGps) }
+        }
+
+        /* ----- TLS ----- */
+        SectionLabel(t(lang, "tlsSec"))
+        SettingsGroup {
+            SettingRow(
+                Icons.lock, Color(0xFF5E5CE6), t(lang, "sniOverride"),
+                t(lang, "sniOverrideSub"),
+                value = settings.tlsSniOverride.ifBlank { t(lang, "configDefault") },
+            ) { actions.onDialog(Dlg.TextSetting("tlsSni")) }
+            SettingRow(
+                Icons.listIcon, Color(0xFF0AA5C4), t(lang, "alpn"), t(lang, "alpnSub"),
+                value = settings.tlsAlpn.ifBlank { t(lang, "configDefault") },
+            ) {
+                actions.onSheet(
+                    Sheet.Select(
+                        t(lang, "alpn"),
+                        listOf(
+                            "" to t(lang, "configDefault"),
+                            "h2,http/1.1" to "h2, http/1.1",
+                            "h2" to "h2",
+                            "http/1.1" to "http/1.1",
+                            "h3,h2,http/1.1" to "h3, h2, http/1.1",
+                        ),
+                        settings.tlsAlpn,
+                    ) { v -> upd { tlsAlpn = v } }
+                )
+            }
+            SettingRow(
+                Icons.shield, Color(0xFF30B0C7), t(lang, "fingerprint"),
+                t(lang, "fingerprintSub"),
+                value = settings.tlsFingerprint.ifBlank { t(lang, "configDefault") },
+            ) {
+                actions.onSheet(
+                    Sheet.Select(
+                        t(lang, "fingerprint"),
+                        listOf("" to t(lang, "configDefault")) +
+                            TlsOverrides.FINGERPRINTS.sorted().map { it to it },
+                        settings.tlsFingerprint,
+                    ) { v -> upd { tlsFingerprint = v } }
+                )
+            }
+            SettingToggleRow(
+                Icons.shield, Color(0xFFFF383C), t(lang, "allowInsecure"),
+                t(lang, "allowInsecureSub"), settings.tlsAllowInsecure,
+            ) { v ->
+                if (v) {
+                    actions.onDialog(
+                        Dlg.Confirm(
+                            t(lang, "allowInsecureTitle"),
+                            t(lang, "allowInsecureText"),
+                            t(lang, "allowInsecure"),
+                        ) { upd { tlsAllowInsecure = true } }
+                    )
+                } else upd { tlsAllowInsecure = false }
+            }
+        }
+
+        /* ----- Tunnel engine ----- */
+        SectionLabel(t(lang, "tunnelSec"))
+        SettingsGroup {
+            SettingRow(
+                Icons.gauge, Color(0xFF0A84FF), t(lang, "mtu"), t(lang, "mtuSub"),
+                value = Strings.num(lang, settings.mtu),
+            ) {
+                val options = (listOf(1280, 1400, 1420, 1500) + settings.mtu)
+                    .distinct().sorted()
+                actions.onSheet(
+                    Sheet.Select(
+                        t(lang, "mtu"),
+                        options.map { it.toString() to Strings.num(lang, it) },
+                        settings.mtu.toString(),
+                    ) { v -> upd { mtu = v.toIntOrNull()?.coerceIn(576, 9000) ?: 1500 } }
+                )
+            }
+            SettingToggleRow(
+                Icons.pulse, Color(0xFF5E5CE6), t(lang, "sniffing"), t(lang, "sniffingSub"),
+                settings.sniffing,
+            ) { v -> upd { sniffing = v } }
+            SettingToggleRow(
+                Icons.split, Color(0xFF0AA5C4), t(lang, "mux"), t(lang, "muxSub"),
+                settings.mux,
+            ) { v -> upd { mux = v } }
+            SettingToggleRow(
+                Icons.bolt, Color(0xFFE8890C), t(lang, "fragment"), t(lang, "fragmentSub"),
+                settings.fragment,
+            ) { v -> upd { fragment = v } }
+            SettingToggleRow(
+                Icons.shield, Color(0xFF7D5AE0), t(lang, "obfuscation"),
+                t(lang, "obfuscationSub"), settings.obfuscation,
+            ) { v -> upd { obfuscation = v } }
+            SettingToggleRow(
+                Icons.gauge, Color(0xFF34C759), t(lang, "autoOptimize"),
+                t(lang, "autoOptimizeSub"), settings.autoOptimize,
+            ) { v ->
+                upd {
+                    autoOptimize = v
+                    if (v) {
+                        // Visible preset, not a hidden heuristic: the
+                        // service reads MTU/fragment from settings.
+                        fragment = true
+                        sniffing = true
+                        if (mtu > 1400) mtu = 1400
+                    }
+                }
+            }
+            SettingRow(
+                Icons.split, Color(0xFF0AA5C4), t(lang, "muxConcurrency"), "",
+                value = Strings.num(lang, settings.muxConcurrency),
+            ) {
+                actions.onSheet(
+                    Sheet.Select(
+                        t(lang, "muxConcurrency"),
+                        listOf(1, 4, 8, 16, 32).map {
+                            it.toString() to Strings.num(lang, it)
+                        },
+                        settings.muxConcurrency.toString(),
+                    ) { v -> upd { muxConcurrency = v.toIntOrNull() ?: 8 } }
+                )
+            }
+            SettingRow(
+                Icons.split, Color(0xFF30B0C7), t(lang, "muxXudpConcurrency"), "",
+                value = Strings.num(lang, settings.muxXudpConcurrency),
+            ) {
+                actions.onSheet(
+                    Sheet.Select(
+                        t(lang, "muxXudpConcurrency"),
+                        listOf(1, 4, 8, 16, 32).map {
+                            it.toString() to Strings.num(lang, it)
+                        },
+                        settings.muxXudpConcurrency.toString(),
+                    ) { v -> upd { muxXudpConcurrency = v.toIntOrNull() ?: 8 } }
+                )
+            }
+            SettingToggleRow(
+                Icons.bolt, Color(0xFFFF383C), t(lang, "muxQuicReject"),
+                t(lang, "muxQuicRejectSub"), settings.muxQuicReject,
+            ) { v -> upd { muxQuicReject = v } }
         }
 
         /* ----- Servers & subscription ----- */
@@ -3285,6 +3741,29 @@ internal fun SettingsScreen(
                     actions.onSheet(Sheet.Info(t(lang, "pingTest"), body))
                 }
             }
+            val monthUsage by produceState(0L, resetTick) {
+                value = withContext(Dispatchers.IO) { Store.monthUsageBytes(ctx) }
+            }
+            SettingRow(
+                Icons.bars, Color(0xFF0A63D8), t(lang, "monthlyUsage"),
+                t(lang, "monthlyUsageSub"), fmtBytes(lang, monthUsage),
+            ) {
+                scope.launch {
+                    val body = withContext(Dispatchers.IO) {
+                        val today = Store.todayUsageBytes(ctx)
+                        val month = Store.monthUsageBytes(ctx)
+                        val last30 = Store.usageHistory(ctx).sumOf { it.second }
+                        listOf(
+                            "${t(lang, "usageToday")}: ${fmtBytes(lang, today)}",
+                            "${t(lang, "usageMonth")}: ${fmtBytes(lang, month)}",
+                            "${t(lang, "usage30")}: ${fmtBytes(lang, last30)}",
+                        ).joinToString("\n")
+                    }
+                    actions.onSheet(
+                        Sheet.Info(t(lang, "monthlyUsage"), body, copyable = false)
+                    )
+                }
+            }
             SettingRow(Icons.listIcon, Color(0xFF7D5AE0), t(lang, "connLog"), t(lang, "connLogSub"), "") {
                 scope.launch {
                     val body = withContext(Dispatchers.IO) {
@@ -3402,7 +3881,14 @@ internal fun SettingsScreen(
             val searchable = listOf(
                 "protocol", "autoConnect", "killSwitch", "split", "smartFast",
                 "failover", "dnsSub", "ipVersion", "sniffing", "mux", "fragment",
-                "routing", "update", "subStatus", "theme", "language", "haptic",
+                "routing", "directDomains", "adBlock", "preventIpv6", "webrtc",
+                "fakeGps", "sniOverride", "alpn", "fingerprint", "allowInsecure",
+                "mtu", "monthlyUsage", "bypassBittorrent", "blockUdp443",
+                "blockAdsGeosite", "directLan", "bypassIran", "proxyMode",
+                "socksAddr", "httpProxy", "deviceRouting", "autoOptimize",
+                "obfuscation", "muxConcurrency", "muxXudpConcurrency",
+                "muxQuicReject",
+                "update", "subStatus", "theme", "language", "haptic",
                 "performanceMode", "secureScreen", "exitIp", "leakCheck",
                 "speedTest", "pingTest", "connLog", "diagnostics",
                 "exportSettings", "backup", "restore", "resetSettings",
@@ -3541,6 +4027,12 @@ internal fun isRtl(): Boolean =
 internal fun GlassToggle(checked: Boolean, onChange: (Boolean) -> Unit) {
     val tk = LocalTokens.current
     val scope = rememberCoroutineScope()
+    // Always read the latest values inside gesture handlers: keying
+    // pointerInput on Unit captured the first `checked`, so tapping
+    // the switch a second time re-sent the same value and it looked
+    // stuck on.
+    val currentChecked by rememberUpdatedState(checked)
+    val currentOnChange by rememberUpdatedState(onChange)
     val pos = remember { Animatable(if (checked) 1f else 0f) }
     val layoutDir = LocalLayoutDirection.current
     LaunchedEffect(checked) {
@@ -3554,7 +4046,7 @@ internal fun GlassToggle(checked: Boolean, onChange: (Boolean) -> Unit) {
                 role = Role.Switch
                 selected = checked
                 stateDescription = if (checked) "on" else "off"
-                onClick { onChange(!checked); true }
+                onClick { currentOnChange(!currentChecked); true }
             },
         contentAlignment = Alignment.Center,
     ) {
@@ -3566,16 +4058,34 @@ internal fun GlassToggle(checked: Boolean, onChange: (Boolean) -> Unit) {
                 lensHeight = 8.dp, lensAmount = 16.dp,
             )
             .pointerInput(Unit) {
-                detectTapGestures { onChange(!checked) }
+                detectTapGestures { currentOnChange(!currentChecked) }
             }
             .pointerInput(Unit) {
                 detectDragGestures(
                     onDragStart = { held = true },
                     onDragEnd = {
                         held = false
-                        onChange(pos.value > 0.5f)
+                        val target = pos.value > 0.5f
+                        if (target != currentChecked) {
+                            currentOnChange(target)
+                        } else {
+                            scope.launch {
+                                pos.animateTo(
+                                    if (currentChecked) 1f else 0f,
+                                    spring(dampingRatio = 0.72f, stiffness = 380f),
+                                )
+                            }
+                        }
                     },
-                    onDragCancel = { held = false },
+                    onDragCancel = {
+                        held = false
+                        scope.launch {
+                            pos.animateTo(
+                                if (currentChecked) 1f else 0f,
+                                spring(dampingRatio = 0.72f, stiffness = 380f),
+                            )
+                        }
+                    },
                 ) { change, drag ->
                     change.consume()
                     val dir = if (layoutDir == LayoutDirection.Rtl) -1f else 1f
@@ -3876,11 +4386,7 @@ internal fun SheetHost(
                 }
                 is Sheet.Info -> {
                     SheetTitle(sheet.title)
-                    Text(
-                        sheet.body, color = tk.label, fontSize = 15.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
-                    )
+                    InfoBody(sheet.body)
                     if (sheet.copyable && sheet.body.isNotBlank()) {
                         MenuOption(
                             Icons.copy,
@@ -4019,6 +4525,26 @@ internal fun SheetHost(
                                     ctx.startActivity(Intent(AndroidSettings.ACTION_VPN_SETTINGS))
                                 }
                             }
+                        onDismiss()
+                    }
+                }
+                Sheet.FakeGps -> {
+                    // Honest guidance only: ProNet does not fake GPS.
+                    SheetTitle(t(lang, "fakeGps"))
+                    Text(
+                        t(lang, "fakeGpsText"), color = tk.label, fontSize = 15.5.sp,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+                    )
+                    MenuOption(Icons.settings, t(lang, "openDevSettings"), "") {
+                        runCatching {
+                            ctx.startActivity(
+                                Intent(AndroidSettings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
+                            )
+                        }.onFailure {
+                            runCatching {
+                                ctx.startActivity(Intent(AndroidSettings.ACTION_SETTINGS))
+                            }
+                        }
                         onDismiss()
                     }
                 }
@@ -4252,6 +4778,66 @@ private fun SplitAppsSheet(lang: String, settings: Settings, actions: Actions) {
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+            }
+        }
+    }
+}
+
+/**
+ * Tool-result body: short line-based results (exit IP, leak check,
+ * speed, ping) render as a blue glass card with label/value rows
+ * and the flag + country/city line as the headline. Long prose
+ * (privacy, welcome) stays plain text.
+ */
+@Composable
+internal fun InfoBody(body: String) {
+    val tk = LocalTokens.current
+    val lines = body.lines().map { it.trim() }.filter { it.isNotEmpty() }
+    val structured = lines.size in 2..9 && lines.all { it.length <= 110 }
+    if (!structured) {
+        Text(
+            body, color = tk.label, fontSize = 15.5.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+        )
+        return
+    }
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)
+            .solidCard(RoundedCornerShape(26.dp))
+            .padding(horizontal = 18.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(11.dp),
+    ) {
+        lines.forEach { line ->
+            val flagHeadline = line.length > 2 &&
+                Character.codePointAt(line, 0) in 0x1F1E6..0x1F1FF
+            val sep = line.indexOf(": ")
+            when {
+                flagHeadline -> Text(
+                    line, color = tk.label, fontSize = 21.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                )
+                sep in 1..24 -> Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        line.substring(0, sep), color = tk.label2,
+                        fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.width(64.dp),
+                    )
+                    Text(
+                        "\u2066${line.substring(sep + 2)}\u2069",
+                        color = tk.label, fontSize = 15.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                else -> Text(
+                    line, color = tk.label2, fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
             }
         }
     }
@@ -4775,6 +5361,78 @@ internal fun DialogHost(
                                 if (primaryIp != null) customDns = primaryIp
                             }
                             onDismiss()
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    CancelButton(lang) { onDismiss() }
+                }
+                is Dlg.TextSetting -> {
+                    val isDomains = dialog.kind == "directDomains"
+                    val isSocksPort = dialog.kind == "socksPort"
+                    val titleKey = when {
+                        isDomains -> "directDomains"
+                        isSocksPort -> "socksAddr"
+                        else -> "sniOverride"
+                    }
+                    var text by remember(dialog.kind) {
+                        mutableStateOf(
+                            when {
+                                isDomains -> settings.directDomains.joinToString("\n")
+                                isSocksPort -> settings.socksProxyPort.toString()
+                                else -> settings.tlsSniOverride
+                            }
+                        )
+                    }
+                    DialogTitle(t(lang, titleKey))
+                    DialogText(
+                        t(
+                            lang, when {
+                                isDomains -> "directDomainsText"
+                                isSocksPort -> "socksAddrSub"
+                                else -> "sniOverrideText"
+                            }
+                        )
+                    )
+                    GlassField(
+                        text, { text = it },
+                        when {
+                            isDomains -> "example.com"
+                            isSocksPort -> "10808"
+                            else -> "www.example.com"
+                        },
+                        ltr = true, multiline = isDomains,
+                        contentDescription = t(lang, titleKey),
+                    )
+                    Spacer(Modifier.height(18.dp))
+                    SaveButton(t(lang, "save")) {
+                        if (isDomains) {
+                            val parsed = RoutingDomains.parse(text)
+                            val entered = text.split('\n', ',', ';', ' ', '\t')
+                                .count { it.isNotBlank() }
+                            if (entered > 0 && parsed.isEmpty()) {
+                                actions.onToast(t(lang, "invalidDomain"))
+                            } else {
+                                actions.onUpdateSettings {
+                                    directDomains = parsed.toMutableList()
+                                }
+                                onDismiss()
+                            }
+                        } else if (isSocksPort) {
+                            val port = text.trim().toIntOrNull()
+                            if (port == null || port !in 1024..65535) {
+                                actions.onToast(t(lang, "invalidPort"))
+                            } else {
+                                actions.onUpdateSettings { socksProxyPort = port }
+                                onDismiss()
+                            }
+                        } else {
+                            val sni = text.trim().lowercase()
+                            if (sni.isNotEmpty() && !RoutingDomains.isHostname(sni)) {
+                                actions.onToast(t(lang, "invalidDomain"))
+                            } else {
+                                actions.onUpdateSettings { tlsSniOverride = sni }
+                                onDismiss()
+                            }
                         }
                     }
                     Spacer(Modifier.height(10.dp))
@@ -5600,17 +6258,35 @@ internal suspend fun runTool(lang: String, block: suspend () -> String): String 
         }.getOrElse { "${t(lang, "toolFailed")}: ${probeErrorName(it)}" }
     }
 
+/** Geo lookup for an exit IP: flag emoji + country, city, ISP. */
+internal data class ExitGeo(
+    val flag: String, val country: String, val city: String, val org: String,
+)
+
+internal fun exitGeo(ip: String): ExitGeo? = runCatching {
+    val o = JSONObject(httpGetText("https://ipapi.co/$ip/json/", 20_000))
+    val code = o.optString("country_code").trim().uppercase()
+    ExitGeo(
+        flag = if (code.length == 2) flagEmoji(code) else "🌐",
+        country = o.optString("country_name").trim(),
+        city = o.optString("city").trim(),
+        org = o.optString("org").trim(),
+    )
+}.getOrNull()
+
 internal fun exitIpText(lang: String): String {
     val viaTunnel = currentSocksEndpoint() != null
     val ip = httpGetText("https://api.ipify.org", 1_000).trim()
-    val geo = runCatching {
-        val o = JSONObject(httpGetText("https://ipapi.co/$ip/json/", 20_000))
-        "${o.optString("country_name")} — ${o.optString("city")} · ${o.optString("org")}"
-    }.getOrDefault("")
+    val geo = exitGeo(ip)
+    val place = geo?.let {
+        listOf(it.country, it.city).filter { v -> v.isNotBlank() }
+            .joinToString(" · ")
+    }.orEmpty()
     return listOf(
         if (viaTunnel) t(lang, "exitIpViaTunnel") else t(lang, "toolDirect"),
+        if (place.isNotBlank()) "${geo!!.flag} $place" else "",
         "IP: $ip",
-        geo,
+        if (!geo?.org.isNullOrBlank()) "${t(lang, "isp")}: ${geo!!.org}" else "",
     ).filter { it.isNotBlank() }.joinToString("\n")
 }
 
@@ -5621,12 +6297,19 @@ internal fun leakText(lang: String, settings: Settings): String {
     val v6 = runCatching {
         httpGetText("https://api6.ipify.org", 1_000).trim()
     }.getOrDefault(if (lang == "fa") "بدون IPv6 عمومی" else "No public IPv6")
+    val geo = if (ip != "—") exitGeo(ip) else null
+    val place = geo?.let {
+        listOf(it.country, it.city).filter { v -> v.isNotBlank() }
+            .joinToString(" · ")
+    }.orEmpty()
     return listOf(
-        if (connected) t(lang, "toolTunnel") else t(lang, "toolDirect"),
-        "DNS: ${settings.customDns} · " +
-            if (connected) t(lang, "diagTunnel") else t(lang, "diagDirect"),
+        if (connected) "✓ ${t(lang, "toolTunnel")}" else "⚠ ${t(lang, "toolDirect")}",
+        if (place.isNotBlank()) "${geo!!.flag} $place" else "",
         "IPv4: $ip",
         "IPv6: $v6",
+        "DNS: ${settings.customDns} · " +
+            if (connected) t(lang, "diagTunnel") else t(lang, "diagDirect"),
+        if (!geo?.org.isNullOrBlank()) "${t(lang, "isp")}: ${geo!!.org}" else "",
         if (connected) {
             if (lang == "fa") {
                 "این بررسی‌ها از داخل تونل انجام شدند؛ حل‌کننده DNS واقعی از داخل برنامه قابل مشاهده نیست."
@@ -5634,7 +6317,7 @@ internal fun leakText(lang: String, settings: Settings): String {
                 "These checks ran through the tunnel; the actual DNS resolver is not observable from inside the app."
             }
         } else t(lang, "exitIpOff"),
-    ).joinToString("\n")
+    ).filter { it.isNotBlank() }.joinToString("\n")
 }
 
 internal fun speedText(lang: String): String {
@@ -5770,53 +6453,24 @@ internal fun applyUiPrefsFromBackup(ctx: Context, text: String) {
     }.apply()
 }
 
-/** Settings object from a backup/settings file, or null when absent. */
+/**
+ * Settings object from a backup/settings file, or null when absent.
+ * Delegates to [Store.settingsFromJson] so every persisted field
+ * (including mtu/doh and the v16 routing/TLS/privacy fields) round-trips
+ * through backup export and restore instead of a hand-kept subset.
+ */
 internal fun settingsFromBackup(text: String): Settings? {
     val root = runCatching { JSONObject(text.trim()) }.getOrNull() ?: return null
     val o = root.optJSONObject("settings") ?: return null
-    val apps = mutableSetOf<String>()
-    o.optJSONArray("splitApps")?.let { arr ->
-        for (i in 0 until arr.length()) apps += arr.optString(i)
-    }
-    val defaults = Settings()
-    return Settings(
-        protocol = o.optString("protocol", defaults.protocol),
-        autoConnect = o.optBoolean("autoConnect", defaults.autoConnect),
-        killSwitch = o.optBoolean("killSwitch", defaults.killSwitch),
-        splitTunneling = o.optBoolean("splitTunneling", defaults.splitTunneling),
-        splitApps = apps,
-        smartFast = o.optBoolean("smartFast", defaults.smartFast),
-        failover = o.optBoolean("failover", defaults.failover),
-        haptic = o.optBoolean("haptic", defaults.haptic),
-        customDns = o.optString("customDns", defaults.customDns)
-            .ifBlank { defaults.customDns },
-        ipVersion = o.optString("ipVersion", defaults.ipVersion),
-        updateIntervalHours = o.optInt(
-            "updateIntervalHours", defaults.updateIntervalHours,
-        ),
-        sniffing = o.optBoolean("sniffing", defaults.sniffing),
-        mux = o.optBoolean("mux", defaults.mux),
-        fragment = o.optBoolean("fragment", defaults.fragment),
-        routingMode = o.optString("routingMode", defaults.routingMode),
-        theme = o.optString("theme", defaults.theme),
-        language = o.optString("language", defaults.language),
-    )
+    return Store.settingsFromJson(o)
 }
 
+/** Settings-only export (kind=settings, no configs or secrets). */
 internal fun settingsJson(
     s: Settings, uiPrefs: JSONObject? = null,
 ): String = JSONObject().apply {
     put("app", "ProNet"); put("kind", "settings"); put("version", 1)
-    put("settings", JSONObject().apply {
-        put("protocol", s.protocol); put("autoConnect", s.autoConnect)
-        put("killSwitch", s.killSwitch); put("splitTunneling", s.splitTunneling)
-        put("splitApps", JSONArray(s.splitApps.toList()))
-        put("smartFast", s.smartFast); put("failover", s.failover); put("haptic", s.haptic)
-        put("customDns", s.customDns); put("ipVersion", s.ipVersion)
-        put("updateIntervalHours", s.updateIntervalHours)
-        put("sniffing", s.sniffing); put("mux", s.mux); put("fragment", s.fragment)
-        put("routingMode", s.routingMode); put("theme", s.theme); put("language", s.language)
-    })
+    put("settings", Store.settingsToJson(s))
     uiPrefs?.let { put("uiPrefs", it) }
 }.toString(2)
 
