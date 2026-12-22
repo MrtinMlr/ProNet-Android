@@ -13,7 +13,7 @@ android {
         applicationId = "com.pronet.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 11
+        versionCode = 12
         versionName = "1.0.0"
         // MVP targets physical ARM phones; x86 emulator images are not shipped.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }

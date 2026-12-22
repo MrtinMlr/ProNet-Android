@@ -196,12 +196,12 @@ object Updater {
     }.getOrDefault(1L)
 
     /** Returns the newer release, null when up to date; throws on failure. */
-    suspend fun check(ctx: Context): Release? = withContext(Dispatchers.IO) {
+    suspend fun check(ctx: Context, force: Boolean = false): Release? = withContext(Dispatchers.IO) {
         currentCoroutineContext().ensureActive()
         val prefs = ctx.getSharedPreferences("pronet", Context.MODE_PRIVATE)
         val cachedAt = prefs.getLong("update_cache_at", 0L)
         val cachedBody = prefs.getString("update_cache_body", null)
-        if (cachedBody != null && System.currentTimeMillis() - cachedAt < 6 * 3600_000L) {
+        if (!force && cachedBody != null && System.currentTimeMillis() - cachedAt < 6 * 3600_000L) {
             return@withContext parseRelease(cachedBody, currentVersionCode(ctx), currentVersionName(ctx))
         }
         val conn = HttpPolicy.open(

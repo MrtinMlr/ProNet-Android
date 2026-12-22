@@ -113,7 +113,7 @@ open(f'{WORK}/AndroidManifest.xml','w').write(_mf)
 cmd = [f'{BT}/aapt2', 'link', '-o', f'{WORK}/resources.apk', '-I', ANDROID_JAR,
        '--manifest', f'{WORK}/AndroidManifest.xml', '--java', f'{WORK}/gen',
        '--min-sdk-version', '26', '--target-sdk-version', '35',
-       '--version-code', '11', '--version-name', '1.0.0', '--auto-add-overlay',
+       '--version-code', '12', '--version-name', '1.0.0', '--auto-add-overlay',
        '--extra-packages', ':'.join(p for p in packages if p != 'com.pronet.android')]
 import tempfile
 app_res_out = f'{WORK}/compiled/app-res.zip'
@@ -175,7 +175,7 @@ if not os.path.exists(keystore):
     run([KEYTOOL, '-genkeypair', '-keystore', keystore, '-storepass', 'android',
          '-keypass', 'android', '-alias', 'androiddebugkey', '-keyalg', 'RSA',
          '-keysize', '2048', '-validity', '10000', '-dname', 'CN=Android Debug,O=Android,C=US'])
-out_apk = f'{HOME}/workspace/your_files/pronet-1.0.0-11.apk'
+out_apk = f'{HOME}/workspace/your_files/pronet-1.0.0-12.apk'
 run([f'{BT}/apksigner', 'sign', '--ks', keystore, '--ks-pass', 'pass:android',
      '--key-pass', 'pass:android', '--v1-signing-enabled', 'true',
      '--v2-signing-enabled', 'true', '--v3-signing-enabled', 'true',

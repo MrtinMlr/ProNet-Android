@@ -794,9 +794,12 @@ private fun MainScreen(
 
     /* ----- ping ----- */
     suspend fun pingOne(cfg: ServerConfig): Long? {
-        // Several endpoints: one blocked generate_204 host must not mark
-        // a healthy server as dead.
-        val ms = withContext(Dispatchers.IO) {
+        // Native probe is NOT safe concurrently (parallel measureOutboundDelay
+        // crashed the process on device): one global permit for every caller
+        // (single, test-all, background), whole body guarded.
+        val ms = try {
+          NativeProbeGate.withPermit {
+            withContext(Dispatchers.IO) {
             val outbound = ConfigParser.toOutbound(cfg.link) ?: return@withContext null
             val probe = XrayConfig.probeConfig(outbound)
             var result: Long? = null
@@ -811,7 +814,10 @@ private fun MainScreen(
                 if (result != null) break
             }
             result
-        }
+            }
+          }
+        } catch (e: CancellationException) { throw e }
+          catch (e: Throwable) { CrashLog.record(ctx, "pingOne", e); null }
         val idx = configs.indexOfFirst { it.id == cfg.id }
         if (idx >= 0) configs[idx] = configs[idx].copy(
             pingMs = ms, lastTestAt = System.currentTimeMillis()
@@ -833,7 +839,7 @@ private fun MainScreen(
         pingProgress = 0 to targets.size
         pingJob = scope.launch {
             try {
-                val sem = Semaphore(8)
+                val sem = Semaphore(1) // native probe serialized in pingOne
                 var done = 0
                 coroutineScope {
                     targets.map { cfg ->
@@ -880,7 +886,7 @@ private fun MainScreen(
         if (stale.isEmpty()) return
         pingJob = scope.launch {
             try {
-                val sem = Semaphore(4)
+                val sem = Semaphore(1)
                 coroutineScope {
                     stale.map { cfg -> async { sem.withPermit { pingOne(cfg) } } }.awaitAll()
                 }
@@ -1048,7 +1054,7 @@ private fun MainScreen(
                     VpnState.state.value = ConnState.RECONNECTING
                     delay(500)
                 }
-                if (connected) { haptic(); refreshPingsInBackground() }
+                if (connected) { haptic() } // no native probes while core runs: crashed on device
                 else if (attemptGeneration.get() == generation) {
                     if (VpnState.state.value == ConnState.RECONNECTING ||
                         VpnState.state.value == ConnState.CONNECTING
@@ -1170,7 +1176,7 @@ private fun MainScreen(
         updateBusy = true
         scope.launch {
             try {
-                val release = Updater.check(ctx)
+                val release = Updater.check(ctx, force = manual)
                 Store.prefs(ctx).edit()
                     .putLong("lastUpdateCheck", System.currentTimeMillis()).apply()
                 if (release != null) updateRelease = release
@@ -1761,7 +1767,7 @@ internal fun HeaderBubble(lang: String) {
         androidx.compose.foundation.Image(
             painter = androidx.compose.ui.res.painterResource(R.drawable.pronet_logo),
             contentDescription = "ProNet",
-            modifier = Modifier.size(48.dp),
+            modifier = Modifier.size(32.dp),
             contentScale = androidx.compose.ui.layout.ContentScale.Fit,
         )
         Column(Modifier.weight(1f)) {
