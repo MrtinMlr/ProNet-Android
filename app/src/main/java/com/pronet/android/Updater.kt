@@ -198,6 +198,12 @@ object Updater {
     /** Returns the newer release, null when up to date; throws on failure. */
     suspend fun check(ctx: Context): Release? = withContext(Dispatchers.IO) {
         currentCoroutineContext().ensureActive()
+        val prefs = ctx.getSharedPreferences("pronet", Context.MODE_PRIVATE)
+        val cachedAt = prefs.getLong("update_cache_at", 0L)
+        val cachedBody = prefs.getString("update_cache_body", null)
+        if (cachedBody != null && System.currentTimeMillis() - cachedAt < 6 * 3600_000L) {
+            return@withContext parseRelease(cachedBody, currentVersionCode(ctx), currentVersionName(ctx))
+        }
         val conn = HttpPolicy.open(
             LATEST_URL,
             headers = mapOf("Accept" to "application/vnd.github+json"),
@@ -213,6 +219,8 @@ object Updater {
                 HttpPolicy.readLimitedText(it, MAX_JSON_BYTES)
             }
             currentCoroutineContext().ensureActive()
+            prefs.edit().putLong("update_cache_at", System.currentTimeMillis())
+                .putString("update_cache_body", body).apply()
             parseRelease(body, currentVersionCode(ctx), currentVersionName(ctx))
         } finally {
             conn.disconnect()

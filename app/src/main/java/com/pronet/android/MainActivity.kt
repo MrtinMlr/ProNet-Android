@@ -258,7 +258,10 @@ fun ProNetApp(incomingText: String? = null, onIncomingConsumed: () -> Unit = {})
     val dark = when (settings.theme) {
         "dark" -> true
         "light" -> false
-        else -> isSystemInDarkTheme()
+        else -> if (settings.darkSchedule) {
+            val h = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+            h >= 19 || h < 7
+        } else isSystemInDarkTheme()
     }
     val lang = when (settings.language) {
         "fa", "en" -> settings.language
@@ -1172,7 +1175,11 @@ private fun MainScreen(
         }
         if (migrated) persist()
         // Auto-update only groups whose interval has actually elapsed.
-        subscriptions.filter {
+        val metered = runCatching {
+            val cm = ctx.getSystemService(android.net.ConnectivityManager::class.java)
+            cm?.isActiveNetworkMetered == true
+        }.getOrDefault(false)
+        if (!(settings.dataSaver && metered)) subscriptions.filter {
             System.currentTimeMillis() - it.lastUpdateAt >
                 settings.updateIntervalHours.coerceAtLeast(1) * 3_600_000L
         }.forEach { fetchSubscription(it) }
@@ -3014,6 +3021,14 @@ internal fun SettingsScreen(
                 Icons.bolt, Color(0xFF34C759), t(lang, "autoConnect"), t(lang, "autoConnectSub"),
                 settings.autoConnect,
             ) { v -> upd { autoConnect = v } }
+            SettingToggleRow(
+                Icons.bolt, Color(0xFF0A84FF), t(lang, "dataSaver"), t(lang, "dataSaverSub"),
+                settings.dataSaver,
+            ) { v -> upd { dataSaver = v } }
+            SettingToggleRow(
+                Icons.info, Color(0xFF5E5CE6), t(lang, "darkSchedule"), t(lang, "darkScheduleSub"),
+                settings.darkSchedule,
+            ) { v -> upd { darkSchedule = v } }
             // Honest kill switch: Android owns Always-on VPN; ProNet cannot
             // claim it is active, so this opens the system screen instead.
             SettingRow(

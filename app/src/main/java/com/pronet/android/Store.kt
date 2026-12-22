@@ -84,6 +84,8 @@ data class Settings(
     var mtu: Int = 1500,                  // TUN MTU, clamped 576..9000 on use
     var doh: String = "",                 // DoH URL override, "" = use customDns
     var secondaryDns: String = "",        // second DNS server, "" = none
+    var dataSaver: Boolean = false,       // skip auto subscription updates on cellular
+    var darkSchedule: Boolean = false,    // dark theme 19:00-07:00 when theme=system
 ) {
     /** Deep-enough copy: the splitApps set is not shared with the original. */
     @Suppress("DEPRECATION")
@@ -284,6 +286,7 @@ object Store {
         put("theme", s.theme); put("language", s.language)
         put("mtu", s.mtu.coerceIn(576, 9000))
         put("doh", s.doh); put("secondaryDns", s.secondaryDns)
+        put("dataSaver", s.dataSaver); put("darkSchedule", s.darkSchedule)
     }
 
     /**
@@ -342,6 +345,8 @@ object Store {
             doh = if (doh.isBlank() || DnsConfig.parseDoh(doh) != null) doh else "",
             secondaryDns = o.optString("secondaryDns")
                 .takeIf { it.isBlank() || DnsConfig.validateDnsServer(it) == null } ?: "",
+            dataSaver = bool("dataSaver", base.dataSaver),
+            darkSchedule = bool("darkSchedule", base.darkSchedule),
         )
     }
 
