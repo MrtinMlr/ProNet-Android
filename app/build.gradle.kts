@@ -46,7 +46,7 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.4")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     // Real liquid glass (refraction + blur) for Compose, Apache-2.0.
     // https://github.com/Kyant0/AndroidLiquidGlass
     implementation("io.github.kyant0:backdrop:1.0.6")
