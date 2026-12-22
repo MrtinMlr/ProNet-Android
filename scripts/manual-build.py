@@ -45,6 +45,21 @@ stdlib = download('https://repo1.maven.org/maven2/org/jetbrains/kotlin/kotlin-st
 reflect = download('https://repo1.maven.org/maven2/org/jetbrains/kotlin/kotlin-reflect/2.3.10/kotlin-reflect-2.3.10.jar', f'{DEPS}/kotlin-reflect.jar')
 zxing = download('https://repo1.maven.org/maven2/com/google/zxing/core/3.5.3/core-3.5.3.jar', f'{DEPS}/zxing.jar')
 
+
+# Transitive AARs the manual list previously missed. versionedparcelable is the
+# superclass of androidx IconCompat; without it connect crashed with
+# 'Failed resolution of Landroidx/core/graphics/drawable/IconCompat;'.
+for _name, _url in [
+    ('versionedparcelable', 'https://maven.google.com/androidx/versionedparcelable/versionedparcelable/1.1.1/versionedparcelable-1.1.1.aar'),
+    ('lifecycle-livedata', 'https://maven.google.com/androidx/lifecycle/lifecycle-livedata/2.8.4/lifecycle-livedata-2.8.4.aar'),
+]:
+    _dir = f'{WORK}/aars/{_name}'
+    if not os.path.exists(f'{_dir}/classes.jar'):
+        _aar = download(_url, f'{DEPS}/{_name}.aar')
+        os.makedirs(_dir, exist_ok=True)
+        with zipfile.ZipFile(_aar) as _z:
+            _z.extractall(_dir)
+
 # jars: extracted AARs (incl. shapes, lifecycle-runtime-compose) + cache jars
 jars = glob.glob(f'{WORK}/aars/*/classes.jar') + glob.glob(f'{WORK}/aars/*/libs/*.jar')
 for g, a, v in [
@@ -98,7 +113,7 @@ open(f'{WORK}/AndroidManifest.xml','w').write(_mf)
 cmd = [f'{BT}/aapt2', 'link', '-o', f'{WORK}/resources.apk', '-I', ANDROID_JAR,
        '--manifest', f'{WORK}/AndroidManifest.xml', '--java', f'{WORK}/gen',
        '--min-sdk-version', '26', '--target-sdk-version', '35',
-       '--version-code', '10', '--version-name', '1.0.0', '--auto-add-overlay',
+       '--version-code', '11', '--version-name', '1.0.0', '--auto-add-overlay',
        '--extra-packages', ':'.join(p for p in packages if p != 'com.pronet.android')]
 import tempfile
 app_res_out = f'{WORK}/compiled/app-res.zip'
@@ -160,12 +175,13 @@ if not os.path.exists(keystore):
     run([KEYTOOL, '-genkeypair', '-keystore', keystore, '-storepass', 'android',
          '-keypass', 'android', '-alias', 'androiddebugkey', '-keyalg', 'RSA',
          '-keysize', '2048', '-validity', '10000', '-dname', 'CN=Android Debug,O=Android,C=US'])
-out_apk = f'{HOME}/workspace/your_files/pronet-1.0.0-10.apk'
+out_apk = f'{HOME}/workspace/your_files/pronet-1.0.0-11.apk'
 run([f'{BT}/apksigner', 'sign', '--ks', keystore, '--ks-pass', 'pass:android',
      '--key-pass', 'pass:android', '--v1-signing-enabled', 'true',
      '--v2-signing-enabled', 'true', '--v3-signing-enabled', 'true',
      '--min-sdk-version', '21', '--out', out_apk, aligned])
 run([f'{BT}/apksigner', 'verify', '--verbose', '--print-certs', '--min-sdk-version', '26', out_apk])
 run([f'{BT}/zipalign', '-c', '-P', '16', '4', out_apk])
+run(['python3', f'{HOME}/workspace/pronet/scripts/verify-dex.py', out_apk, f'{BT}/dexdump'])
 shutil.copy(out_apk, f'{HOME}/workspace/your_files/pronet-1.0.0.apk')
 print('APK:', out_apk, os.path.getsize(out_apk))

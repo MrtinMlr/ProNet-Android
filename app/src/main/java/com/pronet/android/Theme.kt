@@ -277,10 +277,11 @@ fun StrokeIcon(
 /** Minimal SVG path parser: M L H V C A Z, absolute and relative, arcs approximated. */
 fun parseSvgPath(d: String, scale: Float): Path {
     val path = Path()
-    val tokens = Regex("[MLHVCQAZmlhvcqaz]|-?\\d*\\.?\\d+(?:e-?\\d+)?").findAll(d).map { it.value }.toList()
+    val tokens = Regex("[MLHVCQSTAZmlhvcqstaz]|-?\\d*\\.?\\d+(?:e-?\\d+)?").findAll(d).map { it.value }.toList()
     var i = 0
     var cmd = 'M'
     var cx = 0f; var cy = 0f; var sx = 0f; var sy = 0f
+    var pcx = 0f; var pcy = 0f; var pqx = 0f; var pqy = 0f; var prevCmd = ' '
     fun num(): Float = if (i < tokens.size && tokens[i][0].let { it.isDigit() || it == '-' || it == '.' }) tokens[i++].toFloat() else 0f
     fun hasNum(): Boolean = i < tokens.size && tokens[i][0].let { it.isDigit() || it == '-' || it == '.' }
     while (i < tokens.size) {
@@ -315,7 +316,7 @@ fun parseSvgPath(d: String, scale: Float): Path {
                 var x1 = num(); var y1 = num(); var x2 = num(); var y2 = num(); var x = num(); var y = num()
                 if (cmd == 'c') { x1 += cx; y1 += cy; x2 += cx; y2 += cy; x += cx; y += cy }
                 path.cubicTo(x1 * scale, y1 * scale, x2 * scale, y2 * scale, x * scale, y * scale)
-                cx = x; cy = y
+                pcx = x2; pcy = y2; cx = x; cy = y
             }
             'A', 'a' -> while (hasNum()) {
                 val rx = num(); val ry = num(); num(); val large = num(); val sweep = num()
@@ -328,11 +329,28 @@ fun parseSvgPath(d: String, scale: Float): Path {
                 var x1 = num(); var y1 = num(); var x = num(); var y = num()
                 if (cmd == 'q') { x1 += cx; y1 += cy; x += cx; y += cy }
                 path.quadraticBezierTo(x1 * scale, y1 * scale, x * scale, y * scale)
-                cx = x; cy = y
+                pqx = x1; pqy = y1; cx = x; cy = y
+            }
+            'S', 's' -> while (hasNum()) {
+                var x2 = num(); var y2 = num(); var x = num(); var y = num()
+                if (cmd == 's') { x2 += cx; y2 += cy; x += cx; y += cy }
+                val x1 = if (prevCmd in "CcSs") 2 * cx - pcx else cx
+                val y1 = if (prevCmd in "CcSs") 2 * cy - pcy else cy
+                path.cubicTo(x1 * scale, y1 * scale, x2 * scale, y2 * scale, x * scale, y * scale)
+                pcx = x2; pcy = y2; cx = x; cy = y; prevCmd = cmd
+            }
+            'T', 't' -> while (hasNum()) {
+                var x = num(); var y = num()
+                if (cmd == 't') { x += cx; y += cy }
+                val x1 = if (prevCmd in "QqTt") 2 * cx - pqx else cx
+                val y1 = if (prevCmd in "QqTt") 2 * cy - pqy else cy
+                path.quadraticBezierTo(x1 * scale, y1 * scale, x * scale, y * scale)
+                pqx = x1; pqy = y1; cx = x; cy = y; prevCmd = cmd
             }
             'Z', 'z' -> { path.close(); cx = sx; cy = sy }
             else -> i++
         }
+        if (cmd !in "SsTt") prevCmd = cmd
     }
     return path
 }
