@@ -404,12 +404,6 @@ object Store {
         }
     }
 
-    /** Bytes left under today's free cap (never negative). */
-    fun remainingTodayBytes(ctx: Context): Long =
-        (FREE_DAILY_LIMIT_BYTES - todayUsageBytes(ctx)).coerceAtLeast(0L)
-
-    fun isDailyCapReached(ctx: Context): Boolean =
-        todayUsageBytes(ctx) >= FREE_DAILY_LIMIT_BYTES
 
     fun resetTodayUsage(ctx: Context) {
         synchronized(usageLock) { prefs(ctx).edit().remove(todayKey()).apply() }
@@ -643,7 +637,6 @@ object Store {
     }
 
 
-    const val FREE_DAILY_LIMIT_BYTES = 1024L * 1024L * 1024L // 1 GB display cap
 }
 
 /**

@@ -128,7 +128,22 @@ fun QrScanner(
     )
 }
 
+// One reader reused for every frame (creating one per frame churns GC).
+private val qrReader = MultiFormatReader().apply {
+    setHints(
+        mapOf(
+            DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE),
+            DecodeHintType.TRY_HARDER to true,
+        )
+    )
+}
+private val lastQrFrameAt = java.util.concurrent.atomic.AtomicLong(0)
+
 private fun decodeQr(proxy: ImageProxy): String? {
+    // At most ~7 frames/sec: enough for aiming, far less battery/GC.
+    val now = System.currentTimeMillis()
+    val last = lastQrFrameAt.get()
+    if (now - last < 150 || !lastQrFrameAt.compareAndSet(last, now)) return null
     val plane = proxy.planes.firstOrNull() ?: return null
     val buffer = plane.buffer.duplicate()
     val data = ByteArray(buffer.remaining())
@@ -142,14 +157,7 @@ private fun decodeQr(proxy: ImageProxy): String? {
     val source = PlanarYUVLuminanceSource(
         data, plane.rowStride, proxy.height, left, top, cropW, cropH, false,
     )
-    val reader = MultiFormatReader().apply {
-        setHints(
-            mapOf(
-                DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE),
-                DecodeHintType.TRY_HARDER to true,
-            )
-        )
-    }
+    val reader = qrReader
     return runCatching {
         reader.decodeWithState(BinaryBitmap(HybridBinarizer(source))).text
     }.getOrNull() ?: runCatching {

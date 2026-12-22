@@ -2,7 +2,10 @@ package com.pronet.android
 
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProvider
 import android.content.Context
+import android.widget.RemoteViews
 import android.content.Intent
 import android.net.VpnService
 import android.os.Build
@@ -149,5 +152,30 @@ class BootReceiver : BroadcastReceiver() {
                 pending.finish()
             }
         }.start()
+    }
+}
+
+/** Home-screen widget: shows state, tap opens the app (VPN permission
+ *  flow stays in the app where it belongs). */
+class ProNetWidgetProvider : AppWidgetProvider() {
+    override fun onUpdate(
+        context: Context, manager: AppWidgetManager, ids: IntArray,
+    ) {
+        val open = PendingIntent.getActivity(
+            context, 0,
+            Intent(context, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val connected = VpnState.state.value == ConnState.CONNECTED
+        ids.forEach { id ->
+            val views = RemoteViews(context.packageName, R.layout.widget_pronet)
+            views.setTextViewText(
+                R.id.widget_state,
+                if (connected) "Connected · tap to open" else "Tap to open",
+            )
+            views.setOnClickPendingIntent(R.id.widget_root, open)
+            manager.updateAppWidget(id, views)
+        }
     }
 }

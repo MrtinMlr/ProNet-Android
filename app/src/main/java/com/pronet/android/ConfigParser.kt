@@ -828,8 +828,27 @@ object ConfigParser {
     internal fun b64Encode(s: String): String =
         Base64.getEncoder().encodeToString(s.toByteArray(Charsets.UTF_8))
 
+    /** Share links percent-encode spaces; a literal '+' in a password or
+     *  query value is a plus, not a space (URLDecoder would corrupt it). */
     private fun decode(s: String): String =
-        runCatching { URLDecoder.decode(s, "UTF-8") }.getOrDefault(s)
+        runCatching { URLDecoder.decode(s.replace("+", "%2B"), "UTF-8") }.getOrDefault(s)
+
+    /** True when the config disables TLS certificate verification. */
+    fun hasInsecureTls(link: String): Boolean {
+        val t = link.lowercase()
+        return "allowinsecure=1" in t || "allowinsecure=true" in t ||
+            "\"allowinsecure\":true" in t.replace(" ", "") ||
+            "skip-cert-verify: true" in t
+    }
+
+    /** Strip bidi/control characters that can spoof names in the UI. */
+    fun sanitizeName(name: String): String = name
+        .filter { ch ->
+            ch.code !in 0x202A..0x202E && ch.code !in 0x2066..0x2069 &&
+                ch.code != 0x200E && ch.code != 0x200F && ch.code != 0xFEFF &&
+                (ch == '\n' || !ch.isISOControl())
+        }
+        .replace(Regex("\\s+"), " ").trim().take(120)
 
     /** Fragments use %20 for spaces; a literal '+' in a name stays a '+'. */
     private fun decodeFragment(s: String): String =

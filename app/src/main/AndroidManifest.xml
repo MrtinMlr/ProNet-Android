@@ -109,6 +109,17 @@
             </intent-filter>
         </receiver>
 
+        <receiver
+            android:name=".ProNetWidgetProvider"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_pronet_info" />
+        </receiver>
+
         <!-- Serves the downloaded update APK (and shared QR/backup files)
              from cacheDir to the system installer / share targets.
              Authority must stay ${applicationId}.fileprovider. -->

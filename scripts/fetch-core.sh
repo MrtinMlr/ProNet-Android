@@ -9,6 +9,6 @@ URL="https://github.com/2dust/AndroidLibXrayLite/releases/download/${VERSION}/li
 DEST="$(dirname "$0")/../app/libs/libv2ray.aar"
 
 mkdir -p "$(dirname "$DEST")"
-curl -L -o "$DEST" "$URL"
-echo "${SHA256}  ${DEST}" | sha256sum -c -
+curl --fail --retry 3 -L -o "$DEST" "$URL"
+if command -v sha256sum >/dev/null; then echo "${SHA256}  ${DEST}" | sha256sum -c -; else echo "${SHA256}  ${DEST}" | shasum -a 256 -c -; fi
 echo "libv2ray.aar ${VERSION} ready."

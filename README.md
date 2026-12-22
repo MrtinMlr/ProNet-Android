@@ -39,7 +39,7 @@ hold-drag tab lens and switches.
   latency test one/all, sort by ping, smart fastest selection and
   failover to the next config when a connection drops.
 - Real connection state, duration, session usage and live speed from the
-  tunnel; daily usage counter with a 1 GB/day local free-limit display.
+  tunnel; daily/session usage counters (no daily limit).
 - Tools: exit-IP check, DNS/IPv6 leak check, speed test, ping test and
   connection log.
 - Settings that actually apply: custom DNS, IP version, sniffing, mux,
@@ -60,8 +60,6 @@ Honest limits of the Android app:
 - No built-in servers yet: import your own configs or subscription first.
   The backend exists in the separate pronet-server repo but is not
   deployed or wired to the app yet.
-- The 1 GB/day limit is counted locally on the device and can be bypassed
-  by reinstalling. Per-user enforcement needs server-side accounting.
 - Tor, Psiphon, Masque and Warp in Warp appear in the protocol list as
   "coming soon" and are not implemented; Auto and WireGuard are real.
 - There is no activation or payment system. ProNet is free and open source.
@@ -113,7 +111,7 @@ ProNet is a censorship-circumvention tool. It does not promise anonymity.
 
 ## Build
 
-Requirements: JDK 17, Android SDK 35.
+Requirements: JDK 17+ (CI/manual scripts may use 21), Android SDK 36 (compile) / target SDK 35.
 
 ```bash
 ./scripts/fetch-core.sh   # downloads the pinned Xray-core Android library

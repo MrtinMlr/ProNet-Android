@@ -79,8 +79,8 @@ data class Tokens(
 fun tokens(dark: Boolean): Tokens = if (!dark) Tokens(
     dark = false,
     label = Color(0xFF14161C),
-    label2 = Color(0xFF14161C).copy(alpha = 0.58f),
-    label3 = Color(0xFF14161C).copy(alpha = 0.38f),
+    label2 = Color(0xFF14161C).copy(alpha = 0.72f),
+    label3 = Color(0xFF14161C).copy(alpha = 0.60f),
     accent = Color(0xFF0A63D8),
     green = Color(0xFF2F9E44),
     amber = Color(0xFFE8890C),
@@ -111,8 +111,8 @@ fun tokens(dark: Boolean): Tokens = if (!dark) Tokens(
 ) else Tokens(
     dark = true,
     label = Color(0xFFF2F5FB),
-    label2 = Color(0xFFE8EEFA).copy(alpha = 0.62f),
-    label3 = Color(0xFFE8EEFA).copy(alpha = 0.40f),
+    label2 = Color(0xFFE8EEFA).copy(alpha = 0.75f),
+    label3 = Color(0xFFE8EEFA).copy(alpha = 0.62f),
     accent = Color(0xFF4DA3FF),
     green = Color(0xFF4CC96F),
     amber = Color(0xFFF5A83D),

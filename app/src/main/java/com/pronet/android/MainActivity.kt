@@ -18,6 +18,7 @@ import android.provider.Settings as AndroidSettings
 import android.view.HapticFeedbackConstants
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -503,7 +504,27 @@ private fun MainScreen(
                     if (sub.headersJson.isNotBlank()) {
                         runCatching {
                             val h = JSONObject(sub.headersJson)
-                            h.keys().forEach { k -> setRequestProperty(k, h.optString(k)) }
+                            val sameHost = URL(current).host.equals(
+                                URL(rawUrl).host, ignoreCase = true,
+                            )
+                            val blocked = setOf(
+                                "host", "content-length", "connection",
+                                "transfer-encoding", "te", "trailer", "upgrade",
+                            )
+                            val sensitive = setOf(
+                                "authorization", "cookie", "x-api-key", "api-key",
+                            )
+                            var applied = 0
+                            h.keys().forEach { k ->
+                                val key = k.trim().lowercase()
+                                val value = h.optString(k)
+                                if (applied >= 20 || key in blocked ||
+                                    (!sameHost && key in sensitive) ||
+                                    value.length > 4096 ||
+                                    value.any { it == '\r' || it == '\n' }
+                                ) return@forEach
+                                setRequestProperty(k.trim(), value); applied++
+                            }
                         }
                     }
                 }
@@ -797,20 +818,30 @@ private fun MainScreen(
     }
 
     /* ----- connect / failover ----- */
-    fun candidates(preferredId: String? = null): List<ServerConfig> {
-        var list = configs.filter { it.link.isNotBlank() }
-        if (settings.protocol == "wireguard") list = list.filter { it.protocol == "WireGuard" }
-        val preferred = list.firstOrNull { it.id == preferredId }
-        val selected = list.firstOrNull { it.id == selectedId }
-        val sorted = list.sortedBy { it.pingMs ?: Long.MAX_VALUE }
-        return when {
-            // One-tap switch: the tapped server goes first even in
-            // smart-fastest mode; the rest stay as failover candidates.
-            preferred != null ->
-                listOf(preferred) + sorted.filter { it.id != preferred.id }
-            settings.smartFast -> sorted
-            selected != null -> listOf(selected) + sorted.filter { it.id != selected.id }
-            else -> sorted
+    fun candidates(preferredId: String? = null): List<ServerConfig> =
+        ConnectCandidates.select(
+            configs, preferredId, selectedId, settings.smartFast,
+            wireguardOnly = settings.protocol == "wireguard",
+        )
+
+    /** Non-blocking ping refresh after a successful connect: capped,
+     *  silent, cancellable via pingJob; never gates connecting. */
+    fun refreshPingsInBackground() {
+        if (pingJob?.isActive == true) return
+        val now = System.currentTimeMillis()
+        val stale = configs.filter { now - it.lastTestAt > 10 * 60_000 }
+            .sortedBy { it.pingMs ?: Long.MAX_VALUE }.take(48)
+        if (stale.isEmpty()) return
+        pingJob = scope.launch {
+            try {
+                val sem = Semaphore(4)
+                coroutineScope {
+                    stale.map { cfg -> async { sem.withPermit { pingOne(cfg) } } }.awaitAll()
+                }
+                persist()
+            } catch (e: CancellationException) {
+                persist(); throw e
+            } finally { pingJob = null }
         }
     }
 
@@ -946,32 +977,17 @@ private fun MainScreen(
             showToast(t(lang, "emptyMineTitle"))
             return
         }
-        if (Store.todayUsageBytes(ctx) >= Store.FREE_DAILY_LIMIT_BYTES) {
-            showToast(t(lang, "capReached"))
-            return
-        }
         val generation = attemptGeneration.incrementAndGet()
         connectJob = scope.launch {
             try {
-                if (preferredId == null && settings.smartFast && candidates().size > 1) {
-                    val now = System.currentTimeMillis()
-                    val stale = candidates().filter {
-                        val age = now - it.lastTestAt
-                        (it.pingMs == null && age > 60_000) || age > 10 * 60_000
-                    }
-                    if (stale.isNotEmpty()) {
-                        VpnState.state.value = ConnState.CONNECTING
-                        val sem = Semaphore(8)
-                        coroutineScope {
-                            stale.map { cfg -> async { sem.withPermit { pingOne(cfg) } } }.awaitAll()
-                        }
-                        persist()
-                    }
-                }
                 var connected = false
                 val list = candidates(preferredId)
+                val deadline = System.currentTimeMillis() + ConnectCandidates.OVERALL_TIMEOUT_MS
                 for ((i, cfg) in list.withIndex()) {
                     ensureActive()
+                    if (System.currentTimeMillis() > deadline) {
+                        lastProbe = t(lang, "connectTimeout"); break
+                    }
                     if (attemptGeneration.get() != generation) break
                     val isLast = !settings.failover || i == list.lastIndex
                     if (attemptConnect(cfg, generation, isLast)) {
@@ -981,7 +997,7 @@ private fun MainScreen(
                     VpnState.state.value = ConnState.RECONNECTING
                     delay(500)
                 }
-                if (connected) haptic()
+                if (connected) { haptic(); refreshPingsInBackground() }
                 else if (attemptGeneration.get() == generation) {
                     if (VpnState.state.value == ConnState.RECONNECTING ||
                         VpnState.state.value == ConnState.CONNECTING
@@ -1023,12 +1039,14 @@ private fun MainScreen(
                 attemptGeneration.incrementAndGet()
                 switchJob?.cancel()
                 connectJob?.cancel()
+                pingJob?.cancel()
                 stopService()
                 showToast(t(lang, "cancelled"))
             }
             ConnState.DISCONNECTING -> Unit
             ConnState.CONNECTED -> {
                 attemptGeneration.incrementAndGet()
+                pingJob?.cancel()
                 stopService()
             }
             else -> {
@@ -1407,6 +1425,15 @@ private fun MainScreen(
         },
     )
 
+    BackHandler(enabled = pager.currentPage != 1 && sheet == null && dialog == null) {
+        scope.launch { pager.animateScrollToPage(1) }
+    }
+    LaunchedEffect(Unit) {
+        if (!Store.prefs(ctx).getBoolean("onboardingSeen", false)) {
+            Store.prefs(ctx).edit().putBoolean("onboardingSeen", true).apply()
+            sheet = Sheet.Info(t(lang, "welcome"), t(lang, "welcomeText"))
+        }
+    }
     Column(
         Modifier.fillMaxSize().statusBarsPadding().displayCutoutPadding()
             .padding(horizontal = 14.dp)
@@ -1427,7 +1454,7 @@ private fun MainScreen(
                             lang, connState, errorMsg, errorStage, trafficSource, connectedSince,
                             current = configs.firstOrNull { it.id == (activeId ?: selectedId) }
                                 ?: candidates().firstOrNull(),
-                            usage = usage, session = sessionRx + sessionTx,
+                            session = sessionRx + sessionTx,
                             speedDown = speedDown, speedUp = speedUp,
                             probeNote = lastProbe,
                             onToggle = { toggleConnection() },
@@ -1825,7 +1852,6 @@ internal fun HomeScreen(
     trafficSource: String?,
     connectedSince: Long,
     current: ServerConfig?,
-    usage: Long,
     session: Long,
     speedDown: Long,
     speedUp: Long,
@@ -2049,7 +2075,7 @@ internal fun HomeScreen(
             )
         }
         Spacer(Modifier.height(12.dp))
-        UsageCard(lang, usage, session, trafficSource)
+        LiveInfoCard(lang, current, session, connState == ConnState.CONNECTED, trafficSource)
     }
     }
 }
@@ -2080,10 +2106,33 @@ private fun SpeedCard(
     }
 }
 
+/**
+ * Live home info instead of a usage cap: current exit IP (through the
+ * tunnel when connected, direct otherwise, always labelled) and the
+ * traffic consumed from the current config (this session + its total).
+ */
 @Composable
-private fun UsageCard(lang: String, usage: Long, session: Long, trafficSource: String? = null) {
+private fun LiveInfoCard(
+    lang: String, current: ServerConfig?, session: Long,
+    connected: Boolean, trafficSource: String? = null,
+) {
     val tk = LocalTokens.current
-    val fraction = (usage.toFloat() / Store.FREE_DAILY_LIMIT_BYTES).coerceIn(0f, 1f)
+    val ctx = LocalContext.current
+    var exitIp by remember { mutableStateOf<String?>(null) }
+    var configTotal by remember(current?.id) { mutableStateOf(0L) }
+    LaunchedEffect(connected, current?.id) {
+        while (true) {
+            exitIp = withContext(Dispatchers.IO) {
+                runCatching { httpGetText("https://api.ipify.org", 1_000).trim() }
+                    .getOrNull()?.takeIf { it.isNotBlank() }
+            }
+            configTotal = current?.let { Store.serverUsageBytes(ctx, it.id) } ?: 0L
+            delay(30_000)
+        }
+    }
+    LaunchedEffect(current?.id, session) {
+        configTotal = current?.let { Store.serverUsageBytes(ctx, it.id) } ?: 0L
+    }
     Row(
         Modifier.fillMaxWidth()
             .solidCard(RoundedCornerShape(26.dp))
@@ -2091,50 +2140,27 @@ private fun UsageCard(lang: String, usage: Long, session: Long, trafficSource: S
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Box(Modifier.size(74.dp), contentAlignment = Alignment.Center) {
-            Canvas(Modifier.size(74.dp)) {
-                drawArc(
-                    color = tk.usageTrack, startAngle = -90f, sweepAngle = 360f,
-                    useCenter = false, style = Stroke(8.dp.toPx()),
-                )
-                drawArc(
-                    brush = Brush.linearGradient(listOf(Color(0xFF5AA2F0), Color(0xFF2F7FE0))),
-                    startAngle = -90f, sweepAngle = 360f * fraction,
-                    useCenter = false,
-                    style = Stroke(8.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round),
-                )
-            }
-            Text(
-                "${Strings.num(lang, (fraction * 100).roundToInt())}%",
-                color = tk.label, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold,
-            )
-        }
+        Box(
+            Modifier.size(54.dp).clip(CircleShape).background(tk.fieldBg),
+            contentAlignment = Alignment.Center,
+        ) { StrokeIcon(Icons.globe, tk.accent, 26.dp, strokeWidth = 2.2f) }
         Column(Modifier.weight(1f)) {
-            Text(t(lang, "usage"), color = tk.label, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(3.dp))
             Text(
-                "${fmtBytes(lang, usage)} ${t(lang, "localCap")}",
-                color = tk.label2, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold,
+                if (connected) t(lang, "exitIpViaTunnel") else t(lang, "toolDirect"),
+                color = tk.label2, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
             )
             Text(
-                t(lang, "localCapNote"),
-                color = tk.label3, fontSize = 12.sp, fontWeight = FontWeight.Medium,
+                exitIp ?: "—",
+                color = tk.label, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
             Text(
-                "${t(lang, "sessionUsage")}: ${fmtBytes(lang, session)}" +
+                "${t(lang, "configTraffic")}: ${t(lang, "sessionUsage")} " +
+                    "${fmtBytes(lang, session)} · ${t(lang, "totalUsage")} " +
+                    "${fmtBytes(lang, configTotal)}" +
                     " · ${Strings.trafficSourceLabel(lang, trafficSource)}",
                 color = tk.label2, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
             )
-            Spacer(Modifier.height(10.dp))
-            Box(
-                Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(99.dp))
-                    .background(tk.usageTrack)
-            ) {
-                Box(
-                    Modifier.fillMaxWidth(fraction).height(7.dp).clip(RoundedCornerShape(99.dp))
-                        .background(Brush.horizontalGradient(listOf(Color(0xFF5AA2F0), Color(0xFF2F7FE0))))
-                )
-            }
         }
     }
 }
@@ -2797,7 +2823,9 @@ private fun ServerRow(
                 }
                 Text(
                     cfg.protocol + (host.takeIf { it.isNotBlank() }
-                        ?.let { " · $it" } ?: "") + when {
+                        ?.let { " · $it" } ?: "") +
+                        (if (ConfigParser.hasInsecureTls(cfg.link))
+                            " · ⚠ ${t(lang, "insecureTls")}" else "") + when {
                         cfg.pingMs == null && cfg.lastTestAt > 0 ->
                             " · ${t(lang, "pingFailed")}"
                         cfg.lastTestAt == 0L -> " · ${t(lang, "neverTested")}"
@@ -3247,6 +3275,11 @@ internal fun SettingsScreen(
                 "",
             ) {
                 actions.onSheet(Sheet.Info(t(lang, "aboutRow"), t(lang, "aboutText")))
+            }
+            SettingRow(
+                Icons.info, Color(0xFF8E8E93), t(lang, "licenses"), "GPL-3.0 · MPL-2.0 · LGPL-3.0", "",
+            ) {
+                actions.onSheet(Sheet.Info(t(lang, "licenses"), t(lang, "licensesText")))
             }
             SettingRow(
                 Icons.refresh, Color(0xFF34C759), t(lang, "checkUpdate"),
@@ -3964,6 +3997,26 @@ private fun SplitAppsSheet(lang: String, settings: Settings, actions: Actions) {
         }
     }
     SheetTitle(t(lang, "splitPick"))
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .padding(horizontal = 20.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                t(lang, "splitOn"), color = tk.label, fontSize = 15.5.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                t(lang, "splitOnSub"), color = tk.label2, fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+            )
+        }
+        GlassToggle(settings.splitTunneling) { v ->
+            actions.onUpdateSettings { splitTunneling = v }
+        }
+    }
     Text(
         t(lang, "splitEmpty"), color = tk.label2, fontSize = 13.5.sp,
         modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 10.dp),

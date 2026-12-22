@@ -143,7 +143,6 @@ class ProNetVpnService : VpnService() {
     @Volatile private var lastConfigId: String? = null
     @Volatile private var wantConnected = false
     @Volatile private var latestStartId = 0
-    @Volatile private var capEnforcedForGen = -1L
 
     // Usage not yet flushed to Store; guarded by usageLock.
     private val usageLock = Any()
@@ -184,7 +183,25 @@ class ProNetVpnService : VpnService() {
                 return START_NOT_STICKY
             }
             else -> {
-                val configJson = intent?.getStringExtra(EXTRA_CONFIG) ?: return START_NOT_STICKY
+                val configJson = intent?.getStringExtra(EXTRA_CONFIG)
+                if (configJson == null) {
+                    // System restart with a null intent (or a start without
+                    // config): satisfy the foreground deadline, then stop
+                    // cleanly instead of crashing / hanging in foreground.
+                    runCatching { startForeground(NOTIF_ID, buildNotification("ProNet")) }
+                    wantConnected = false
+                    stateMachine.invalidate()
+                    scope.launch {
+                        stateMachine.serialized {
+                            cleanupTunnel()
+                            resetVpnState()
+                            VpnState.state.value = ConnState.DISCONNECTED
+                            stopForeground(STOP_FOREGROUND_REMOVE)
+                            stopSelf(startId)
+                        }
+                    }
+                    return START_NOT_STICKY
+                }
                 val name = intent.getStringExtra(EXTRA_NAME) ?: "ProNet"
                 val id = intent.getStringExtra(EXTRA_ID)
                 lastConfigJson = configJson
@@ -681,37 +698,7 @@ class ProNetVpnService : VpnService() {
                 }
                 if (tick % 5 == 0) {
                     flushPendingUsage()
-                    // Mid-session cap: connecting under the cap does not
-                    // grant unlimited traffic past it.
-                    if (Store.isDailyCapReached(this@ProNetVpnService) &&
-                        capEnforcedForGen != gen
-                    ) {
-                        capEnforcedForGen = gen
-                        enforceDailyCap(gen)
-                        break
-                    }
                 }
-            }
-        }
-    }
-
-    /** Stops the tunnel because today's free cap was reached mid-session. */
-    private fun enforceDailyCap(gen: Long) {
-        if (!stateMachine.isCurrent(gen)) return
-        wantConnected = false
-        VpnState.addDiagnostic("cap", "daily limit reached, disconnecting")
-        scope.launch {
-            stateMachine.serialized {
-                if (!stateMachine.isCurrent(gen)) return@serialized
-                stateMachine.invalidate()
-                VpnState.generation.value = stateMachine.currentGeneration()
-                cleanupTunnel()
-                VpnState.errorMessage.value = "Daily limit reached"
-                VpnState.errorStage.value = "cap"
-                resetVpnState(keepError = true)
-                VpnState.state.value = ConnState.ERROR
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf(latestStartId)
             }
         }
     }
@@ -896,23 +883,37 @@ class ProNetVpnService : VpnService() {
     override fun onRevoke() {
         wantConnected = false
         VpnState.addDiagnostic("revoke", "VPN permission revoked by system/user")
+        // Serialized with start/stop: cleanup can never race a start
+        // that is still building the tunnel (orphan fd/controller).
         stateMachine.invalidate()
-        cleanupTunnel()
-        resetVpnState()
-        VpnState.state.value = ConnState.DISCONNECTED
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf(latestStartId)
+        val startId = latestStartId
+        scope.launch {
+            stateMachine.serialized {
+                cleanupTunnel()
+                resetVpnState()
+                VpnState.state.value = ConnState.DISCONNECTED
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf(startId)
+            }
+        }
         super.onRevoke()
     }
 
     override fun onDestroy() {
         wantConnected = false
         stateMachine.invalidate()
-        cleanupTunnel() // flushes pending usage even when killed by the system
-        if (VpnState.state.value != ConnState.ERROR) {
-            resetVpnState()
-            VpnState.state.value = ConnState.DISCONNECTED
-        } else {
+        // Serialized cleanup (flushes pending usage) so it cannot race
+        // an in-flight start; the scope outlives onDestroy.
+        scope.launch {
+            stateMachine.serialized {
+                cleanupTunnel()
+                if (VpnState.state.value != ConnState.ERROR) {
+                    resetVpnState()
+                    VpnState.state.value = ConnState.DISCONNECTED
+                }
+            }
+        }
+        if (VpnState.state.value == ConnState.ERROR) {
             // Keep the error visible in the UI after the service is gone.
             VpnState.speedDown.value = 0
             VpnState.speedUp.value = 0

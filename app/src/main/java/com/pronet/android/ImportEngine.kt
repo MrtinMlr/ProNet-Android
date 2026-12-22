@@ -47,6 +47,8 @@ object ImportEngine {
     private const val MAX_ERRORS = 50
     private const val MAX_INPUT_CHARS = 5_000_000
     private const val MAX_BASE64_DEPTH = 2
+    private const val MAX_JSON_DEPTH = 64
+    private const val MAX_CONFIGS = 2000
 
     fun parse(input: String, existingLinks: Set<String> = emptySet()): ImportReport {
         val collector = Collector(existingLinks)
@@ -129,6 +131,11 @@ object ImportEngine {
             .map { ConfigParser.identityKey(it) }.toMutableSet()
 
         fun add(link: String, nameHint: String? = null, context: String? = null) {
+            if (candidates.size >= MAX_CONFIGS) {
+                invalid++
+                addError("Config limit reached (max $MAX_CONFIGS per import)")
+                return
+            }
             val t = link.trim()
             if (t in seen) {
                 duplicates++
@@ -154,7 +161,10 @@ object ImportEngine {
             val protocol = ConfigParser.protocolOf(t)
             val name = nameHint?.takeIf { it.isNotBlank() }
                 ?: ConfigParser.nameOf(t, host.ifBlank { protocol })
-            candidates += ImportCandidate(name = name, link = t, protocol = protocol, host = host)
+            candidates += ImportCandidate(
+                name = ConfigParser.sanitizeName(name).ifBlank { protocol },
+                link = t, protocol = protocol, host = host,
+            )
         }
 
         fun reject(reason: String, context: String? = null) {
@@ -184,6 +194,12 @@ object ImportEngine {
         }
 
         // 1. JSON array / object (possibly pretty-printed over many lines).
+        if ((text.startsWith("{") || text.startsWith("[")) &&
+            jsonDepth(text) > MAX_JSON_DEPTH
+        ) {
+            c.reject("JSON is nested too deeply (max $MAX_JSON_DEPTH levels)")
+            return "JSON"
+        }
         if (text.startsWith("{") || text.startsWith("[")) {
             val parsed = runCatching {
                 if (text.startsWith("[")) JSONArray(text) else JSONObject(text)
@@ -233,6 +249,22 @@ object ImportEngine {
             "wireguard/http/https/socks), a JSON Xray config or outbound, a Clash " +
             "YAML proxies list, a WireGuard .conf file, or a Base64 subscription"
         return "unknown"
+    }
+
+    /** Bracket nesting depth, ignoring brackets inside strings. */
+    private fun jsonDepth(text: String): Int {
+        var depth = 0; var max = 0; var inString = false; var escaped = false
+        for (ch in text) {
+            when {
+                escaped -> escaped = false
+                ch == '\\' && inString -> escaped = true
+                ch == '"' -> inString = !inString
+                !inString && (ch == '{' || ch == '[') -> { depth++; if (depth > max) max = depth }
+                !inString && (ch == '}' || ch == ']') -> depth--
+            }
+            if (max > MAX_JSON_DEPTH) return max
+        }
+        return max
     }
 
     private fun nonBlankLines(text: String): List<String> =
