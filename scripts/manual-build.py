@@ -1,0 +1,166 @@
+#!/usr/bin/env python3
+"""Manual ProNet APK build without Gradle daemon (no localhost sockets)."""
+import os, glob, shutil, subprocess, sys, zipfile
+
+HOME = os.path.expanduser('~')
+CACHE = f'{HOME}/workspace/.gradle-home/caches/modules-2/files-2.1'
+SDK = f'{HOME}/workspace/android-sdk'
+BT = f'{SDK}/build-tools/35.0.0'
+JAVA = f'{HOME}/workspace/jdk21/bin/java'
+JAVAC = f'{HOME}/workspace/jdk21/bin/javac'
+KEYTOOL = f'{HOME}/workspace/jdk21/bin/keytool'
+ANDROID_JAR = f'{SDK}/platforms/android-35/android.jar'
+APP = f'{HOME}/workspace/pronet/app'
+WORK = f'{HOME}/workspace/.pronet-build'
+DEPS = f'{HOME}/workspace/.pronet-deps'
+os.makedirs(DEPS, exist_ok=True)
+
+def run(cmd):
+    print('+', cmd[0], '...')
+    env = dict(os.environ)
+    env['PATH'] = f'{HOME}/workspace/jdk21/bin:' + env.get('PATH', '')
+    r = subprocess.run(cmd, capture_output=True, text=True, env=env)
+    if r.returncode != 0:
+        print(r.stdout[-8000:]); print(r.stderr[-8000:])
+        sys.exit(f'FAILED: {cmd[0]}')
+    return r
+
+def download(url, dest):
+    if not os.path.exists(dest) or os.path.getsize(dest) < 1000:
+        run(['curl', '-sL', '-o', dest, url])
+    return dest
+
+def cache_file(g, a, v, ext='jar'):
+    hits = glob.glob(f'{CACHE}/{g}/{a}/{v}/*/{a}-{v}.{ext}')
+    if not hits:
+        hits = [h for h in glob.glob(f'{CACHE}/{g}/{a}/{v}/*/*.{ext}') if 'sources' not in h]
+    if not hits:
+        sys.exit(f'missing {g}:{a}:{v}')
+    return hits[0]
+
+# compiler + extra deps
+compiler = download('https://repo1.maven.org/maven2/org/jetbrains/kotlin/kotlin-compiler-embeddable/2.3.10/kotlin-compiler-embeddable-2.3.10.jar', f'{DEPS}/kotlin-compiler.jar')
+compose_plugin = download('https://repo1.maven.org/maven2/org/jetbrains/kotlin/kotlin-compose-compiler-plugin-embeddable/2.3.10/kotlin-compose-compiler-plugin-embeddable-2.3.10.jar', f'{DEPS}/compose-plugin.jar')
+stdlib = download('https://repo1.maven.org/maven2/org/jetbrains/kotlin/kotlin-stdlib/2.3.10/kotlin-stdlib-2.3.10.jar', f'{DEPS}/kotlin-stdlib.jar')
+reflect = download('https://repo1.maven.org/maven2/org/jetbrains/kotlin/kotlin-reflect/2.3.10/kotlin-reflect-2.3.10.jar', f'{DEPS}/kotlin-reflect.jar')
+zxing = download('https://repo1.maven.org/maven2/com/google/zxing/core/3.5.3/core-3.5.3.jar', f'{DEPS}/zxing.jar')
+
+# jars: extracted AARs (incl. shapes, lifecycle-runtime-compose) + cache jars
+jars = glob.glob(f'{WORK}/aars/*/classes.jar') + glob.glob(f'{WORK}/aars/*/libs/*.jar')
+for g, a, v in [
+    ('androidx.collection', 'collection-jvm', '1.4.4'),
+    ('androidx.collection', 'collection-ktx', '1.4.4'),
+    ('androidx.annotation', 'annotation-jvm', '1.8.1'),
+    ('androidx.concurrent', 'concurrent-futures', '1.1.0'),
+    ('androidx.lifecycle', 'lifecycle-common-jvm', '2.8.4'),
+    ('com.google.guava', 'guava', '33.0.0-android'),
+    ('com.google.guava', 'failureaccess', '1.0.2'),
+    ('androidx.arch.core', 'core-common', '2.2.0'),
+    ('org.jetbrains.kotlinx', 'kotlinx-coroutines-android', '1.8.1'),
+    ('org.jetbrains.kotlinx', 'kotlinx-coroutines-core-jvm', '1.8.1'),
+    ('org.jetbrains', 'annotations', '23.0.0'),
+]:
+    jars.append(cache_file(g, a, v))
+jars += [zxing, stdlib]
+print(len(jars), 'jars')
+
+# resources (reuse compiled flats + link again for safety)
+flats = sorted([p for p in glob.glob(f'{WORK}/compiled/*.zip')
+                if os.path.basename(p).split('.')[0].isdigit()],
+               key=lambda p: int(os.path.basename(p).split('.')[0]))
+# add shapes/lifecycle-compose res if present and not compiled
+extra_res = []
+for name in ('shapes', 'lifecycle-runtime-compose-android'):
+    rd = f'{WORK}/aars/{name}/res'
+    if os.path.isdir(rd) and os.listdir(rd):
+        out = f'{WORK}/compiled/{name}.zip'
+        run([f'{BT}/aapt2', 'compile', '--dir', rd, '-o', out])
+        extra_res.append(out)
+
+import xml.etree.ElementTree as ET
+packages = []
+for d in sorted(glob.glob(f'{WORK}/aars/*')):
+    mf = f'{d}/AndroidManifest.xml'
+    if os.path.exists(mf):
+        try:
+            pkg = ET.parse(mf).getroot().get('package')
+            if pkg and pkg not in packages:
+                packages.append(pkg)
+        except Exception:
+            pass
+
+shutil.rmtree(f'{WORK}/gen', ignore_errors=True)
+os.makedirs(f'{WORK}/gen', exist_ok=True)
+cmd = [f'{BT}/aapt2', 'link', '-o', f'{WORK}/resources.apk', '-I', ANDROID_JAR,
+       '--manifest', f'{WORK}/AndroidManifest.xml', '--java', f'{WORK}/gen',
+       '--min-sdk-version', '26', '--target-sdk-version', '35',
+       '--version-code', '3', '--version-name', '1.0.0', '--auto-add-overlay',
+       '--extra-packages', ':'.join(p for p in packages if p != 'com.pronet.android')]
+import tempfile
+app_res_out = f'{WORK}/compiled/app-res.zip'
+_res_tmp = tempfile.mkdtemp()
+shutil.copytree(f'{APP}/src/main/res/xml', f'{_res_tmp}/xml')
+run([f'{BT}/aapt2', 'compile', '--dir', _res_tmp, '-o', app_res_out])
+cmd += flats + extra_res + [app_res_out]
+run(cmd)
+
+shutil.rmtree(f'{WORK}/rclasses', ignore_errors=True)
+os.makedirs(f'{WORK}/rclasses', exist_ok=True)
+run([JAVAC, '-source', '17', '-target', '17', '-cp', ANDROID_JAR,
+     '-d', f'{WORK}/rclasses'] + glob.glob(f'{WORK}/gen/**/*.java', recursive=True))
+jars.append(f'{WORK}/rclasses')
+
+shutil.rmtree(f'{WORK}/classes', ignore_errors=True)
+os.makedirs(f'{WORK}/classes', exist_ok=True)
+coroutines = cache_file('org.jetbrains.kotlinx', 'kotlinx-coroutines-core-jvm', '1.8.1')
+trove = cache_file('org.jetbrains.intellij.deps', 'trove4j', '1.0.20200330')
+annotations = cache_file('org.jetbrains', 'annotations', '23.0.0')
+sources = glob.glob(f'{APP}/src/main/java/com/pronet/android/*.kt')
+run([JAVA, '-Xmx2g', '-cp', ':'.join([compiler, stdlib, coroutines, trove, reflect, annotations]),
+     'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
+     '-classpath', ':'.join([ANDROID_JAR] + jars),
+     '-Xplugin=' + compose_plugin, '-jvm-target', '17', '-module-name', 'pronet',
+     '-d', f'{WORK}/classes'] + sources)
+
+app_jar = f'{WORK}/app-classes.jar'
+with zipfile.ZipFile(app_jar, 'w') as z:
+    for root_dir in (f'{WORK}/classes', f'{WORK}/rclasses'):
+        for path in glob.glob(root_dir + '/**/*.class', recursive=True):
+            z.write(path, os.path.relpath(path, root_dir))
+
+shutil.rmtree(f'{WORK}/dex', ignore_errors=True)
+os.makedirs(f'{WORK}/dex', exist_ok=True)
+run([f'{BT}/d8', '--lib', ANDROID_JAR, '--min-api', '26', '--output', f'{WORK}/dex',
+     app_jar] + [j for j in jars if j.endswith('.jar')])
+
+apk = f'{WORK}/pronet-unsigned.apk'
+shutil.copy(f'{WORK}/resources.apk', apk)
+native = []
+for so in glob.glob(f'{WORK}/aars/*/jni/*/*.so'):
+    abi = so.split('/')[-2]
+    if abi in ('arm64-v8a', 'armeabi-v7a'):
+        native.append((abi, so))
+with zipfile.ZipFile(apk, 'a', zipfile.ZIP_DEFLATED) as z:
+    for dex in sorted(glob.glob(f'{WORK}/dex/*.dex')):
+        z.write(dex, os.path.basename(dex))
+    seen = set()
+    for abi, so in native:
+        arc = f'lib/{abi}/{os.path.basename(so)}'
+        if arc not in seen:
+            z.write(so, arc); seen.add(arc)
+
+aligned = f'{WORK}/pronet-aligned.apk'
+run([f'{BT}/zipalign', '-f', '-p', '4', apk, aligned])
+keystore = f'{WORK}/debug.keystore'
+if not os.path.exists(keystore):
+    run([KEYTOOL, '-genkeypair', '-keystore', keystore, '-storepass', 'android',
+         '-keypass', 'android', '-alias', 'androiddebugkey', '-keyalg', 'RSA',
+         '-keysize', '2048', '-validity', '10000', '-dname', 'CN=Android Debug,O=Android,C=US'])
+out_apk = f'{HOME}/workspace/your_files/pronet-1.0.0.apk'
+run([f'{BT}/apksigner', 'sign', '--ks', keystore, '--ks-pass', 'pass:android',
+     '--key-pass', 'pass:android', '--v1-signing-enabled', 'true',
+     '--v2-signing-enabled', 'true', '--v3-signing-enabled', 'true',
+     '--min-sdk-version', '21', '--out', out_apk, aligned])
+run([f'{BT}/apksigner', 'verify', '--verbose', '--print-certs', '--min-sdk-version', '21', out_apk])
+run([f'{BT}/zipalign', '-c', '-p', '4', out_apk])
+print('APK:', out_apk, os.path.getsize(out_apk))
