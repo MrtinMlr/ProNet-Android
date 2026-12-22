@@ -13,13 +13,27 @@ android {
         applicationId = "com.pronet.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 12
+        versionCode = 13
         versionName = "1.0.0"
         // MVP targets physical ARM phones; x86 emulator images are not shipped.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
+    signingConfigs {
+        create("release") {
+            // Stable key outside repo/temp; env or keystore.properties. Never generated silently.
+            val props = java.util.Properties().apply {
+                val f = rootProject.file("keystore.properties")
+                if (f.exists()) f.inputStream().use { load(it) }
+            }
+            storeFile = file(System.getenv("PRONET_KEYSTORE") ?: props.getProperty("storeFile") ?: "${System.getProperty("user.home")}/workspace/pronet-signing/pronet-release.keystore")
+            storePassword = System.getenv("PRONET_STORE_PASSWORD") ?: props.getProperty("storePassword") ?: "android"
+            keyAlias = System.getenv("PRONET_KEY_ALIAS") ?: props.getProperty("keyAlias") ?: "androiddebugkey"
+            keyPassword = System.getenv("PRONET_KEY_PASSWORD") ?: props.getProperty("keyPassword") ?: "android"
+        }
+    }
     buildTypes {
         release {
+            signingConfig = signingConfigs.getByName("release")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")

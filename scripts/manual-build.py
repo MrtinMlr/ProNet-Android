@@ -14,6 +14,9 @@ APP = f'{HOME}/workspace/pronet/app'
 WORK = f'{HOME}/workspace/.pronet-build'
 DEPS = f'{HOME}/workspace/.pronet-deps'
 os.makedirs(DEPS, exist_ok=True)
+import re as _re
+VERSION_CODE = _re.search(r'versionCode\s*=\s*(\d+)', open(f'{HOME}/workspace/pronet/app/build.gradle.kts').read()).group(1)
+EXPECTED_CERT_SHA256 = '2d811bc9a5c1ab3e69bedc354a968ea4878626807794610f7f464dbf6bf56f09'
 
 def run(cmd):
     print('+', cmd[0], '...')
@@ -113,7 +116,7 @@ open(f'{WORK}/AndroidManifest.xml','w').write(_mf)
 cmd = [f'{BT}/aapt2', 'link', '-o', f'{WORK}/resources.apk', '-I', ANDROID_JAR,
        '--manifest', f'{WORK}/AndroidManifest.xml', '--java', f'{WORK}/gen',
        '--min-sdk-version', '26', '--target-sdk-version', '35',
-       '--version-code', '12', '--version-name', '1.0.0', '--auto-add-overlay',
+       '--version-code', VERSION_CODE, '--version-name', '1.0.0', '--auto-add-overlay',
        '--extra-packages', ':'.join(p for p in packages if p != 'com.pronet.android')]
 import tempfile
 app_res_out = f'{WORK}/compiled/app-res.zip'
@@ -157,7 +160,7 @@ shutil.copy(f'{WORK}/resources.apk', apk)
 native = []
 for so in glob.glob(f'{WORK}/aars/*/jni/*/*.so'):
     abi = so.split('/')[-2]
-    if abi in ('arm64-v8a',):
+    if abi in ('arm64-v8a', 'armeabi-v7a'):
         native.append((abi, so))
 with zipfile.ZipFile(apk, 'a', zipfile.ZIP_DEFLATED) as z:
     for dex in sorted(glob.glob(f'{WORK}/dex/*.dex')):
@@ -170,17 +173,26 @@ with zipfile.ZipFile(apk, 'a', zipfile.ZIP_DEFLATED) as z:
 
 aligned = f'{WORK}/pronet-aligned.apk'
 run([f'{BT}/zipalign', '-f', '-P', '16', '4', apk, aligned])
-keystore = f'{WORK}/debug.keystore'
+# Stable signing key OUTSIDE temp/repo. Missing key = build stops; never
+# silently generate a new key (that breaks update installs).
+keystore = os.environ.get('PRONET_KEYSTORE', f'{HOME}/workspace/pronet-signing/pronet-release.keystore')
 if not os.path.exists(keystore):
-    run([KEYTOOL, '-genkeypair', '-keystore', keystore, '-storepass', 'android',
-         '-keypass', 'android', '-alias', 'androiddebugkey', '-keyalg', 'RSA',
-         '-keysize', '2048', '-validity', '10000', '-dname', 'CN=Android Debug,O=Android,C=US'])
-out_apk = f'{HOME}/workspace/your_files/pronet-1.0.0-12.apk'
-run([f'{BT}/apksigner', 'sign', '--ks', keystore, '--ks-pass', 'pass:android',
-     '--key-pass', 'pass:android', '--v1-signing-enabled', 'true',
-     '--v2-signing-enabled', 'true', '--v3-signing-enabled', 'true',
-     '--min-sdk-version', '21', '--out', out_apk, aligned])
-run([f'{BT}/apksigner', 'verify', '--verbose', '--print-certs', '--min-sdk-version', '26', out_apk])
+    sys.exit(f'Signing keystore missing: {keystore}. Refusing to generate a new key.')
+ks_pass = os.environ.get('PRONET_STORE_PASSWORD', 'android')
+key_alias = os.environ.get('PRONET_KEY_ALIAS', 'androiddebugkey')
+key_pass = os.environ.get('PRONET_KEY_PASSWORD', 'android')
+out_apk = f'{HOME}/workspace/your_files/pronet-1.0.0-{VERSION_CODE}.apk'
+run([f'{BT}/apksigner', 'sign', '--ks', keystore, '--ks-pass', f'pass:{ks_pass}',
+     '--ks-key-alias', key_alias, '--key-pass', f'pass:{key_pass}',
+     '--v1-signing-enabled', 'true', '--v2-signing-enabled', 'true',
+     '--v3-signing-enabled', 'true', '--min-sdk-version', '21',
+     '--out', out_apk, aligned])
+_verify = run([f'{BT}/apksigner', 'verify', '--verbose', '--print-certs', '--min-sdk-version', '21', out_apk])
+print(_verify.stdout)
+if EXPECTED_CERT_SHA256 not in _verify.stdout:
+    sys.exit('Certificate fingerprint mismatch vs previous releases! Refusing to ship.')
+for _scheme in ('v1 scheme (JAR signing): true','v2 scheme (APK Signature Scheme v2): true','v3 scheme (APK Signature Scheme v3): true'):
+    if _scheme not in _verify.stdout: sys.exit(f'Missing signature scheme: {_scheme}')
 run([f'{BT}/zipalign', '-c', '-P', '16', '4', out_apk])
 run(['python3', f'{HOME}/workspace/pronet/scripts/verify-dex.py', out_apk, f'{BT}/dexdump'])
 shutil.copy(out_apk, f'{HOME}/workspace/your_files/pronet-1.0.0.apk')

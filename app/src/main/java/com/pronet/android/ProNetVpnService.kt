@@ -278,9 +278,11 @@ class ProNetVpnService : VpnService() {
                 VpnState.generation.value = gen
                 VpnState.errorMessage.value = null
                 VpnState.errorStage.value = null
-                VpnState.addDiagnostic("connect", "attempt ${requestId.take(8)} for '$name'")
+                VpnState.addDiagnostic("stage1-permission", "vpn permission granted, attempt ${requestId.take(8)}")
                 // Foreground immediately: startForegroundService has a deadline.
+                VpnState.addDiagnostic("stage2-foreground", "starting foreground service")
                 startForegroundSafe(name)
+                VpnState.addDiagnostic("stage3-notification", "notification shown")
                 VpnState.state.value = ConnState.CONNECTING
                 scope.launch {
                     stateMachine.serialized {
@@ -353,6 +355,7 @@ class ProNetVpnService : VpnService() {
             stage = "split"
             applySplitTunneling(builder, settings)
             stage = "permission"
+            VpnState.addDiagnostic("stage4-tun", "establishing TUN mtu=$mtu")
             val fd = builder.establish()
                 ?: throw IllegalStateException("VPN permission was not granted")
             synchronized(resourceLock) { tunFd = fd }
@@ -360,9 +363,13 @@ class ProNetVpnService : VpnService() {
             VpnState.addDiagnostic("tun", "established mtu=$mtu dns=${dnsServers.joinToString()}")
 
             stage = "parser"
+            VpnState.addDiagnostic("stage5-config", "validating xray json")
             val prepared = prepareConfig(configJson, settings, mtu, dnsServers)
+            VpnState.addDiagnostic("stage6-core-prep", "config prepared ${prepared.outboundSummary}")
             stage = "core"
+            VpnState.addDiagnostic("stage7-initCoreEnv", "initializing core env")
             Libv2ray.initCoreEnv(filesDir.absolutePath, "")
+            VpnState.addDiagnostic("stage8-controller", "creating core controller")
             val ctrl = Libv2ray.newCoreController(object : CoreCallbackHandler {
                 override fun startup(): Long = 0
                 override fun shutdown(): Long = 0
@@ -377,6 +384,7 @@ class ProNetVpnService : VpnService() {
             // Watchdog: a hung startLoop must not hold the connection
             // mutex (and the user's stop tap) hostage forever.
             try {
+                VpnState.addDiagnostic("stage9-startLoop", "starting core loop")
                 Watchdog.runBlockingWithTimeout(START_TIMEOUT_MS, "core-start") {
                     ctrl.startLoop(prepared.json, fd.fd)
                 }
@@ -395,6 +403,7 @@ class ProNetVpnService : VpnService() {
                 waitedMs += 100
                 running = ctrl.isRunning
             }
+            VpnState.addDiagnostic("stage10-isRunning", "isRunning=$running waited=${waitedMs}ms")
             if (!running) throw IllegalStateException("Core did not start")
             if (!stateMachine.isCurrent(gen)) { cleanupTunnel(); return }
 
@@ -410,7 +419,9 @@ class ProNetVpnService : VpnService() {
             }
             // On reconnect session totals keep accumulating across the restart.
             VpnState.trafficSource.value = "xray"
+            VpnState.addDiagnostic("stage11-traffic", "core running, socks 127.0.0.1:${prepared.socksPort}")
             VpnState.state.value = ConnState.CONNECTED
+            VpnState.addDiagnostic("stage12-connected", "CONNECTED")
             VpnState.addDiagnostic(
                 "connected",
                 "'$name' via ${prepared.outboundSummary}; socks 127.0.0.1:${prepared.socksPort}",
@@ -961,7 +972,8 @@ class ProNetVpnService : VpnService() {
         stateMachine.invalidate()
         // Serialized cleanup (flushes pending usage) so it cannot race
         // an in-flight start; the scope outlives onDestroy.
-        scope.launch {
+        // Independent scope: cleanup must not depend on the scope cancelled below.
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             stateMachine.serialized {
                 cleanupTunnel()
                 if (VpnState.state.value != ConnState.ERROR) {

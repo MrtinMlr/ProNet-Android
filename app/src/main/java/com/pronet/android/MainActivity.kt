@@ -797,7 +797,7 @@ private fun MainScreen(
         // Native probe is NOT safe concurrently (parallel measureOutboundDelay
         // crashed the process on device): one global permit for every caller
         // (single, test-all, background), whole body guarded.
-        val ms = try {
+        val ms: Long? = try {
           NativeProbeGate.withPermit {
             withContext(Dispatchers.IO) {
             val outbound = ConfigParser.toOutbound(cfg.link) ?: return@withContext null
@@ -827,6 +827,7 @@ private fun MainScreen(
 
     fun pingAll() {
         if (busy) return
+        if (NativeProbeGate.vpnActive()) { showToast(t(lang, "disconnectFirst")); return }
         val now = System.currentTimeMillis()
         // A failed (or fresh) test may be retried after 60 s, not 10 min.
         val targets = configs.filter { now - it.lastTestAt >= 60_000 }
@@ -879,6 +880,7 @@ private fun MainScreen(
     /** Non-blocking ping refresh after a successful connect: capped,
      *  silent, cancellable via pingJob; never gates connecting. */
     fun refreshPingsInBackground() {
+        if (NativeProbeGate.vpnActive()) return
         if (pingJob?.isActive == true) return
         val now = System.currentTimeMillis()
         val stale = configs.filter { now - it.lastTestAt > 10 * 60_000 }
