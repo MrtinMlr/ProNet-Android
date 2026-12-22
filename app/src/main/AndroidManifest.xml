@@ -23,6 +23,7 @@
          The rules files below exclude the same data as a second layer. -->
     <application
         android:allowBackup="false"
+        android:extractNativeLibs="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
         android:label="ProNet"

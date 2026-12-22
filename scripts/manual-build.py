@@ -94,7 +94,7 @@ os.makedirs(f'{WORK}/gen', exist_ok=True)
 cmd = [f'{BT}/aapt2', 'link', '-o', f'{WORK}/resources.apk', '-I', ANDROID_JAR,
        '--manifest', f'{WORK}/AndroidManifest.xml', '--java', f'{WORK}/gen',
        '--min-sdk-version', '26', '--target-sdk-version', '35',
-       '--version-code', '3', '--version-name', '1.0.0', '--auto-add-overlay',
+       '--version-code', '4', '--version-name', '1.0.0', '--auto-add-overlay',
        '--extra-packages', ':'.join(p for p in packages if p != 'com.pronet.android')]
 import tempfile
 app_res_out = f'{WORK}/compiled/app-res.zip'
@@ -138,7 +138,7 @@ shutil.copy(f'{WORK}/resources.apk', apk)
 native = []
 for so in glob.glob(f'{WORK}/aars/*/jni/*/*.so'):
     abi = so.split('/')[-2]
-    if abi in ('arm64-v8a', 'armeabi-v7a'):
+    if abi in ('arm64-v8a',):
         native.append((abi, so))
 with zipfile.ZipFile(apk, 'a', zipfile.ZIP_DEFLATED) as z:
     for dex in sorted(glob.glob(f'{WORK}/dex/*.dex')):
@@ -147,20 +147,21 @@ with zipfile.ZipFile(apk, 'a', zipfile.ZIP_DEFLATED) as z:
     for abi, so in native:
         arc = f'lib/{abi}/{os.path.basename(so)}'
         if arc not in seen:
-            z.write(so, arc); seen.add(arc)
+            z.write(so, arc, compress_type=zipfile.ZIP_STORED); seen.add(arc)
 
 aligned = f'{WORK}/pronet-aligned.apk'
-run([f'{BT}/zipalign', '-f', '-p', '4', apk, aligned])
+run([f'{BT}/zipalign', '-f', '-P', '16', '4', apk, aligned])
 keystore = f'{WORK}/debug.keystore'
 if not os.path.exists(keystore):
     run([KEYTOOL, '-genkeypair', '-keystore', keystore, '-storepass', 'android',
          '-keypass', 'android', '-alias', 'androiddebugkey', '-keyalg', 'RSA',
          '-keysize', '2048', '-validity', '10000', '-dname', 'CN=Android Debug,O=Android,C=US'])
-out_apk = f'{HOME}/workspace/your_files/pronet-1.0.0.apk'
+out_apk = f'{HOME}/workspace/your_files/pronet-1.0.0-4.apk'
 run([f'{BT}/apksigner', 'sign', '--ks', keystore, '--ks-pass', 'pass:android',
-     '--key-pass', 'pass:android', '--v1-signing-enabled', 'true',
+     '--key-pass', 'pass:android', '--v1-signing-enabled', 'false',
      '--v2-signing-enabled', 'true', '--v3-signing-enabled', 'true',
-     '--min-sdk-version', '21', '--out', out_apk, aligned])
-run([f'{BT}/apksigner', 'verify', '--verbose', '--print-certs', '--min-sdk-version', '21', out_apk])
-run([f'{BT}/zipalign', '-c', '-p', '4', out_apk])
+     '--min-sdk-version', '26', '--out', out_apk, aligned])
+run([f'{BT}/apksigner', 'verify', '--verbose', '--print-certs', '--min-sdk-version', '26', out_apk])
+run([f'{BT}/zipalign', '-c', '-P', '16', '4', out_apk])
+shutil.copy(out_apk, f'{HOME}/workspace/your_files/pronet-1.0.0.apk')
 print('APK:', out_apk, os.path.getsize(out_apk))
