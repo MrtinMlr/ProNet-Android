@@ -40,22 +40,54 @@ internal object QuickConnect {
 
     /** True when a start was issued; false when the UI must take over. */
     fun start(ctx: Context): Boolean {
-        if (VpnService.prepare(ctx) != null) return false
         val cfg = candidate(ctx) ?: return false
         val settings = Store.loadSettings(ctx)
-        val outbound = ConfigParser.toOutbound(cfg.link) ?: return false
-        val json = XrayConfig.build(
-            outbound, settings.customDns,
-            ipv6 = settings.ipVersion != "ipv4",
+        // Proxy-only needs no VPN permission; VPN mode still does.
+        if (settings.proxyMode != "proxy" && VpnService.prepare(ctx) != null) return false
+        // Same builder and settings as the in-app connect path:
+        // buildForLink preserves chained outbounds (toOutbound dropped
+        // them, so chained configs broke from tile/widget/boot) and
+        // every routing/TLS/tunnel setting applies identically.
+        val json = XrayConfig.buildForLink(
+            cfg.link, settings.customDns,
+            ipv6 = settings.ipVersion != "ipv4" && !settings.preventIpv6Leak,
             sniffing = settings.sniffing, mux = settings.mux,
             fragment = settings.fragment,
             bypassLan = settings.routingMode == "bypassLan",
-        )
+            mtu = settings.mtu,
+            socksPort = settings.socksProxyPort,
+            dnsServers = settings.dnsServers(),
+            routingMode = settings.routingMode,
+            directDomains = settings.directDomains,
+            tlsSniOverride = settings.tlsSniOverride,
+            tlsAlpn = settings.tlsAlpn,
+            tlsFingerprint = settings.tlsFingerprint,
+            tlsAllowInsecure = settings.tlsAllowInsecure,
+            adBlock = settings.adBlock,
+            preventIpv6Leak = settings.preventIpv6Leak,
+            bypassBittorrent = settings.bypassBittorrent,
+            blockUdp443 = settings.blockUdp443,
+            blockAdsGeosite = settings.blockAdsGeosite,
+            directLan = settings.directLan,
+            bypassIran = settings.bypassIran,
+            httpProxy = settings.httpProxy,
+            httpProxyPort = settings.httpProxyPort,
+            autoOptimize = settings.autoOptimize,
+            obfuscation = settings.obfuscation,
+            muxConcurrency = settings.muxConcurrency,
+            muxXudpConcurrency = settings.muxXudpConcurrency,
+            muxQuicReject = settings.muxQuicReject,
+        ) ?: return false
         val intent = Intent(ctx, ProNetVpnService::class.java).apply {
-            action = ProNetVpnService.ACTION_START
+            action = if (settings.proxyMode == "proxy") {
+                ProNetVpnService.ACTION_PROXY_START
+            } else {
+                ProNetVpnService.ACTION_START
+            }
             putExtra(ProNetVpnService.EXTRA_CONFIG, json)
             putExtra(ProNetVpnService.EXTRA_NAME, cfg.name)
             putExtra(ProNetVpnService.EXTRA_ID, cfg.id)
+            putExtra(ProNetVpnService.EXTRA_LINK, cfg.link)
             // Harmless if the service does not read it yet; lets a future
             // request-id aware service reject stale starts.
             putExtra(EXTRA_REQUEST_ID, UUID.randomUUID().toString())

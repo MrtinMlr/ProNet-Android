@@ -59,6 +59,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -558,6 +559,17 @@ private fun MainScreen(
         while (true) {
             var conn: HttpURLConnection? = null
             try {
+                // Same SSRF / DNS-rebinding guard as HttpPolicy, on the
+                // first URL and every redirect hop. A user who explicitly
+                // enabled insecure HTTP for this subscription (e.g. a LAN
+                // server) keeps that choice.
+                if (!sub.allowInsecureHttp) {
+                    val hostError = HttpPolicy.validateUrl(current)
+                        ?: HttpPolicy.resolvedHostError(URL(current).host.orEmpty())
+                    if (hostError != null) {
+                        return@withContext SubFetch(null, null, hostError)
+                    }
+                }
                 conn = (URL(current).openConnection() as HttpURLConnection).apply {
                     connectTimeout = 15_000; readTimeout = 20_000
                     // Manual redirects: never follow an https -> http downgrade.
@@ -1017,6 +1029,7 @@ private fun MainScreen(
                 sniffing = settings.sniffing, mux = settings.mux, fragment = settings.fragment,
                 bypassLan = settings.routingMode == "bypassLan",
                 mtu = settings.mtu,
+                socksPort = settings.socksProxyPort,
                 dnsServers = settings.dnsServers(),
                 routingMode = settings.routingMode,
                 directDomains = settings.directDomains,
@@ -1903,23 +1916,13 @@ internal fun HeaderBubble(lang: String) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(11.dp),
     ) {
-        Box(
-            Modifier.size(42.dp).clip(RoundedCornerShape(13.dp))
-                .background(
-                    Brush.linearGradient(
-                        listOf(Color(0xFF37B6FF), Color(0xFF0A63D8))
-                    )
-                )
-                .padding(5.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            androidx.compose.foundation.Image(
-                painter = androidx.compose.ui.res.painterResource(R.drawable.pronet_logo),
-                contentDescription = "ProNet",
-                modifier = Modifier.size(32.dp),
-                contentScale = androidx.compose.ui.layout.ContentScale.Fit,
-            )
-        }
+        // Logo on its own, no background plate behind it (approved design).
+        androidx.compose.foundation.Image(
+            painter = androidx.compose.ui.res.painterResource(R.drawable.pronet_logo),
+            contentDescription = "ProNet",
+            modifier = Modifier.size(42.dp),
+            contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+        )
         Column(Modifier.weight(1f)) {
             Text("ProNet", color = tk.label, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
             Text("v${Updater.currentVersionName(ctx)}", color = tk.label2, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
@@ -1936,22 +1939,17 @@ internal fun HeaderBubble(lang: String) {
 @Composable
 private fun HeaderButton(kind: String, onClick: () -> Unit) {
     val tk = LocalTokens.current
-    Box(
-        Modifier.size(48.dp)
-            .semantics { contentDescription = kind; role = Role.Button }
-            .clickable { onClick() },
-        contentAlignment = Alignment.Center,
+    val backdrop = LocalBackdrop.current
+    LiquidButton(
+        onClick = onClick,
+        backdrop = backdrop,
+        modifier = Modifier.size(48.dp)
+            .semantics { contentDescription = kind },
+        surfaceColor = if (tk.dark) Color(0xFF2A4E8F).copy(alpha = 0.45f)
+        else Color.White.copy(alpha = 0.35f),
+        height = 48.dp,
+        horizontalPadding = 0.dp,
     ) {
-        Box(
-            Modifier.size(43.dp)
-                .liquidGlass(
-                    CircleShape,
-                    surface = if (tk.dark) Color(0xFF2A4E8F).copy(alpha = 0.55f)
-                    else Color.White.copy(alpha = 0.45f),
-                    lensHeight = 10.dp, lensAmount = 20.dp,
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
         if (kind == "Telegram") {
             StrokeIcon(
                 listOf("M21.9 4.6 18.8 19.3c-.2 1-.8 1.3-1.7.8l-4.7-3.5-2.3 2.2c-.3.3-.5.5-1 .5l.4-4.9 8.9-8c.4-.3-.1-.5-.6-.2L6.8 13 2.1 11.5c-1-.3-1-1 .2-1.5L20.6 3c.9-.3 1.6.2 1.3 1.6Z"),
@@ -1963,91 +1961,32 @@ private fun HeaderButton(kind: String, onClick: () -> Unit) {
                 tk.label, 21.dp, filled = true,
             )
         }
-        }
     }
 }
 
-/** Floating liquid-glass tab bar: Servers left, Home center, Settings right,
- *  with a hold-drag lens that follows the finger like the design page. */
+/** Floating liquid-glass tab bar: Kyant0 LiquidBottomTabs design,
+ * Servers left, Home center, Settings right, drag lens included. */
 @Composable
 internal fun TabBar(lang: String, page: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier, pagePosition: Float = page.toFloat()) {
     val tk = LocalTokens.current
-    val scope = rememberCoroutineScope()
-    val lensX = remember { Animatable(page.toFloat()) }
-    val layoutDir = LocalLayoutDirection.current
-    var held by remember { mutableStateOf(false) }
-    LaunchedEffect(pagePosition) {
-        if (!held) lensX.snapTo(pagePosition.coerceIn(0f, 2f))
-    }
+    val backdrop = LocalBackdrop.current
     val tabs = listOf(
         Triple(Icons.globe, t(lang, "servers"), 0),
         Triple(Icons.power, t(lang, "home"), 1),
         Triple(Icons.settings, t(lang, "settings"), 2),
     )
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-    Box(
-        modifier.fillMaxWidth().padding(horizontal = 16.dp)
-            .liquidGlass(RoundedCornerShape(999.dp), surface = tk.tabbarBg, lensHeight = 18.dp, lensAmount = 36.dp)
-            .padding(7.dp),
-    ) {
-        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val tabW = maxWidth / 3
-            val rtl = false
-            Box(
-                Modifier.align(androidx.compose.ui.AbsoluteAlignment.TopLeft).offset {
-                    val x = if (rtl) (2f - lensX.value) else lensX.value
-                    IntOffset((x * tabW.toPx()).roundToInt(), 0)
-                }
-                    .size(width = tabW, height = 52.dp)
-                    .scale(if (held) 1.06f else 1f)
-                    .liquidGlass(
-                        RoundedCornerShape(999.dp),
-                        surface = tk.lensBg.copy(alpha = if (held) 0.72f else 0.95f),
-                        lensHeight = 12.dp, lensAmount = 24.dp,
-                    )
-            )
-        Row(Modifier.fillMaxWidth()) {
+        LiquidBottomTabs(
+            selectedTabIndex = { page },
+            onTabSelected = onSelect,
+            backdrop = backdrop,
+            tabsCount = tabs.size,
+            modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        ) {
             tabs.forEach { (icon, label, index) ->
                 val active = page == index
                 val color = if (active) tk.accent else tk.label2
-                Column(
-                    Modifier.weight(1f).height(52.dp)
-                        .semantics {
-                            contentDescription = label
-                            role = Role.Tab
-                            selected = active
-                            onClick(label) { onSelect(index); true }
-                        }
-                        .clip(RoundedCornerShape(999.dp))
-                        .pointerInput(index) {
-                            detectTapGestures { onSelect(index) }
-                        }
-                        .pointerInput(index) {
-                            detectDragGestures(
-                                onDragStart = { held = true },
-                                onDragEnd = {
-                                    held = false
-                                    val target = lensX.value.roundToInt().coerceIn(0, 2)
-                                    scope.launch {
-                                        lensX.animateTo(target.toFloat(), spring(dampingRatio = 0.7f, stiffness = 300f))
-                                    }
-                                    onSelect(target)
-                                },
-                                onDragCancel = { held = false },
-                            ) { change, drag ->
-                                change.consume()
-                                val w = size.width.toFloat()
-                                val dir = 1f
-                                scope.launch {
-                                    lensX.snapTo(
-                                        (lensX.value + dir * drag.x / w).coerceIn(0f, 2f)
-                                    )
-                                }
-                            }
-                        },
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                ) {
+                LiquidBottomTab(onClick = { onSelect(index) }) {
                     StrokeIcon(icon, color, 23.dp, strokeWidth = 2f)
                     Text(
                         label, color = color, fontSize = 12.5.sp,
@@ -2057,8 +1996,6 @@ internal fun TabBar(lang: String, page: Int, onSelect: (Int) -> Unit, modifier: 
                 }
             }
         }
-        }
-    }
     }
 }
 
@@ -2167,11 +2104,10 @@ internal fun HomeScreen(
     }
 
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
-    // Pause pill adds a row when connected; scroll sooner.
-    val tallEnough = maxHeight > 700.dp
     Column(
-        Modifier.fillMaxSize()
-            .then(if (tallEnough) Modifier else Modifier.verticalScroll(rememberScrollState()))
+        Modifier.fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .heightIn(min = maxHeight)
             .padding(horizontal = 4.dp, vertical = 6.dp)
             .padding(bottom = BottomNavClearance),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -2219,19 +2155,21 @@ internal fun HomeScreen(
             )
         }
         Box(contentAlignment = Alignment.Center) {
-            // Soft halo behind the ring.
+            // Liquid-glass halo ring behind the button (library
+            // backdrop blur/lens; cheap translucent in Performance).
             Box(
-                Modifier.size(212.dp).clip(CircleShape)
-                    .background(
-                        when {
-                            connected && !paused ->
-                                Color(0xFF1FAE62).copy(alpha = 0.28f)
-                            reconnecting || (connected && paused) ->
-                                Color(0xFFE8890C).copy(alpha = 0.24f)
-                            failed -> Color(0xFFD92D20).copy(alpha = 0.22f)
-                            else -> tk.powerHalo
-                        }
-                    )
+                Modifier.size(212.dp).liquidGlass(
+                    CircleShape,
+                    surface = when {
+                        connected && !paused ->
+                            Color(0xFF1FAE62).copy(alpha = 0.28f)
+                        reconnecting || (connected && paused) ->
+                            Color(0xFFE8890C).copy(alpha = 0.24f)
+                        failed -> Color(0xFFD92D20).copy(alpha = 0.22f)
+                        else -> tk.powerHalo
+                    },
+                    lensHeight = 18.dp, lensAmount = 36.dp,
+                )
             )
             Box(
                 Modifier.size(188.dp).scale(pulse)
@@ -2298,32 +2236,6 @@ internal fun HomeScreen(
                 modifier = Modifier.padding(horizontal = 20.dp),
             )
         }
-        if (connected) {
-            Spacer(Modifier.height(14.dp))
-            Row(
-                Modifier.heightIn(min = 48.dp)
-                    .liquidGlass(RoundedCornerShape(999.dp), surface = tk.glassSurface)
-                    .semantics {
-                        contentDescription =
-                            t(lang, if (paused) "resume" else "pause")
-                        role = Role.Button
-                    }
-                    .clickable { onPauseToggle() }
-                    .padding(horizontal = 22.dp, vertical = 11.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                StrokeIcon(
-                    if (paused) Icons.play else Icons.pause,
-                    tk.label, 18.dp, strokeWidth = 2.4f,
-                )
-                Text(
-                    t(lang, if (paused) "resume" else "pause"),
-                    color = tk.label, fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
-        }
         if (failed) {
             Spacer(Modifier.height(10.dp))
             Box(
@@ -2337,7 +2249,7 @@ internal fun HomeScreen(
                 Text(t(lang, "retry"), color = Color.White, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
             }
         }
-        if (tallEnough) Spacer(Modifier.weight(1f)) else Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.weight(1f))
         // Selected server card
         Row(
             Modifier.fillMaxWidth()
@@ -2354,15 +2266,12 @@ internal fun HomeScreen(
             FlagBadge(current)
             Column(Modifier.weight(1f)) {
                 Text(
-                    current?.name ?: t(lang, "noConfigHome"),
+                    current?.let { cleanConfigName(it.name) } ?: t(lang, "noConfigHome"),
                     color = tk.label, fontSize = 16.sp, fontWeight = FontWeight.Bold,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    current?.let {
-                        it.protocol + (cachedHost(it.link).takeIf { h -> h.isNotBlank() }
-                            ?.let { h -> " · $h" } ?: "")
-                    } ?: t(lang, "tapToAdd"),
+                    current?.let { configSubtitle(it) } ?: t(lang, "tapToAdd"),
                     color = tk.label2, fontSize = 13.5.sp, fontWeight = FontWeight.Medium,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
@@ -2434,15 +2343,27 @@ private fun LiveInfoCard(
     val tk = LocalTokens.current
     val ctx = LocalContext.current
     var exitIp by remember { mutableStateOf<String?>(null) }
+    var exitIpFailed by remember { mutableStateOf(false) }
     var configTotal by remember(current?.id) { mutableStateOf(0L) }
     LaunchedEffect(connected, current?.id) {
+        exitIp = null; exitIpFailed = false
         while (true) {
-            exitIp = withContext(Dispatchers.IO) {
-                runCatching { httpGetText("https://api.ipify.org", 1_000).trim() }
-                    .getOrNull()?.takeIf { it.isNotBlank() }
+            val fetched = withContext(Dispatchers.IO) {
+                // Two independent endpoints: one being filtered or
+                // down must not leave the card empty.
+                listOf("https://api.ipify.org", "https://icanhazip.com")
+                    .firstNotNullOfOrNull { url ->
+                        runCatching { httpGetText(url, 1_000).trim() }
+                            .getOrNull()
+                            ?.takeIf { it.matches(Regex("[0-9a-fA-F:.]{3,45}")) }
+                    }
             }
+            if (fetched != null) { exitIp = fetched; exitIpFailed = false }
+            else exitIpFailed = true
             configTotal = current?.let { Store.serverUsageBytes(ctx, it.id) } ?: 0L
-            delay(30_000)
+            // Retry soon after a failure (e.g. checked seconds after
+            // connecting, before the tunnel carried traffic).
+            delay(if (fetched != null) 30_000 else 5_000)
         }
     }
     LaunchedEffect(current?.id, session) {
@@ -2460,7 +2381,7 @@ private fun LiveInfoCard(
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Box(
-            Modifier.size(54.dp).clip(CircleShape).background(
+            Modifier.requiredSize(48.dp).clip(CircleShape).background(
                 Brush.linearGradient(
                     listOf(Color(0xFF37B6FF), Color(0xFF0A63D8))
                 )
@@ -2473,8 +2394,10 @@ private fun LiveInfoCard(
                 color = tk.label2, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
             )
             Text(
-                exitIp?.let { "\u2066$it\u2069" } ?: "—",
-                color = tk.label, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold,
+                exitIp?.let { "\u2066$it\u2069" }
+                    ?: t(lang, if (exitIpFailed) "exitIpUnavailable" else "exitIpChecking"),
+                color = if (exitIp != null) tk.label else tk.label2,
+                fontSize = 19.sp, fontWeight = FontWeight.ExtraBold,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
             if (copied) Text(t(lang, "copiedIp"), color = tk.green, fontSize = 12.sp, fontWeight = FontWeight.Bold)
@@ -2514,25 +2437,14 @@ internal fun formatBytesFa(b: Long): String {
     return Strings.faNum(s)
 }
 
-/** Round flag badge; globe when the country is unknown. */
+/** Full-bleed circular flag artwork; globe disc when unknown. */
 @Composable
-internal fun FlagBadge(cfg: ServerConfig?, size: androidx.compose.ui.unit.Dp = 40.dp) {
-    val tk = LocalTokens.current
+internal fun FlagBadge(cfg: ServerConfig?, size: androidx.compose.ui.unit.Dp = 44.dp) {
     val code = cfg?.let { cachedCountry(it.name) }
-    Box(
-        Modifier.size(size).clip(CircleShape)
-            .background(
-                if (code == null) Brush.linearGradient(
-                    listOf(Color(0xFF5AA2F0).copy(alpha = 0.35f), Color(0xFF0A63D8).copy(alpha = 0.22f))
-                ) else Brush.linearGradient(listOf(Color.White, Color.White))
-            ),
-        contentAlignment = Alignment.Center,
-    ) {
-        if (code == null) {
-            StrokeIcon(Icons.globe, tk.accent, size * 0.62f, strokeWidth = 1.9f)
-        } else {
-            Text(flagEmoji(code), fontSize = (size.value * 0.72f).sp)
-        }
+    if (code == null) {
+        FlagArtwork("", size)
+    } else {
+        FlagArtwork(code, size)
     }
 }
 
@@ -2564,6 +2476,18 @@ internal fun countryCodeOf(name: String): String? {
         "norway" to "NO", "denmark" to "DK", "ireland" to "IE",
         "portugal" to "PT", "greece" to "GR", "ukraine" to "UA",
         "russia" to "RU", "روسیه" to "RU", "iran" to "IR", "ایران" to "IR",
+        "türkiye" to "TR", "turkiye" to "TR", "holland" to "NL",
+        "england" to "GB", "britain" to "GB", "america" to "US",
+        "emirates" to "AE", "arab" to "AE", "qatar" to "QA",
+        "saudi" to "SA", "kuwait" to "KW", "iraq" to "IQ", "عراق" to "IQ",
+        "pakistan" to "PK", "afghanistan" to "AF", "korea" to "KR",
+        "taiwan" to "TW", "hong kong" to "HK", "china" to "CN",
+        "australia" to "AU", "new zealand" to "NZ", "brazil" to "BR",
+        "mexico" to "MX", "argentina" to "AR", "chile" to "CL",
+        "colombia" to "CO", "south africa" to "ZA", "egypt" to "EG",
+        "thailand" to "TH", "vietnam" to "VN", "indonesia" to "ID",
+        "malaysia" to "MY", "philippines" to "PH", "belgium" to "BE",
+        "iceland" to "IS", "جمنای" to "DE", "آلمانی" to "DE",
     )
     // Flag emoji already in the name wins.
     val cps = name.codePoints().toArray()
@@ -2572,7 +2496,18 @@ internal fun countryCodeOf(name: String): String? {
             return "" + ('A' + (cps[i] - 0x1F1E6)) + ('A' + (cps[i + 1] - 0x1F1E6))
         }
     }
-    return map.firstOrNull { lower.contains(it.first) }?.second
+    map.firstOrNull { lower.contains(it.first) }?.let { return it.second }
+    // Bare country-code token, e.g. "⭐🇳🇱 | NL" or "TR-1".
+    val codes = setOf(
+        "DE","NL","FI","FR","TR","AE","US","GB","UK","CA","SE","PL","AT",
+        "CH","ES","IT","JP","SG","IN","LU","RO","BG","CZ","HU","LT","LV",
+        "EE","NO","DK","IE","PT","GR","UA","RU","IR","QA","SA","KW","IQ",
+        "PK","AF","KR","TW","HK","CN","AU","NZ","BR","MX","AR","CL","CO",
+        "ZA","EG","TH","VN","ID","MY","PH","BE","IS",
+    )
+    val token = Regex("[^A-Za-z]+").split(name)
+        .firstOrNull { it.length == 2 && it.uppercase() in codes }
+    return token?.uppercase()?.let { if (it == "UK") "GB" else it }
 }
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
@@ -2597,7 +2532,7 @@ internal fun ServersScreen(
         derivedStateOf {
             buildList {
                 add("all" to t(lang, "all"))
-                subscriptions.forEach { add("sub:${it.id}" to it.name) }
+                subscriptions.forEach { add("sub:${it.id}" to cleanGroupTitle(it.name)) }
             }
         }
     }
@@ -2656,7 +2591,7 @@ internal fun ServersScreen(
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
             Modifier.fillMaxSize().padding(horizontal = 4.dp)
-                .padding(bottom = if (selectionMode) BottomNavClearance + 84.dp else BottomNavClearance),
+                .padding(bottom = BottomNavClearance + 72.dp),
         ) {
             item(key = "servers-header") {
                 Row(
@@ -2708,42 +2643,6 @@ internal fun ServersScreen(
                     }
                 }
                 Spacer(Modifier.height(12.dp))
-                Row(
-                    Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(tk.fieldBg)
-                        .padding(horizontal = 14.dp, vertical = 11.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(9.dp),
-                ) {
-                    StrokeIcon(Icons.search, tk.label3, 18.dp, strokeWidth = 2.2f)
-                    Box(Modifier.weight(1f)) {
-                        if (query.isEmpty()) Text(
-                            t(lang, "searchServers"), color = tk.label3, fontSize = 15.sp,
-                            fontWeight = FontWeight.Medium,
-                        )
-                        BasicTextField(
-                            value = query, onValueChange = { query = it },
-                            textStyle = TextStyle(
-                                color = tk.label, fontSize = 15.sp,
-                                fontWeight = FontWeight.Medium,
-                            ),
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth().semantics {
-                                contentDescription = t(lang, "searchServers")
-                            },
-                        )
-                    }
-                    if (query.isNotEmpty()) Box(
-                        Modifier.size(48.dp)
-                            .semantics {
-                                contentDescription = t(lang, "cancel")
-                                role = Role.Button
-                            }
-                            .clickable { query = "" },
-                        contentAlignment = Alignment.Center,
-                    ) { StrokeIcon(Icons.close, tk.label2, 15.dp, strokeWidth = 2.4f) }
-                }
                 Spacer(Modifier.height(12.dp))
                 Row(
                     Modifier.horizontalScroll(rememberScrollState()),
@@ -2764,14 +2663,12 @@ internal fun ServersScreen(
                             contentAlignment = Alignment.Center,
                         ) {
                             Row(
-                                Modifier.clip(RoundedCornerShape(999.dp))
-                                    .background(
-                                        if (on) Brush.linearGradient(
-                                            listOf(Color(0xFF2F9DF0), Color(0xFF0A63D8))
-                                        ) else Brush.linearGradient(
-                                            listOf(tk.fieldBg, tk.fieldBg)
-                                        )
-                                    )
+                                Modifier.liquidGlass(
+                                    RoundedCornerShape(999.dp),
+                                    surface = if (on) Color(0xFF0A63D8).copy(alpha = 0.88f)
+                                    else tk.glassSurfaceSoft,
+                                    lensHeight = 8.dp, lensAmount = 16.dp,
+                                )
                                     .padding(horizontal = 14.dp, vertical = 8.dp),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -2854,11 +2751,11 @@ internal fun ServersScreen(
             }
             grouped.forEach { (groupKey, list) ->
                 val sub = subscriptions.firstOrNull { it.id == groupKey }
-                val title = when {
+                val title = cleanGroupTitle(when {
                     sub != null -> sub.name
                     list.firstOrNull()?.group?.isNotEmpty() == true -> list.first().group
                     else -> t(lang, "myConfigs")
-                }
+                })
                 val warning = sub?.let { subscriptionWarning(lang, it) }
                 item(key = "head-$groupKey") {
                     Row(
@@ -2924,6 +2821,49 @@ internal fun ServersScreen(
                 }
             }
             item(key = "servers-end") { Spacer(Modifier.height(20.dp)) }
+        }
+
+        if (!selectionMode) {
+            Row(
+                Modifier.align(Alignment.BottomCenter)
+                    .padding(bottom = 96.dp, start = 16.dp, end = 16.dp)
+                    .fillMaxWidth().heightIn(min = 54.dp)
+                    .liquidGlass(
+                        RoundedCornerShape(999.dp), surface = tk.sheetBg,
+                        lensHeight = 10.dp, lensAmount = 20.dp,
+                    )
+                    .padding(horizontal = 18.dp, vertical = 13.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(9.dp),
+            ) {
+                StrokeIcon(Icons.search, tk.label3, 19.dp, strokeWidth = 2.2f)
+                Box(Modifier.weight(1f)) {
+                    if (query.isEmpty()) Text(
+                        t(lang, "searchServers"), color = tk.label3, fontSize = 15.5.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    BasicTextField(
+                        value = query, onValueChange = { query = it },
+                        textStyle = TextStyle(
+                            color = tk.label, fontSize = 15.5.sp,
+                            fontWeight = FontWeight.Medium,
+                        ),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().semantics {
+                            contentDescription = t(lang, "searchServers")
+                        },
+                    )
+                }
+                if (query.isNotEmpty()) Box(
+                    Modifier.size(48.dp)
+                        .semantics {
+                            contentDescription = t(lang, "cancel")
+                            role = Role.Button
+                        }
+                        .clickable { query = "" },
+                    contentAlignment = Alignment.Center,
+                ) { StrokeIcon(Icons.close, tk.label2, 15.dp, strokeWidth = 2.4f) }
+            }
         }
 
         if (selectionMode) {
@@ -3004,31 +2944,26 @@ private fun GlassCircleButton(
     icon: List<String>, label: String = "", onClick: () -> Unit,
 ) {
     val tk = LocalTokens.current
-    Box(
-        Modifier.size(48.dp)
+    val backdrop = LocalBackdrop.current
+    LiquidButton(
+        onClick = onClick,
+        backdrop = backdrop,
+        modifier = Modifier.size(48.dp)
             .semantics {
                 if (label.isNotBlank()) contentDescription = label
-                role = Role.Button
-            }
-            .clickable { onClick() },
-        contentAlignment = Alignment.Center,
+            },
+        surfaceColor = if (tk.dark) Color(0xFF344262).copy(alpha = 0.35f)
+        else Color.White.copy(alpha = 0.30f),
+        height = 48.dp,
+        horizontalPadding = 0.dp,
     ) {
-        Box(
-            Modifier.size(43.dp)
-                .liquidGlass(
-                    CircleShape,
-                    surface = if (tk.dark) Color(0xFF344262).copy(alpha = 0.42f)
-                    else Color.White.copy(alpha = 0.36f),
-                    lensHeight = 10.dp, lensAmount = 20.dp,
-                ),
-            contentAlignment = Alignment.Center,
-        ) { StrokeIcon(icon, tk.label, 21.dp, strokeWidth = 2.5f) }
+        StrokeIcon(icon, tk.label, 21.dp, strokeWidth = 2.5f)
     }
 }
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun ServerRow(
+internal fun ServerRow(
     lang: String,
     cfg: ServerConfig,
     selected: Boolean,
@@ -3047,7 +2982,13 @@ private fun ServerRow(
         bottomStart = if (isLast) 28.dp else 0.dp,
         bottomEnd = if (isLast) 28.dp else 0.dp,
     )
-    val host = remember(cfg.link) { cachedHost(cfg.link) }
+    val displayName = remember(cfg.name) { cleanConfigName(cfg.name) }
+    val subtitle = remember(cfg.link) {
+        configSubtitle(cfg) +
+            if (ConfigParser.hasInsecureTls(cfg.link)) {
+                " · ⚠ ${t(lang, "insecureTls")}"
+            } else ""
+    }
     Column(
         Modifier.fillMaxWidth().clip(shape).background(tk.cardSurface)
     ) {
@@ -3062,7 +3003,7 @@ private fun ServerRow(
                 )
                 .semantics {
                     contentDescription = listOf(
-                        cfg.name, cfg.protocol, host,
+                        displayName, subtitle,
                         cfg.pingMs?.let { "$it ms" } ?: "",
                     ).filter { it.isNotBlank() }.joinToString(", ")
                     role = if (selectionMode) Role.Checkbox else Role.Button
@@ -3072,41 +3013,27 @@ private fun ServerRow(
                     onClick = onTap,
                     onLongClick = onLongPress,
                 )
-                .padding(horizontal = 12.dp, vertical = 9.dp),
+                .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(13.dp),
         ) {
             if (selectionMode) {
                 Box(
-                    Modifier.size(28.dp).clip(CircleShape)
+                    Modifier.size(46.dp).clip(CircleShape)
                         .background(if (checked) tk.accent else tk.fieldBg),
                     contentAlignment = Alignment.Center,
                 ) {
                     if (checked) {
-                        StrokeIcon(Icons.check, Color.White, 16.dp, strokeWidth = 2.8f)
+                        StrokeIcon(Icons.check, Color.White, 20.dp, strokeWidth = 2.8f)
                     }
                 }
             } else {
-                Box {
-                    FlagBadge(cfg, 38.dp)
-                    Box(
-                        Modifier.size(12.dp).align(Alignment.BottomEnd).clip(CircleShape)
-                            .background(
-                                when {
-                                    cfg.pingMs != null && cfg.pingMs!! < 350 -> tk.green
-                                    cfg.pingMs != null -> tk.amber
-                                    cfg.lastTestAt > 0 -> tk.red
-                                    else -> tk.label3
-                                }
-                            )
-                            .border(2.5.dp, tk.sheetBg, CircleShape)
-                    )
-                }
+                FlagBadge(cfg, 46.dp)
             }
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        cfg.name, color = tk.label, fontSize = 15.5.sp,
+                        displayName, color = tk.label, fontSize = 17.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
@@ -3119,47 +3046,34 @@ private fun ServerRow(
                         )
                     }
                 }
+                Spacer(Modifier.height(2.dp))
                 Text(
-                    cfg.protocol + (host.takeIf { it.isNotBlank() }
-                        ?.let { " · $it" } ?: "") +
-                        (if (ConfigParser.hasInsecureTls(cfg.link))
-                            " · ⚠ ${t(lang, "insecureTls")}" else "") + when {
-                        cfg.pingMs == null && cfg.lastTestAt > 0 ->
-                            " · ${t(lang, "pingFailed")}"
-                        cfg.lastTestAt == 0L -> " · ${t(lang, "neverTested")}"
-                        else -> ""
-                    },
-                    color = if (cfg.pingMs == null && cfg.lastTestAt > 0) {
-                        tk.red
-                    } else tk.label2,
-                    fontSize = 12.5.sp, fontWeight = FontWeight.Medium,
+                    subtitle,
+                    color = tk.label2,
+                    fontSize = 13.5.sp, fontWeight = FontWeight.Medium,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (selected && !selectionMode) {
-                StrokeIcon(Icons.check, tk.accent, 20.dp, strokeWidth = 2.6f)
-            }
             Text(
                 cfg.pingMs?.let { "\u2066${Strings.num(lang, it)} ms\u2069" } ?: "—",
-                color = cfg.pingMs?.let { pingColor(tk, it) }
-                    ?: if (cfg.lastTestAt > 0) tk.red else tk.label3,
-                fontSize = 14.5.sp, fontWeight = FontWeight.Bold,
+                color = cfg.pingMs?.let { pingColor(tk, it) } ?: tk.label3,
+                fontSize = 15.5.sp, fontWeight = FontWeight.Bold,
             )
             if (!selectionMode) {
                 Box(
-                    Modifier.size(48.dp)
+                    Modifier.size(44.dp)
                         .semantics {
                             contentDescription = t(lang, "moreActions")
                             role = Role.Button
                         }
                         .clickable { actions.onSheet(Sheet.ConfigMenu(cfg)) },
                     contentAlignment = Alignment.Center,
-                ) { StrokeIcon(Icons.dots, tk.label2, 20.dp, strokeWidth = 2.6f) }
+                ) { StrokeIcon(Icons.dots, tk.label3, 18.dp, strokeWidth = 2.6f) }
             }
         }
         if (!isLast) {
             Box(
-                Modifier.fillMaxWidth().padding(start = 64.dp, end = 16.dp)
+                Modifier.fillMaxWidth().padding(start = 73.dp, end = 16.dp)
                     .height(0.5.dp).background(tk.hairline)
             )
         }
@@ -3177,12 +3091,14 @@ internal fun SettingsScreen(
     performanceMode: Boolean = false,
     secureScreen: Boolean = false,
     resetTick: Int = 0,
+    initialDeveloperMode: Boolean = false,
 ) {
     val ctx = LocalContext.current
     val tk = LocalTokens.current
     val scope = rememberCoroutineScope()
     fun upd(block: Settings.() -> Unit) = actions.onUpdateSettings(block)
     var settingsQuery by rememberSaveable { mutableStateOf("") }
+    var developerMode by rememberSaveable { mutableStateOf(initialDeveloperMode) }
     var autoUpdate by remember(resetTick) {
         mutableStateOf(Store.prefs(ctx).getBoolean("autoUpdateCheck", true))
     }
@@ -3292,6 +3208,290 @@ internal fun SettingsScreen(
                 Icons.refresh, Color(0xFF30B0C7), t(lang, "failover"), t(lang, "failoverSub"),
                 settings.failover,
             ) { v -> upd { failover = v } }
+        }
+
+        /* ----- Servers & subscription ----- */
+        SectionLabel(t(lang, "serversSub"))
+        SettingsGroup {
+            SettingRow(
+                Icons.refresh, Color(0xFFE8890C), t(lang, "update"), t(lang, "updateSub"),
+                value = if (lang == "fa") "هر ${Strings.faNum(settings.updateIntervalHours)} ساعت"
+                else "Every ${settings.updateIntervalHours} h",
+            ) {
+                actions.onSheet(
+                    Sheet.Select(
+                        t(lang, "update"),
+                        listOf(6, 12, 24).map { h ->
+                            h.toString() to
+                                if (lang == "fa") "هر ${Strings.faNum(h)} ساعت" else "Every $h h"
+                        },
+                        settings.updateIntervalHours.toString(),
+                    ) { v -> upd { updateIntervalHours = v.toInt() } }
+                )
+            }
+            if (subscriptions.isEmpty()) {
+                SettingRow(
+                    Icons.link, Color(0xFF30B0C7), t(lang, "subStatus"), t(lang, "subNone"), "",
+                ) { actions.onDialog(Dlg.Subscription) }
+            } else {
+                subscriptions.forEach { sub ->
+                    val traffic = when {
+                        sub.trafficTotal > 0 ->
+                            "${t(lang, "traffic")}: ${fmtBytes(lang, sub.trafficUsed)} / ${fmtBytes(lang, sub.trafficTotal)}"
+                        sub.trafficUsed > 0 ->
+                            "${t(lang, "traffic")}: ${fmtBytes(lang, sub.trafficUsed)}"
+                        else -> ""
+                    }
+                    val expiry = if (sub.expiresAt > 0) {
+                        "${t(lang, "expires")}: " + Strings.num(
+                            lang,
+                            SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(sub.expiresAt)),
+                        )
+                    } else t(lang, "neverExpires")
+                    val updated = if (sub.lastUpdateAt > 0) {
+                        "${t(lang, "lastUpdated")}: " + Strings.num(
+                            lang,
+                            SimpleDateFormat("MM-dd HH:mm", Locale.US).format(Date(sub.lastUpdateAt)),
+                        )
+                    } else ""
+                    val warning = subscriptionWarning(lang, sub)
+                    SettingRow(
+                        Icons.refresh, Color(0xFF30B0C7), sub.name,
+                        listOf(warning ?: "", traffic, expiry, updated)
+                            .filter { it.isNotBlank() }
+                            .joinToString(" · "),
+                        value = "",
+                        warning = warning != null,
+                    ) { actions.onFetchSub(sub) }
+                }
+                SettingRow(
+                    Icons.plus, Color(0xFF0A63D8), t(lang, "addSubscription"),
+                    t(lang, "impSubSub"), "",
+                ) { actions.onDialog(Dlg.Subscription) }
+            }
+            SettingRow(Icons.gauge, Color(0xFF34C759), t(lang, "testAll"), t(lang, "testAllSub"), "") {
+                actions.onPingAll()
+            }
+        }
+
+        /* ----- Appearance ----- */
+        SectionLabel(t(lang, "appearance"))
+        SettingsGroup {
+            if (settingsQuery.isBlank() ||
+                "theme appearance تم ظاهر".contains(settingsQuery.trim().lowercase())
+            ) Column(Modifier.padding(horizontal = 20.dp, vertical = 15.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier.size(36.dp).clip(RoundedCornerShape(11.dp))
+                            .background(Color(0xFF5E5CE6)),
+                        contentAlignment = Alignment.Center,
+                    ) { StrokeIcon(Icons.settings, Color.White, 19.dp, strokeWidth = 2.1f) }
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(t(lang, "theme"), color = tk.label, fontSize = 16.5.sp, fontWeight = FontWeight.SemiBold)
+                        Text(t(lang, "themeSub"), color = tk.label2, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+                Segmented(
+                    options = listOf(
+                        "system" to t(lang, "system"),
+                        "light" to t(lang, "light"),
+                        "dark" to t(lang, "dark"),
+                    ),
+                    current = settings.theme,
+                ) { v -> upd { theme = v } }
+            }
+            SettingRow(
+                Icons.language, Color(0xFF0AA5C4), t(lang, "language"), t(lang, "languageSub"),
+                value = when (settings.language) {
+                    "fa" -> "فارسی"; "en" -> "English"; else -> t(lang, "system")
+                },
+            ) {
+                actions.onSheet(
+                    Sheet.Select(
+                        t(lang, "language"),
+                        listOf(
+                            "system" to t(lang, "system"),
+                            "fa" to "فارسی",
+                            "en" to "English",
+                        ),
+                        settings.language,
+                    ) { v -> upd { language = v } }
+                )
+            }
+            SettingToggleRow(
+                Icons.haptic, Color(0xFFE8890C), t(lang, "haptic"), t(lang, "hapticSub"),
+                settings.haptic,
+            ) { v -> upd { haptic = v } }
+            SettingToggleRow(
+                Icons.gauge, Color(0xFF34C759), t(lang, "performanceMode"),
+                t(lang, "performanceModeSub"), performanceMode,
+            ) { v -> actions.onPerformanceMode(v) }
+            SettingToggleRow(
+                Icons.lock, Color(0xFF5E5CE6), t(lang, "secureScreen"),
+                t(lang, "secureScreenSub"), secureScreen,
+            ) { v -> actions.onSecureScreen(v) }
+            var biometricLock by remember(resetTick) {
+                mutableStateOf(Store.prefs(ctx).getBoolean("biometricLock", false))
+            }
+            SettingToggleRow(
+                Icons.shieldCheck, Color(0xFF30B0C7), t(lang, "biometricLock"),
+                t(lang, "biometricLockSub"), biometricLock,
+            ) { v ->
+                if (v && !AppSecurity.biometricAvailable(ctx)) {
+                    actions.onToast(t(lang, "biometricLockSub"))
+                } else {
+                    biometricLock = v
+                    Store.prefs(ctx).edit().putBoolean("biometricLock", v).apply()
+                }
+            }
+        }
+
+        /* ----- Tools ----- */
+        SectionLabel(t(lang, "tools"))
+        SettingsGroup {
+            SettingRow(Icons.ip, Color(0xFF0A63D8), t(lang, "exitIp"), t(lang, "exitIpSub"), "") {
+                scope.launch {
+                    actions.onSheet(
+                        Sheet.Info(t(lang, "exitIp"), t(lang, "running"), copyable = false)
+                    )
+                    val body = runTool(lang) { exitIpText(lang) }
+                    actions.onSheet(Sheet.Info(t(lang, "exitIp"), body))
+                }
+            }
+            SettingRow(Icons.shieldCheck, Color(0xFF34C759), t(lang, "leakCheck"), t(lang, "leakCheckSub"), "") {
+                scope.launch {
+                    actions.onSheet(
+                        Sheet.Info(t(lang, "leakCheck"), t(lang, "running"), copyable = false)
+                    )
+                    val body = runTool(lang) { leakText(lang, settings) }
+                    actions.onSheet(Sheet.Info(t(lang, "leakCheck"), body))
+                }
+            }
+            SettingRow(Icons.gauge, Color(0xFFE8890C), t(lang, "speedTest"), t(lang, "speedTestSub"), "") {
+                scope.launch {
+                    actions.onSheet(
+                        Sheet.Info(t(lang, "speedTest"), t(lang, "running"), copyable = false)
+                    )
+                    val body = runTool(lang) { speedText(lang) }
+                    actions.onSheet(Sheet.Info(t(lang, "speedTest"), body))
+                }
+            }
+            SettingRow(Icons.pulse, Color(0xFF30B0C7), t(lang, "pingTest"), t(lang, "pingTestSub"), "") {
+                scope.launch {
+                    actions.onSheet(
+                        Sheet.Info(t(lang, "pingTest"), t(lang, "running"), copyable = false)
+                    )
+                    val body = runTool(lang) { pingText(lang) }
+                    actions.onSheet(Sheet.Info(t(lang, "pingTest"), body))
+                }
+            }
+            val monthUsage by produceState(0L, resetTick) {
+                value = withContext(Dispatchers.IO) { Store.monthUsageBytes(ctx) }
+            }
+            SettingRow(
+                Icons.bars, Color(0xFF0A63D8), t(lang, "monthlyUsage"),
+                t(lang, "monthlyUsageSub"), fmtBytes(lang, monthUsage),
+            ) {
+                scope.launch {
+                    val body = withContext(Dispatchers.IO) {
+                        val today = Store.todayUsageBytes(ctx)
+                        val month = Store.monthUsageBytes(ctx)
+                        val last30 = Store.usageHistory(ctx).sumOf { it.second }
+                        listOf(
+                            "${t(lang, "usageToday")}: ${fmtBytes(lang, today)}",
+                            "${t(lang, "usageMonth")}: ${fmtBytes(lang, month)}",
+                            "${t(lang, "usage30")}: ${fmtBytes(lang, last30)}",
+                        ).joinToString("\n")
+                    }
+                    actions.onSheet(
+                        Sheet.Info(t(lang, "monthlyUsage"), body, copyable = false)
+                    )
+                }
+            }
+            SettingRow(Icons.share, Color(0xFF34C759), t(lang, "shareApp"), t(lang, "shareAppSub"), "") {
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, t(lang, "shareAppText"))
+                }
+                ctx.startActivity(Intent.createChooser(send, t(lang, "shareApp")))
+            }
+            SettingRow(Icons.pulse, Color(0xFFFF9500), t(lang, "reportProblem"), t(lang, "reportProblemSub"), "") {
+                scope.launch {
+                    val body = withContext(Dispatchers.IO) {
+                        diagnosticsText(ctx, lang, settings, subscriptions)
+                    }
+                    val send = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_SUBJECT, "ProNet problem report")
+                        putExtra(Intent.EXTRA_TEXT, body)
+                    }
+                    ctx.startActivity(Intent.createChooser(send, t(lang, "reportProblem")))
+                }
+            }
+        }
+
+        /* ----- About & update ----- */
+        SectionLabel(t(lang, "aboutUpdate"))
+        SettingsGroup {
+            SettingRow(
+                Icons.info, Color(0xFF0A63D8), t(lang, "aboutRow"),
+                "${t(lang, "currentVersion")}: ${Updater.currentVersionName(ctx)}" +
+                    " (${Updater.currentVersionCode(ctx)}) · GPL-3.0",
+                "",
+            ) {
+                actions.onSheet(Sheet.Info(t(lang, "aboutRow"), t(lang, "aboutText")))
+            }
+            SettingRow(
+                Icons.file, Color(0xFF8E8E93), t(lang, "licenses"), "GPL-3.0 · MPL-2.0 · LGPL-3.0", "",
+            ) {
+                actions.onSheet(Sheet.Info(t(lang, "licenses"), t(lang, "licensesText")))
+            }
+            SettingRow(
+                Icons.download, Color(0xFF34C759), t(lang, "checkUpdate"),
+                "GitHub · MrtinMlr/ProNet-Android", "",
+            ) { actions.onCheckUpdate() }
+            SettingToggleRow(
+                Icons.refresh, Color(0xFF30B0C7), t(lang, "autoUpdate"),
+                t(lang, "autoUpdateSub"), autoUpdate,
+            ) { v ->
+                autoUpdate = v
+                Store.prefs(ctx).edit().putBoolean("autoUpdateCheck", v).apply()
+            }
+            SettingRow(Icons.lock, Color(0xFF5E5CE6), t(lang, "privacy"), t(lang, "privacySub"), "") {
+                actions.onSheet(Sheet.Info(t(lang, "privacy"), t(lang, "privacyText")))
+            }
+            SettingRow(
+                Icons.link, Color(0xFF0AA5C4), t(lang, "thirdParties"),
+                "GitHub · ipify/ipapi · Cloudflare · DNS", "",
+            ) {
+                actions.onSheet(Sheet.Info(t(lang, "thirdParties"), t(lang, "privacyText")))
+            }
+            SettingRow(Icons.chat, Color(0xFF0AA5C4), t(lang, "feedback"), t(lang, "feedbackSub"), "") {
+                ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/ProNety")))
+            }
+            SettingRow(
+                Icons.servers, Color(0xFF8E8E93), t(lang, "backendStatus"),
+                "${t(lang, "backendSub")} · ${t(lang, "soon")}", t(lang, "soon"),
+            ) {
+                actions.onSheet(Sheet.Info(t(lang, "backendStatus"), t(lang, "backendSub")))
+            }
+        }
+        /* ----- Developer mode: advanced settings stay hidden until
+           opened, so the normal list is short and light. Searching
+           also reveals them, so search never misses a setting. ----- */
+        SectionLabel(t(lang, "developerMode"))
+        SettingsGroup {
+            SettingRow(
+                Icons.listIcon, Color(0xFF3A3A3C), t(lang, "developerMode"),
+                t(lang, "developerModeSub"),
+                value = if (developerMode) t(lang, "developerHide") else "",
+            ) { developerMode = !developerMode }
+        }
+        if (developerMode || settingsQuery.isNotBlank()) {
+        SectionLabel(t(lang, "connection"))
+        SettingsGroup {
             SettingRow(
                 Icons.dns, Color(0xFF0AA5C4), "DNS", t(lang, "dnsSub"),
                 value = Store.prefs(ctx).getString("dnsServers", null)
@@ -3319,7 +3519,6 @@ internal fun SettingsScreen(
                 )
             }
         }
-
         /* ----- Mode / local proxy ----- */
         SectionLabel(t(lang, "proxyMode"))
         SettingsGroup {
@@ -3599,206 +3798,9 @@ internal fun SettingsScreen(
             ) { v -> upd { muxQuicReject = v } }
         }
 
-        /* ----- Servers & subscription ----- */
-        SectionLabel(t(lang, "serversSub"))
-        SettingsGroup {
-            SettingRow(
-                Icons.refresh, Color(0xFFE8890C), t(lang, "update"), t(lang, "updateSub"),
-                value = if (lang == "fa") "هر ${Strings.faNum(settings.updateIntervalHours)} ساعت"
-                else "Every ${settings.updateIntervalHours} h",
-            ) {
-                actions.onSheet(
-                    Sheet.Select(
-                        t(lang, "update"),
-                        listOf(6, 12, 24).map { h ->
-                            h.toString() to
-                                if (lang == "fa") "هر ${Strings.faNum(h)} ساعت" else "Every $h h"
-                        },
-                        settings.updateIntervalHours.toString(),
-                    ) { v -> upd { updateIntervalHours = v.toInt() } }
-                )
-            }
-            if (subscriptions.isEmpty()) {
-                SettingRow(
-                    Icons.link, Color(0xFF30B0C7), t(lang, "subStatus"), t(lang, "subNone"), "",
-                ) { actions.onDialog(Dlg.Subscription) }
-            } else {
-                subscriptions.forEach { sub ->
-                    val traffic = when {
-                        sub.trafficTotal > 0 ->
-                            "${t(lang, "traffic")}: ${fmtBytes(lang, sub.trafficUsed)} / ${fmtBytes(lang, sub.trafficTotal)}"
-                        sub.trafficUsed > 0 ->
-                            "${t(lang, "traffic")}: ${fmtBytes(lang, sub.trafficUsed)}"
-                        else -> ""
-                    }
-                    val expiry = if (sub.expiresAt > 0) {
-                        "${t(lang, "expires")}: " + Strings.num(
-                            lang,
-                            SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(sub.expiresAt)),
-                        )
-                    } else t(lang, "neverExpires")
-                    val updated = if (sub.lastUpdateAt > 0) {
-                        "${t(lang, "lastUpdated")}: " + Strings.num(
-                            lang,
-                            SimpleDateFormat("MM-dd HH:mm", Locale.US).format(Date(sub.lastUpdateAt)),
-                        )
-                    } else ""
-                    val warning = subscriptionWarning(lang, sub)
-                    SettingRow(
-                        Icons.refresh, Color(0xFF30B0C7), sub.name,
-                        listOf(warning ?: "", traffic, expiry, updated)
-                            .filter { it.isNotBlank() }
-                            .joinToString(" · "),
-                        value = "",
-                        warning = warning != null,
-                    ) { actions.onFetchSub(sub) }
-                }
-                SettingRow(
-                    Icons.plus, Color(0xFF0A63D8), t(lang, "addSubscription"),
-                    t(lang, "impSubSub"), "",
-                ) { actions.onDialog(Dlg.Subscription) }
-            }
-            SettingRow(Icons.gauge, Color(0xFF34C759), t(lang, "testAll"), t(lang, "testAllSub"), "") {
-                actions.onPingAll()
-            }
-        }
-
-        /* ----- Appearance ----- */
-        SectionLabel(t(lang, "appearance"))
-        SettingsGroup {
-            if (settingsQuery.isBlank() ||
-                "theme appearance تم ظاهر".contains(settingsQuery.trim().lowercase())
-            ) Column(Modifier.padding(horizontal = 20.dp, vertical = 15.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        Modifier.size(36.dp).clip(RoundedCornerShape(11.dp))
-                            .background(Color(0xFF5E5CE6)),
-                        contentAlignment = Alignment.Center,
-                    ) { StrokeIcon(Icons.settings, Color.White, 19.dp, strokeWidth = 2.1f) }
-                    Spacer(Modifier.width(14.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(t(lang, "theme"), color = tk.label, fontSize = 16.5.sp, fontWeight = FontWeight.SemiBold)
-                        Text(t(lang, "themeSub"), color = tk.label2, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
-                    }
-                }
-                Spacer(Modifier.height(14.dp))
-                Segmented(
-                    options = listOf(
-                        "system" to t(lang, "system"),
-                        "light" to t(lang, "light"),
-                        "dark" to t(lang, "dark"),
-                    ),
-                    current = settings.theme,
-                ) { v -> upd { theme = v } }
-            }
-            SettingRow(
-                Icons.language, Color(0xFF0AA5C4), t(lang, "language"), t(lang, "languageSub"),
-                value = when (settings.language) {
-                    "fa" -> "فارسی"; "en" -> "English"; else -> t(lang, "system")
-                },
-            ) {
-                actions.onSheet(
-                    Sheet.Select(
-                        t(lang, "language"),
-                        listOf(
-                            "system" to t(lang, "system"),
-                            "fa" to "فارسی",
-                            "en" to "English",
-                        ),
-                        settings.language,
-                    ) { v -> upd { language = v } }
-                )
-            }
-            SettingToggleRow(
-                Icons.haptic, Color(0xFFE8890C), t(lang, "haptic"), t(lang, "hapticSub"),
-                settings.haptic,
-            ) { v -> upd { haptic = v } }
-            SettingToggleRow(
-                Icons.gauge, Color(0xFF34C759), t(lang, "performanceMode"),
-                t(lang, "performanceModeSub"), performanceMode,
-            ) { v -> actions.onPerformanceMode(v) }
-            SettingToggleRow(
-                Icons.lock, Color(0xFF5E5CE6), t(lang, "secureScreen"),
-                t(lang, "secureScreenSub"), secureScreen,
-            ) { v -> actions.onSecureScreen(v) }
-            var biometricLock by remember(resetTick) {
-                mutableStateOf(Store.prefs(ctx).getBoolean("biometricLock", false))
-            }
-            SettingToggleRow(
-                Icons.shieldCheck, Color(0xFF30B0C7), t(lang, "biometricLock"),
-                t(lang, "biometricLockSub"), biometricLock,
-            ) { v ->
-                if (v && !AppSecurity.biometricAvailable(ctx)) {
-                    actions.onToast(t(lang, "biometricLockSub"))
-                } else {
-                    biometricLock = v
-                    Store.prefs(ctx).edit().putBoolean("biometricLock", v).apply()
-                }
-            }
-        }
-
-        /* ----- Tools ----- */
+        /* ----- Tools (advanced) ----- */
         SectionLabel(t(lang, "tools"))
         SettingsGroup {
-            SettingRow(Icons.ip, Color(0xFF0A63D8), t(lang, "exitIp"), t(lang, "exitIpSub"), "") {
-                scope.launch {
-                    actions.onSheet(
-                        Sheet.Info(t(lang, "exitIp"), t(lang, "running"), copyable = false)
-                    )
-                    val body = runTool(lang) { exitIpText(lang) }
-                    actions.onSheet(Sheet.Info(t(lang, "exitIp"), body))
-                }
-            }
-            SettingRow(Icons.shieldCheck, Color(0xFF34C759), t(lang, "leakCheck"), t(lang, "leakCheckSub"), "") {
-                scope.launch {
-                    actions.onSheet(
-                        Sheet.Info(t(lang, "leakCheck"), t(lang, "running"), copyable = false)
-                    )
-                    val body = runTool(lang) { leakText(lang, settings) }
-                    actions.onSheet(Sheet.Info(t(lang, "leakCheck"), body))
-                }
-            }
-            SettingRow(Icons.gauge, Color(0xFFE8890C), t(lang, "speedTest"), t(lang, "speedTestSub"), "") {
-                scope.launch {
-                    actions.onSheet(
-                        Sheet.Info(t(lang, "speedTest"), t(lang, "running"), copyable = false)
-                    )
-                    val body = runTool(lang) { speedText(lang) }
-                    actions.onSheet(Sheet.Info(t(lang, "speedTest"), body))
-                }
-            }
-            SettingRow(Icons.pulse, Color(0xFF30B0C7), t(lang, "pingTest"), t(lang, "pingTestSub"), "") {
-                scope.launch {
-                    actions.onSheet(
-                        Sheet.Info(t(lang, "pingTest"), t(lang, "running"), copyable = false)
-                    )
-                    val body = runTool(lang) { pingText(lang) }
-                    actions.onSheet(Sheet.Info(t(lang, "pingTest"), body))
-                }
-            }
-            val monthUsage by produceState(0L, resetTick) {
-                value = withContext(Dispatchers.IO) { Store.monthUsageBytes(ctx) }
-            }
-            SettingRow(
-                Icons.bars, Color(0xFF0A63D8), t(lang, "monthlyUsage"),
-                t(lang, "monthlyUsageSub"), fmtBytes(lang, monthUsage),
-            ) {
-                scope.launch {
-                    val body = withContext(Dispatchers.IO) {
-                        val today = Store.todayUsageBytes(ctx)
-                        val month = Store.monthUsageBytes(ctx)
-                        val last30 = Store.usageHistory(ctx).sumOf { it.second }
-                        listOf(
-                            "${t(lang, "usageToday")}: ${fmtBytes(lang, today)}",
-                            "${t(lang, "usageMonth")}: ${fmtBytes(lang, month)}",
-                            "${t(lang, "usage30")}: ${fmtBytes(lang, last30)}",
-                        ).joinToString("\n")
-                    }
-                    actions.onSheet(
-                        Sheet.Info(t(lang, "monthlyUsage"), body, copyable = false)
-                    )
-                }
-            }
             SettingRow(Icons.listIcon, Color(0xFF7D5AE0), t(lang, "connLog"), t(lang, "connLogSub"), "") {
                 scope.launch {
                     val body = withContext(Dispatchers.IO) {
@@ -3833,28 +3835,7 @@ internal fun SettingsScreen(
                     actions.onSheet(Sheet.Info(t(lang, "diagnostics"), body))
                 }
             }
-            SettingRow(Icons.share, Color(0xFF34C759), t(lang, "shareApp"), t(lang, "shareAppSub"), "") {
-                val send = Intent(Intent.ACTION_SEND).apply {
-                    type = "text/plain"
-                    putExtra(Intent.EXTRA_TEXT, t(lang, "shareAppText"))
-                }
-                ctx.startActivity(Intent.createChooser(send, t(lang, "shareApp")))
-            }
-            SettingRow(Icons.pulse, Color(0xFFFF9500), t(lang, "reportProblem"), t(lang, "reportProblemSub"), "") {
-                scope.launch {
-                    val body = withContext(Dispatchers.IO) {
-                        diagnosticsText(ctx, lang, settings, subscriptions)
-                    }
-                    val send = Intent(Intent.ACTION_SEND).apply {
-                        type = "text/plain"
-                        putExtra(Intent.EXTRA_SUBJECT, "ProNet problem report")
-                        putExtra(Intent.EXTRA_TEXT, body)
-                    }
-                    ctx.startActivity(Intent.createChooser(send, t(lang, "reportProblem")))
-                }
-            }
         }
-
         /* ----- Data & backup ----- */
         SectionLabel(t(lang, "dataBackup"))
         SettingsGroup {
@@ -3886,51 +3867,6 @@ internal fun SettingsScreen(
             }
         }
 
-        /* ----- About & update ----- */
-        SectionLabel(t(lang, "aboutUpdate"))
-        SettingsGroup {
-            SettingRow(
-                Icons.info, Color(0xFF0A63D8), t(lang, "aboutRow"),
-                "${t(lang, "currentVersion")}: ${Updater.currentVersionName(ctx)}" +
-                    " (${Updater.currentVersionCode(ctx)}) · GPL-3.0",
-                "",
-            ) {
-                actions.onSheet(Sheet.Info(t(lang, "aboutRow"), t(lang, "aboutText")))
-            }
-            SettingRow(
-                Icons.file, Color(0xFF8E8E93), t(lang, "licenses"), "GPL-3.0 · MPL-2.0 · LGPL-3.0", "",
-            ) {
-                actions.onSheet(Sheet.Info(t(lang, "licenses"), t(lang, "licensesText")))
-            }
-            SettingRow(
-                Icons.download, Color(0xFF34C759), t(lang, "checkUpdate"),
-                "GitHub · MrtinMlr/ProNet-Android", "",
-            ) { actions.onCheckUpdate() }
-            SettingToggleRow(
-                Icons.refresh, Color(0xFF30B0C7), t(lang, "autoUpdate"),
-                t(lang, "autoUpdateSub"), autoUpdate,
-            ) { v ->
-                autoUpdate = v
-                Store.prefs(ctx).edit().putBoolean("autoUpdateCheck", v).apply()
-            }
-            SettingRow(Icons.lock, Color(0xFF5E5CE6), t(lang, "privacy"), t(lang, "privacySub"), "") {
-                actions.onSheet(Sheet.Info(t(lang, "privacy"), t(lang, "privacyText")))
-            }
-            SettingRow(
-                Icons.link, Color(0xFF0AA5C4), t(lang, "thirdParties"),
-                "GitHub · ipify/ipapi · Cloudflare · DNS", "",
-            ) {
-                actions.onSheet(Sheet.Info(t(lang, "thirdParties"), t(lang, "privacyText")))
-            }
-            SettingRow(Icons.chat, Color(0xFF0AA5C4), t(lang, "feedback"), t(lang, "feedbackSub"), "") {
-                ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/ProNety")))
-            }
-            SettingRow(
-                Icons.servers, Color(0xFF8E8E93), t(lang, "backendStatus"),
-                "${t(lang, "backendSub")} · ${t(lang, "soon")}", t(lang, "soon"),
-            ) {
-                actions.onSheet(Sheet.Info(t(lang, "backendStatus"), t(lang, "backendSub")))
-            }
         }
         if (settingsQuery.isNotBlank()) {
             val searchable = listOf(
@@ -4077,96 +4013,25 @@ internal fun SettingToggleRow(
 internal fun isRtl(): Boolean =
     LocalLayoutDirection.current == LayoutDirection.Rtl
 
-/** Liquid-glass switch: white lens thumb, drag or tap, like the page. */
+/** Liquid-glass switch: Kyant0 LiquidToggle design, drag or tap. */
 @Composable
 internal fun GlassToggle(checked: Boolean, onChange: (Boolean) -> Unit) {
-    val tk = LocalTokens.current
-    val scope = rememberCoroutineScope()
-    // Always read the latest values inside gesture handlers: keying
-    // pointerInput on Unit captured the first `checked`, so tapping
-    // the switch a second time re-sent the same value and it looked
-    // stuck on.
-    val currentChecked by rememberUpdatedState(checked)
-    val currentOnChange by rememberUpdatedState(onChange)
-    val pos = remember { Animatable(if (checked) 1f else 0f) }
-    val layoutDir = LocalLayoutDirection.current
-    LaunchedEffect(checked) {
-        pos.animateTo(if (checked) 1f else 0f, spring(dampingRatio = 0.72f, stiffness = 380f))
-    }
-    var held by remember { mutableStateOf(false) }
-    val thumbW by animateFloatAsState(if (held) 36f else 28f, spring(), label = "thumb")
+    val backdrop = LocalBackdrop.current
     Box(
-        Modifier.size(width = 56.dp, height = 48.dp)
+        Modifier.size(width = 64.dp, height = 48.dp)
             .semantics {
                 role = Role.Switch
                 selected = checked
                 stateDescription = if (checked) "on" else "off"
-                onClick { currentOnChange(!currentChecked); true }
+                onClick { onChange(!checked); true }
             },
         contentAlignment = Alignment.Center,
     ) {
-    Box(
-        Modifier.size(width = 56.dp, height = 34.dp)
-            .liquidGlass(
-                RoundedCornerShape(999.dp),
-                surface = if (checked) tk.toggleOn.copy(alpha = 0.92f) else tk.toggleOff,
-                lensHeight = 8.dp, lensAmount = 16.dp,
-            )
-            .pointerInput(Unit) {
-                detectTapGestures { currentOnChange(!currentChecked) }
-            }
-            .pointerInput(Unit) {
-                detectDragGestures(
-                    onDragStart = { held = true },
-                    onDragEnd = {
-                        held = false
-                        val target = pos.value > 0.5f
-                        if (target != currentChecked) {
-                            currentOnChange(target)
-                        } else {
-                            scope.launch {
-                                pos.animateTo(
-                                    if (currentChecked) 1f else 0f,
-                                    spring(dampingRatio = 0.72f, stiffness = 380f),
-                                )
-                            }
-                        }
-                    },
-                    onDragCancel = {
-                        held = false
-                        scope.launch {
-                            pos.animateTo(
-                                if (currentChecked) 1f else 0f,
-                                spring(dampingRatio = 0.72f, stiffness = 380f),
-                            )
-                        }
-                    },
-                ) { change, drag ->
-                    change.consume()
-                    val dir = if (layoutDir == LayoutDirection.Rtl) -1f else 1f
-                    scope.launch {
-                        pos.snapTo((pos.value + dir * drag.x / 22f).coerceIn(0f, 1f))
-                    }
-                }
-            },
-    ) {
-        val rtl = isRtl()
-        val travel = 22f - (thumbW - 28f)
-        val x = 3f + pos.value * travel
-        Box(
-            Modifier.offset {
-                IntOffset(
-                    (if (rtl) (56f - x - thumbW) else x).dp.roundToPx(), 3.dp.roundToPx()
-                )
-            }
-                .size(width = thumbW.dp, height = 28.dp)
-                .liquidGlass(
-                    RoundedCornerShape(999.dp),
-                    surface = Color.White.copy(alpha = if (held) 0.55f else 0.92f),
-                    lensHeight = 8.dp, lensAmount = 16.dp,
-                )
+        LiquidToggle(
+            selected = { checked },
+            onSelect = onChange,
+            backdrop = backdrop,
         )
-    }
     }
 }
 
@@ -4193,8 +4058,12 @@ internal fun Segmented(
                             role = Role.RadioButton
                             selected = on
                         }
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(if (on) tk.lensBg else Color.Transparent)
+                        .then(
+                            if (on) Modifier.liquidGlass(
+                                RoundedCornerShape(999.dp), surface = tk.lensBg,
+                                lensHeight = 8.dp, lensAmount = 16.dp,
+                            ) else Modifier.clip(RoundedCornerShape(999.dp))
+                        )
                         .clickable { onPick(value) }
                         .padding(vertical = 9.dp),
                     contentAlignment = Alignment.Center,
@@ -5929,17 +5798,14 @@ private fun GlassField(
 
 @Composable
 private fun SaveButton(label: String, danger: Boolean = false, onClick: () -> Unit) {
-    Box(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp)
-            .semantics { contentDescription = label; role = Role.Button }
-            .clip(RoundedCornerShape(999.dp))
-            .background(
-                if (danger) Brush.linearGradient(listOf(Color(0xFFF0564F), Color(0xFFD92D20)))
-                else Brush.linearGradient(listOf(Color(0xFF2F9DF0), Color(0xFF0A63D8)))
-            )
-            .clickable { onClick() }
-            .padding(vertical = 16.dp),
-        contentAlignment = Alignment.Center,
+    val backdrop = LocalBackdrop.current
+    LiquidButton(
+        onClick = onClick,
+        backdrop = backdrop,
+        modifier = Modifier.fillMaxWidth()
+            .semantics { contentDescription = label },
+        tint = if (danger) Color(0xFFD92D20) else Color(0xFF0A63D8),
+        height = 54.dp,
     ) {
         Text(label, color = Color.White, fontSize = 16.5.sp, fontWeight = FontWeight.Bold)
     }
@@ -5948,18 +5814,18 @@ private fun SaveButton(label: String, danger: Boolean = false, onClick: () -> Un
 @Composable
 private fun CancelButton(lang: String, onClick: () -> Unit) {
     val tk = LocalTokens.current
-    Box(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp)
-            .semantics { contentDescription = t(lang, "cancel"); role = Role.Button }
-            .clip(RoundedCornerShape(999.dp))
-            .background(tk.fieldBg).clickable { onClick() }
-            .padding(vertical = 14.dp),
-        contentAlignment = Alignment.Center,
+    val backdrop = LocalBackdrop.current
+    LiquidButton(
+        onClick = onClick,
+        backdrop = backdrop,
+        modifier = Modifier.fillMaxWidth()
+            .semantics { contentDescription = t(lang, "cancel") },
+        surfaceColor = tk.fieldBg,
+        height = 52.dp,
     ) {
         Text(t(lang, "cancel"), color = tk.label, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
     }
 }
-
 
 /**
  * Validates "1.1.1.1, 8.8.8.8, https://…/dns-query" style input.

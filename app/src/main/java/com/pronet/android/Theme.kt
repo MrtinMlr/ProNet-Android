@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.emptyBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
@@ -40,7 +41,7 @@ import com.kyant.backdrop.effects.vibrancy
 
 /**
  * Design tokens extracted from the approved design page (docs/index.html).
- * Same colors, radii and spacing so the app matches the page Martin signed off.
+ * Same colors, radii and spacing so the app matches the approved design page.
  */
 data class Tokens(
     val dark: Boolean,
@@ -167,8 +168,8 @@ fun Modifier.minTouchTarget(): Modifier = this.sizeIn(minWidth = 48.dp, minHeigh
 fun Modifier.liquidGlass(
     shape: Shape = RoundedCornerShape(26.dp),
     surface: Color? = null,
-    lensHeight: Dp = 16.dp,
-    lensAmount: Dp = 32.dp,
+    lensHeight: Dp = 12.dp,
+    lensAmount: Dp = 24.dp,
 ): Modifier {
     val tk = LocalTokens.current
     val backdrop = LocalBackdrop.current
@@ -190,7 +191,7 @@ fun Modifier.liquidGlass(
             shape = { shape },
             effects = {
                 vibrancy()
-                blur(7f.dp.toPx())
+                blur(5f.dp.toPx())
                 if (size.isSpecified) lens(lensHeight.toPx(), lensAmount.toPx())
             },
             onDrawSurface = {
@@ -254,11 +255,22 @@ fun Modifier.solidCard(shape: Shape = RoundedCornerShape(26.dp)): Modifier {
 @Composable
 fun ProNetBackground(content: @Composable () -> Unit) {
     val tk = LocalTokens.current
-    val backdrop = rememberLayerBackdrop()
     val performance = LocalPerformanceMode.current
+    // Performance mode records no graphics layer at all: nothing
+    // refracts, so the layer would be pure cost.
+    val backdrop: Backdrop = androidx.compose.runtime.key(performance) {
+        if (performance) emptyBackdrop() else rememberLayerBackdrop()
+    }
     Box(Modifier.fillMaxSize()) {
         Box(
-            Modifier.fillMaxSize().layerBackdrop(backdrop).background(
+            Modifier.fillMaxSize()
+                .then(
+                    if (performance) Modifier
+                    else Modifier.layerBackdrop(
+                        backdrop as com.kyant.backdrop.backdrops.LayerBackdrop
+                    )
+                )
+                .background(
                 Brush.verticalGradient(
                     if (tk.dark) listOf(Color(0xFF071331), Color(0xFF050B20), Color(0xFF04081A))
                     else listOf(Color(0xFFEAF1FE), Color(0xFFFBFCFE), Color(0xFFF0F5FD))
@@ -313,6 +325,14 @@ fun StrokeIcon(
     modifierFlip: Boolean = false,
     contentDescription: String? = null,
 ) {
+    // Parse once per icon+size, not on every draw: parseSvgPath runs a
+    // Regex over the path data, and icons redraw on every scroll /
+    // animation frame, which was a steady CPU tax across all screens.
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val parsed = androidx.compose.runtime.remember(paths, size, density) {
+        val s = with(density) { size.toPx() } / 24f
+        paths.map { parseSvgPath(it, s) }
+    }
     Canvas(
         Modifier.size(size)
             .then(
@@ -325,8 +345,7 @@ fun StrokeIcon(
         )
     ) {
         val s = this.size.minDimension / 24f
-        paths.forEach { d ->
-            val p = parseSvgPath(d, s)
+        parsed.forEach { p ->
             if (filled) drawPath(p, color)
             else drawPath(p, color, style = Stroke(strokeWidth * s, cap = StrokeCap.Round, join = StrokeJoin.Round))
         }

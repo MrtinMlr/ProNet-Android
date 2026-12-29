@@ -255,6 +255,36 @@ object HttpPolicy {
     fun isRedirect(code: Int): Boolean = code in setOf(301, 302, 303, 307, 308)
 
     /**
+     * DNS-rebinding guard: resolve [host] now and refuse when any
+     * answer is private/local/metadata, so a public name pointing
+     * inside is blocked before connecting. Honest limit: the
+     * connection resolves again, so a resolver answering differently
+     * microseconds later (classic TOCTOU rebinding) is narrowed, not
+     * mathematically closed; Android's DNS cache makes the second
+     * answer the same in practice. Literal hosts are already covered
+     * by [isPrivateOrLocalHost] and skip resolution. Blocking I/O:
+     * call off the main thread. Null = allowed.
+     */
+    fun resolvedHostError(host: String): String? {
+        val h = host.trim().trimEnd('.').removeSurrounding("[", "]")
+        if (h.isEmpty()) return "URL has no host"
+        if (isPrivateOrLocalHost(h)) return "Refused private/local/metadata host '$h'"
+        val isLiteral = h.contains(':') || h.all { it.isDigit() || it == '.' }
+        if (isLiteral) return null
+        val addresses = runCatching {
+            java.net.InetAddress.getAllByName(h).toList()
+        }.getOrNull() ?: return "Could not resolve host '$h'"
+        if (addresses.isEmpty()) return "Could not resolve host '$h'"
+        val bad = addresses.firstOrNull { addr ->
+            val ip = addr.hostAddress?.substringBefore('%') ?: return@firstOrNull true
+            isPrivateOrLocalHost(ip)
+        }
+        return if (bad != null) {
+            "Refused host '$h': it resolves to a private/local address"
+        } else null
+    }
+
+    /**
      * Opens [url] following redirects manually under [policy]. The returned
      * connection is positioned at the final response (caller reads status
      * and body, then disconnects). Throws on policy violations.
@@ -271,6 +301,10 @@ object HttpPolicy {
         var currentHeaders = sanitizeHeaders(headers)
         var redirects = 0
         while (true) {
+            if (!policy.allowPrivateHosts) {
+                resolvedHostError(current.host.orEmpty())
+                    ?.let { throw IllegalStateException(it) }
+            }
             val conn = (current.openConnection() as HttpURLConnection).apply {
                 connectTimeout = policy.connectTimeoutMs
                 readTimeout = policy.readTimeoutMs

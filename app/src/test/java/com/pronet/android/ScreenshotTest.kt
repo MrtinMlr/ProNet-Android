@@ -13,16 +13,12 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import app.cash.paparazzi.DeviceConfig
 import app.cash.paparazzi.Paparazzi
-import app.cash.paparazzi.agent.AgentTestRule
 import org.junit.Rule
 import org.junit.Test
 
 /** Parity gate: renders the real Compose screens at phone width, FA/EN, light/dark. */
 class ScreenshotTest {
-    @get:Rule(order = 0)
-    val agent = AgentTestRule()
-
-    @get:Rule(order = 1)
+    @get:Rule
     val paparazzi = Paparazzi(deviceConfig = DeviceConfig.PIXEL_5)
 
     private fun actions() = Actions(
@@ -36,18 +32,41 @@ class ScreenshotTest {
 
     private fun sampleConfigs() = mutableStateListOf(
         ServerConfig(
-            name = "آلمان · فرانکفورت", link = "vless://x@de.example.com:443#DE",
-            protocol = "VLESS", pingMs = 42,
+            id = "de", name = "Germany · Frankfurt",
+            link = "vless://x@de.example.com:443?security=reality&type=tcp#DE",
+            protocol = "REALITY", pingMs = 42,
         ),
         ServerConfig(
-            name = "Netherlands · Amsterdam", link = "vless://x@nl.example.com:443#NL",
-            protocol = "REALITY", pingMs = 68,
+            id = "nl", name = "⭐🇳🇱 | NL",
+            link = "vless://x@nl.example.com:443?security=reality&type=grpc#NL",
+            protocol = "VLESS", pingMs = 55,
+        ),
+        ServerConfig(
+            id = "tr", name = "Türkiye · Istanbul",
+            link = "vmess://x@tr.example.com:443?type=ws&security=tls#TR",
+            protocol = "VMess", pingMs = 71,
+        ),
+        ServerConfig(
+            id = "ae", name = "UAE · Dubai",
+            link = "trojan://x@ae.example.com:443?security=tls#AE",
+            protocol = "Trojan", pingMs = 96,
+        ),
+        ServerConfig(
+            id = "us", name = "USA VIP 1🇺🇸🚀",
+            link = "vless://x@us.example.com:443?security=reality&type=xhttp#US",
+            protocol = "REALITY", pingMs = null, lastTestAt = 1,
+        ),
+        ServerConfig(
+            id = "gb", name = "UK · London",
+            link = "trojan://x@gb.example.com:443?security=tls#GB",
+            protocol = "Trojan", pingMs = 81,
         ),
     )
 
-    private fun shot(name: String, lang: String, dark: Boolean, page: Int) {
+    private fun shot(name: String, lang: String, dark: Boolean, page: Int, developer: Boolean = false, connected: Boolean = false) {
         paparazzi.snapshot(name = name) {
             CompositionLocalProvider(
+                LocalPerformanceMode provides true,
                 LocalTokens provides tokens(dark),
                 LocalLayoutDirection provides
                     if (lang == "fa") LayoutDirection.Rtl else LayoutDirection.Ltr,
@@ -59,17 +78,21 @@ class ScreenshotTest {
                             when (page) {
                                 0 -> ServersScreen(
                                     lang, sampleConfigs(), mutableStateListOf(),
-                                    null, "all", {}, actions(),
+                                    "de", "all", {}, actions(),
                                 )
                                 1 -> HomeScreen(
-                                    lang, ConnState.DISCONNECTED, null, 0,
+                                    lang,
+                                    if (connected) ConnState.CONNECTED else ConnState.DISCONNECTED,
+                                    null, null, null,
+                                    if (connected) System.currentTimeMillis() - 4000 else 0,
                                     current = sampleConfigs().first(),
-                                    usage = 640L * 1024 * 1024, session = 0,
-                                    speedDown = 0, speedUp = 0,
+                                    session = 640L * 1024 * 1024,
+                                    speedDown = if (connected) 100_000 else 0, speedUp = 0,
                                     onToggle = {}, onServerCard = {},
                                 )
                                 else -> SettingsScreen(
                                     lang, Settings(), mutableStateListOf(), actions(),
+                                    initialDeveloperMode = developer,
                                 )
                             }
                         }
@@ -91,4 +114,33 @@ class ScreenshotTest {
     @Test fun serversEnDark() = shot("servers-en-dark", "en", true, 0)
     @Test fun settingsFaLight() = shot("settings-fa-light", "fa", false, 2)
     @Test fun settingsEnDark() = shot("settings-en-dark", "en", true, 2)
+    @Test fun settingsDevFaDark() = shot("settings-dev-fa-dark", "fa", true, 2, developer = true)
+    @Test fun settingsDevEnLight() = shot("settings-dev-en-light", "en", false, 2, developer = true)
+    @Test fun homeConnectedEnLight() = shot("home-connected-en-light", "en", false, 1, connected = true)
+    @Test fun homeConnectedFaDark() = shot("home-connected-fa-dark", "fa", true, 1, connected = true)
+
+    // LazyColumn cannot init under layoutlib here; rows render directly.
+    @Test fun serversRowsEnLight() {
+        paparazzi.snapshot(name = "servers-rows-en-light") {
+            CompositionLocalProvider(
+                LocalPerformanceMode provides true,
+                LocalTokens provides tokens(false),
+                LocalLayoutDirection provides LayoutDirection.Ltr,
+            ) {
+                ProNetBackground {
+                    Column(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
+                        HeaderBubble("en")
+                        sampleConfigs().forEachIndexed { i, cfg ->
+                            ServerRow(
+                                "en", cfg, selected = cfg.id == "de",
+                                actions = actions(),
+                                isFirst = i == 0,
+                                isLast = i == sampleConfigs().lastIndex,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

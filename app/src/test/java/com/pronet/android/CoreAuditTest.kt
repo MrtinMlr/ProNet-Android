@@ -475,6 +475,40 @@ class CoreAuditTest {
     }
 
     @Test
+    fun resolvedHostGuardBlocksPrivateLiteralsWithoutDns() {
+        // Literal/local forms must be refused before any resolution,
+        // so these assertions never touch the network.
+        assertNotNull(HttpPolicy.resolvedHostError("127.0.0.1"))
+        assertNotNull(HttpPolicy.resolvedHostError("10.0.0.5"))
+        assertNotNull(HttpPolicy.resolvedHostError("192.168.1.1"))
+        assertNotNull(HttpPolicy.resolvedHostError("169.254.169.254"))
+        assertNotNull(HttpPolicy.resolvedHostError("2130706433"))
+        assertNotNull(HttpPolicy.resolvedHostError("localhost"))
+        assertNotNull(HttpPolicy.resolvedHostError("::1"))
+        assertNotNull(HttpPolicy.resolvedHostError("[fe80::1]"))
+        assertNull(HttpPolicy.resolvedHostError("1.1.1.1"))
+        assertNull(HttpPolicy.resolvedHostError("8.8.8.8"))
+    }
+
+    @Test
+    fun serverRowDisplayCleaning() {
+        assertEquals("USA VIP 1", cleanConfigName("USA VIP 1🇺🇸🚀"))
+        assertEquals("NL", cleanConfigName("⭐🇳🇱 | NL"))
+        assertEquals("جمنای", cleanConfigName("جمنای 🇩🇪"))
+        assertEquals("GitHub", cleanGroupTitle("raw.githubusercontent.com"))
+        assertEquals("My Sub", cleanGroupTitle("My Sub"))
+        val cfg = ServerConfig(
+            name = "DE",
+            link = "vless://00000000-0000-0000-0000-000000000000@de.example.com:443" +
+                "?security=reality&type=tcp#DE",
+            protocol = "REALITY",
+        )
+        assertEquals("VLESS · Reality · TCP", configSubtitle(cfg))
+        assertEquals("NL", countryCodeOf("⭐🇳🇱 | NL"))
+        assertEquals("DE", countryCodeOf("جمنای"))
+    }
+
+    @Test
     fun updaterParsesDigestAndChecksumAsset() {
         val sha = "a".repeat(64)
         val json = """

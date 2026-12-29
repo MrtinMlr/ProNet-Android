@@ -189,3 +189,81 @@ internal fun diagnosticsText(
 }
 
 /* ---------- DNS input (multiple IPs + optional DoH) ---------- */
+
+/* ---------- server row display (reference design) ---------- */
+
+private val subtitleCache = ConcurrentHashMap<String, String>()
+
+/** "VLESS · Reality · TCP" style subtitle: protocol, security, transport. */
+internal fun configSubtitle(cfg: ServerConfig): String =
+    subtitleCache.getOrPut(cfg.link) {
+        val outbound = runCatching { ConfigParser.toOutbound(cfg.link) }.getOrNull()
+        val protocol = when (cfg.protocol.uppercase()) {
+            "REALITY" -> "VLESS"
+            "VMESS" -> "VMess"
+            "TROJAN" -> "Trojan"
+            "SHADOWSOCKS" -> "Shadowsocks"
+            "WIREGUARD" -> "WireGuard"
+            else -> cfg.protocol
+        }
+        val stream = outbound?.optJSONObject("streamSettings")
+        val security = when (stream?.optString("security")?.lowercase()) {
+            "reality" -> "Reality"
+            "tls" -> "TLS"
+            else -> if (cfg.protocol.equals("REALITY", true)) "Reality" else ""
+        }
+        val transport = when (stream?.optString("network")?.lowercase()) {
+            "ws" -> "WS"
+            "grpc" -> "gRPC"
+            "xhttp", "splithttp" -> "XHTTP"
+            "httpupgrade" -> "HTTPUpgrade"
+            "tcp", "" -> if (security.isNotEmpty()) "TCP" else ""
+            null -> if (security.isNotEmpty()) "TCP" else ""
+            else -> stream.optString("network").uppercase()
+        }
+        listOf(protocol, security, transport)
+            .filter { it.isNotBlank() }.distinct().joinToString(" · ")
+    }
+
+/** Strip flag/star/rocket emoji and separators duplicating the flag badge. */
+internal fun cleanConfigName(name: String): String {
+    val kept = StringBuilder()
+    var i = 0
+    while (i < name.length) {
+        val cp = name.codePointAt(i)
+        val drop = cp in 0x1F1E6..0x1F1FF || // regional indicators (flags)
+            cp in 0x1F000..0x1FAFF ||        // emoji blocks (rocket, etc.)
+            cp in 0x2600..0x27BF ||          // stars, misc symbols, dingbats
+            cp in 0x2B00..0x2BFF ||          // ⭐ and other stars/arrows
+            cp == 0xFE0F || cp == 0x200D
+        if (!drop) kept.appendCodePoint(cp)
+        i += Character.charCount(cp)
+    }
+    val cleaned = kept.toString()
+        .replace(Regex("\\s+"), " ")
+        .trim(' ', '|', '-', '·', '•', ':', '/', '(', ')')
+        .trim()
+    return cleaned.ifBlank { name.trim() }
+}
+
+/** Clean subscription/group title: never a raw URL or hostname. */
+internal fun cleanGroupTitle(raw: String): String {
+    val title = raw.trim()
+    val looksLikeHost = title.contains("://") ||
+        (title.contains('.') && !title.contains(' ') &&
+            title.substringAfterLast('.').length in 2..6 &&
+            title.all { it.isLetterOrDigit() || it in ".-_/" })
+    if (!looksLikeHost) return title
+    val host = title.substringAfter("://").substringBefore('/')
+        .removePrefix("raw.").removePrefix("www.")
+    val labels = host.split('.').filter { it.isNotBlank() }
+    val main = when {
+        labels.size >= 2 -> labels[labels.size - 2]
+        labels.isNotEmpty() -> labels[0]
+        else -> return title
+    }
+    return when (main.lowercase()) {
+        "githubusercontent", "github" -> "GitHub"
+        else -> main.replaceFirstChar { it.uppercase() }
+    }
+}
